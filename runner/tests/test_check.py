@@ -13,6 +13,7 @@ GOOD = (
     "def aggregate(results):\n"
     "    return {'n': sum(r['n'] for r in results)}\n"
 )
+SITE_ONLY_TEXT = "def site_analysis(df):\n    return {'n': len(df)}\n\n\n"
 TEMPLATE_BODY = (
     "def site_analysis(df):\n"
     '    """doc"""\n'
@@ -56,8 +57,11 @@ def test_check_code_without_aggregate_is_for_one_hospital(source):
         (b"def site_analysis(df:\n", "line 1"),
         (b"\xff\xfe", "UTF-8"),
         (TEMPLATE_BODY.encode(), "site_analysis is still the template"),
+        # The orchestrator finds aggregate() by a line that starts "def aggregate(": one that Python doesn't see as a
+        # function would be run there and fail.
+        ((SITE_ONLY_TEXT + 'NOTE = """\ndef aggregate(results):\n"""\n').encode(), "def aggregate( but no aggregate(results) function"),
     ],
-    ids=["no-site", "too-large", "syntax", "not-utf8", "template"],
+    ids=["no-site", "too-large", "syntax", "not-utf8", "template", "aggregate-in-string"],
 )
 def test_check_code_refuses(source, message_part):
     with pytest.raises(AnalysisError) as e:

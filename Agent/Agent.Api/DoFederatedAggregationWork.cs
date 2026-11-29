@@ -156,10 +156,12 @@ namespace Agent.Api
 
             // One hospital and no aggregate(): nothing to combine, so the hospital's result is released as it is, with the same
             // checks as a pooled result (the ACRO tables pooled from it, value not checked). No code runs, so the image check
-            // and the scan, which guard running it here, don't apply.
+            // and the scan, which guard running it here, don't apply. Both the study (fed.sites) and the results must name
+            // one hospital, so a study with several is never released from one result even if it were ready with one.
+            var oneHospital = FederatedTesProfile.Parse(task).Spec?.Sites.Count == 1;
             using (var results = JsonDocument.Parse(job.ResultsJson))
             {
-                if (results.RootElement.GetArrayLength() == 1 && !FederatedCode.DefinesAggregate(code))
+                if (oneHospital && results.RootElement.GetArrayLength() == 1 && !FederatedCode.DefinesAggregate(code))
                 {
                     var value = results.RootElement[0];
                     var n = value.TryGetProperty("n", out var nElement) && nElement.TryGetInt64(out var count) ? count : 0;

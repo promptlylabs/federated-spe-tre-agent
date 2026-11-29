@@ -58,9 +58,10 @@ public class DoFederatedAggregationWorkTests
     private static string Sha(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
     private FederatedAggregationJob Job(string code = Code, string? codeSha = null, string? tagSha = null, string image = Image,
-        string results = "[{\"n\":30,\"mean_age\":40.0},{\"n\":10,\"mean_age\":20.0}]", string evidence = "[null,null]")
+        string results = "[{\"n\":30,\"mean_age\":40.0},{\"n\":10,\"mean_age\":20.0}]", string evidence = "[null,null]",
+        string sites = "tre-a|tre-b")
     {
-        var task = FederatedTesProfile.BuildCodeTask("cohort_2024", code, "study-1", "tre-a|tre-b");
+        var task = FederatedTesProfile.BuildCodeTask("cohort_2024", code, "study-1", sites);
         task.Executors![0].Image = image;
         task.Tags![FederatedTesProfile.CodeSha256Tag] = tagSha ?? Sha(code);
         var job = new FederatedAggregationJob
@@ -106,8 +107,8 @@ public class DoFederatedAggregationWorkTests
             "tag" => Job(tagSha: new string('0', 64)),
             "image" => Job(image: "python:3.12"),
             "small" => Job(results: "[{\"n\":3},{\"n\":1}]"),
-            "single small" => Job(code: NoAggregate, results: "[{\"n\":5}]"),
-            "single code" => Job(code: NoAggregate, codeSha: new string('0', 64), results: OneResult),
+            "single small" => Job(code: NoAggregate, results: "[{\"n\":5}]", sites: "tre-a"),
+            "single code" => Job(code: NoAggregate, codeSha: new string('0', 64), results: OneResult, sites: "tre-a"),
             _ => Job()
         };
 
@@ -139,7 +140,7 @@ public class DoFederatedAggregationWorkTests
     public async Task Passes_a_single_hospitals_result_through_without_running_code()
     {
         const string table = "{\"method\":\"crosstab\",\"statistic\":\"count\",\"rows\":[\"F\",\"M\"],\"columns\":[\"x\"],\"count\":[[11],[1]]}";
-        var job = Job(code: NoAggregate, results: OneResult, evidence: $"[{{\"tables\":[{table}]}}]");
+        var job = Job(code: NoAggregate, results: OneResult, evidence: $"[{{\"tables\":[{table}]}}]", sites: "tre-a");
 
         await Work().Execute();
 
@@ -157,10 +158,14 @@ public class DoFederatedAggregationWorkTests
         Assert.False(result.GetProperty("checks").GetProperty("valueChecked").GetBoolean());
     }
 
-    [Fact]
-    public async Task Runs_aggregate_for_a_single_hospital_when_the_code_defines_it()
+    [Theory]
+    // A single hospital whose code defines aggregate(): it runs.
+    [InlineData(Code, "tre-a")]
+    // A study with several hospitals is never released from one result as it is, even if it were ready with one.
+    [InlineData(NoAggregate, "tre-a|tre-b")]
+    public async Task Runs_the_code_unless_one_hospital_has_no_aggregate(string code, string sites)
     {
-        Job(results: OneResult);
+        Job(code: code, results: OneResult, sites: sites);
 
         await Work().Execute();
 

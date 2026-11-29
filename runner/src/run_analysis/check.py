@@ -7,6 +7,7 @@ hospital's result as it is, and intake refuses the code for a study with more.
 """
 
 import ast
+import re
 import hashlib
 import json
 import subprocess
@@ -29,6 +30,9 @@ DATASET_PROBLEMS = frozenset(
 DEFAULT_TIMEOUT_SECONDS = 300
 
 USAGE = "usage: check-analysis [--dataset <synthetic dataset dir>] [--timeout <seconds>] <analysis.py>"
+
+# The same rule as the orchestrator's FederatedCode.DefinesAggregate.
+_AGGREGATE_LINE = re.compile(r"^def\s+aggregate\s*\(", re.MULTILINE)
 
 ONE_HOSPITAL_ONLY = "no aggregate(): this code can only be used in a study with one hospital"
 SEVERAL_HOSPITALS_ONLY = ("aggregate() failed with one result: this code can only be used in a study with more than one "
@@ -76,6 +80,11 @@ def check_code(source: bytes, name: str = "analysis.py") -> bool:
     for function in ("site_analysis", "aggregate"):
         if function in defined and _is_template(defined[function]):
             raise _invalid(f"{function} is still the template; write your analysis in it")
+    # The orchestrator finds aggregate() by a line starting "def aggregate(" (FederatedCode.DefinesAggregate): if Python
+    # doesn't see that line as a function (in a string, say), the orchestrator would run aggregate and fail.
+    if "aggregate" not in defined and _AGGREGATE_LINE.search(text):
+        raise _invalid(f"{name} has a line starting def aggregate( but no aggregate(results) function at the top level; "
+                       f"the orchestrator would try to run it")
     return "aggregate" in defined
 
 

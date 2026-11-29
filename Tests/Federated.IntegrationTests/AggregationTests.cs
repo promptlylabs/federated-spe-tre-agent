@@ -143,22 +143,6 @@ public class AggregationTests
         }
     }
 
-    /// <summary>ANZE-6205: one hospital with my-tre's 3-person dev cohort: below the n minimum, nothing is released.</summary>
-    [SkippableFact]
-    public async Task One_hospital_study_with_too_few_people_is_not_released()
-    {
-        stack.EnsureReady();
-        var version = await stack.Submission.EnqueueCodeAsync("cohort_2024", Code.NoAggregate, sites: StackSettings.Tre);
-        Assert.Equal(200, version.Status);
-        await Await.UntilSettledAsync(stack, version.Id!, Await.PhaseWait);
-        await stack.Egress.DecideAsync(version.Id!, approve: true, reason: null);
-
-        var ended = await Await.UntilStudyAsync(stack, version.VersionId!, s => s.Outcome is "aggregated" or "failed", PoolWait);
-
-        Assert.Equal(("failed", "small_numbers"), (ended.Outcome, ended.AggregationErrorCode));
-        Assert.Null(await stack.Results.GetPooledAsync(version.VersionId!));
-    }
-
     /// <summary>
     /// ANZE-6142. my-tre's dev cohort has 2 F and 1 M; other-tre releases 9 F and 3 M. Pooled: M 4 is withheld, and F 11
     /// with it (else M would be the pooled n minus F); aggregate()'s value is marked as not checked for small numbers.
