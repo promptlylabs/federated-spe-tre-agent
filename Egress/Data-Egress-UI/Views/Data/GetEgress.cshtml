@@ -61,6 +61,12 @@
                     <pre class="border p-2 bg-light">@aggregate</pre>
                     <p>The orchestrator applies this function to your result alone.</p>
                 }
+                else if (FiveSafesTes.Core.Models.FederatedTasks.FederatedCode.DefinesAggregate(Model.Code))
+                {
+                    @* The orchestrator runs aggregate() whenever the code defines it at the top level, shown or not. *@
+                    <p>The code defines aggregate(), and the orchestrator applies it to your result alone, but it could not be shown on its own: the code defines it more than once, or names it elsewhere. Read the code above to see what is released.</p>
+                }
+                <p>Tables made with ACRO are checked for small numbers at the orchestrator, before the researcher sees anything. Other values in the result are not checked automatically: a reviewer at the orchestrator checks them.</p>
             }
             else
             {

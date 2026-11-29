@@ -123,7 +123,8 @@ The orchestrator runs this once the hospitals have released their results (see
 "Pooling the results" in `docs/federated-tasks.md`). `results.json` is a JSON
 array with one item per hospital that released a result: the dict its
 `site_analysis` returned. It holds no hospital names. The same file defines
-both functions. `aggregate` must work with one result or more. A study with
+both functions. `aggregate` must work with one result too if the study has one
+hospital. A study with
 only one hospital may leave it out: the orchestrator then releases that
 hospital's result as it is, after the same checks, and runs no code.
 
@@ -316,8 +317,9 @@ install the commands.
   timeout (default 300 seconds). Exit 0 prints `analysis.py passed (...)` and
   `code_sha256 <hex>`, with a line between them when the code has no
   `aggregate`: it can then only be used in a study with one hospital (intake
-  refuses it for a study with more). Exit 1 prints one line saying what
-  failed. A synthetic dataset that can't be read or doesn't match
+  refuses it for a study with more), or when `aggregate` fails with one result
+  but passes with two: it can then only be used in a study with more than one
+  hospital. Exit 1 prints one line saying what failed. A synthetic dataset that can't be read or doesn't match
   its schema skips the dry run (exit 0, `no dry run: ...`): it's the data's
   fault, not the code's.
 

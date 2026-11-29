@@ -31,6 +31,8 @@ DEFAULT_TIMEOUT_SECONDS = 300
 USAGE = "usage: check-analysis [--dataset <synthetic dataset dir>] [--timeout <seconds>] <analysis.py>"
 
 ONE_HOSPITAL_ONLY = "no aggregate(): this code can only be used in a study with one hospital"
+SEVERAL_HOSPITALS_ONLY = ("aggregate() failed with one result: this code can only be used in a study with more than one "
+                          "hospital")
 
 
 def _invalid(message: str) -> AnalysisError:
@@ -97,11 +99,12 @@ def _run_analysis(args: list[str], cwd: Path, timeout_seconds: float, function: 
         raise AnalysisError("internal_error", f"{where}: run-analysis did not write a result") from None
 
 
-def dry_run(code: bytes, dataset_dir: Path, timeout_seconds: float, aggregate: bool = True) -> str | None:
+def dry_run(code: bytes, dataset_dir: Path, timeout_seconds: float, aggregate: bool = True) -> tuple[str | None, bool]:
     """Runs site_analysis on the synthetic dataset, then, if the code has it, aggregate on that result as if one hospital,
     then two, had returned it.
 
-    Returns None if they passed, or the reason the dry run was skipped (the synthetic data could not be used). Raises
+    Returns the reason the dry run was skipped (the synthetic data could not be used), or None, and whether aggregate
+    failed with one result but passed with two: such code is fine for a study with several hospitals only. Raises
     AnalysisError if the code failed.
     """
     where = f"dry run on {dataset_dir.name}"
@@ -113,20 +116,23 @@ def dry_run(code: bytes, dataset_dir: Path, timeout_seconds: float, aggregate: b
                              timeout_seconds, "site_analysis", where)
         if site.get("status") != "ok":
             if site.get("code") in DATASET_PROBLEMS:
-                return f"the synthetic data could not be used: {site.get('message')}"
+                return f"the synthetic data could not be used: {site.get('message')}", False
             raise AnalysisError(site.get("code", "internal_error"), f"{where}: {site.get('message')}")
         if not aggregate:
-            return None
-        # One result, then two identical ones: aggregate must work for a study with one hospital or more, and cope
-        # with equal values.
+            return None, False
+        # One result, then two identical ones: a study can have one hospital or several, and aggregate must cope with
+        # equal values. Code that fails only with one result can still be submitted for a study with several.
+        failures = {}
         for hospitals, label in ((1, "one hospital"), (2, "two hospitals")):
             run_where = f"{where}, {label}"
             (work / "results.json").write_text(json.dumps([site["result"]] * hospitals), encoding="utf-8")
             pooled = _run_analysis(["--aggregate", "analysis.py", str(work / "results.json"), str(work / "pooled.json")],
                                    work, timeout_seconds, "aggregate", run_where)
             if pooled.get("status") != "ok":
-                raise AnalysisError(pooled.get("code", "internal_error"), f"{run_where}: {pooled.get('message')}")
-    return None
+                failures[hospitals] = AnalysisError(pooled.get("code", "internal_error"), f"{run_where}: {pooled.get('message')}")
+        if 2 in failures:
+            raise failures.get(1, failures[2])
+    return None, 1 in failures
 
 
 def _parse(args: list[str]) -> tuple[Path, Path | None, float] | None:
@@ -170,7 +176,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     try:
         aggregate = check_code(source, path.name)
-        skipped = dry_run(source, dataset, timeout, aggregate) if dataset is not None else "no synthetic data"
+        skipped, several_only = (dry_run(source, dataset, timeout, aggregate) if dataset is not None
+                                 else ("no synthetic data", False))
     except AnalysisError as e:
         print(e.message)
         return 1
@@ -178,6 +185,8 @@ def main(argv: list[str] | None = None) -> int:
           else f"{path.name} passed (no dry run: {skipped})")
     if not aggregate:
         print(ONE_HOSPITAL_ONLY)
+    elif several_only:
+        print(SEVERAL_HOSPITALS_ONLY)
     print(f"code_sha256 {hashlib.sha256(source).hexdigest()}")
     return 0
 

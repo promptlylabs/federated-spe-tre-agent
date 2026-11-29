@@ -95,6 +95,17 @@ def test_without_aggregate_passes_for_one_hospital(make_code, make_dataset, caps
     ]
 
 
+def test_aggregate_that_needs_two_results_passes_for_several_hospitals(make_code, make_dataset, capsys):
+    # A between-hospital statistic needs 2 results: fine for a study with several hospitals, not for one.
+    code = make_code(analysis(agg_body="    return {'n': results[0]['n'] + results[1]['n']}\n"))
+    assert main(["--dataset", str(make_dataset(AGES, AGE_SCHEMA)), str(code)]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "analysis.py passed (dry run on dataset)",
+        "aggregate() failed with one result: this code can only be used in a study with more than one hospital",
+        "code_sha256 " + hashlib.sha256(code.read_bytes()).hexdigest(),
+    ]
+
+
 def test_passes_without_dataset(make_code, capsys):
     assert main([str(make_code(analysis()))]) == 0
     assert capsys.readouterr().out.splitlines()[0] == "analysis.py passed (no dry run: no synthetic data)"
@@ -107,14 +118,11 @@ def test_passes_without_dataset(make_code, capsys):
         (SITE_OK, "    raise ZeroDivisionError\n",
          "dry run on dataset, one hospital: aggregate raised ZeroDivisionError at analysis.py line"),
         (SITE_OK, "    return [1]\n", "dry run on dataset, one hospital: aggregate must return a dict, not list"),
-        # aggregate() must work with one result as well as several.
-        (SITE_OK, "    return {'n': results[0]['n'] + results[1]['n']}\n",
-         "dry run on dataset, one hospital: aggregate raised IndexError at analysis.py line"),
         (SITE_OK, "    assert len(results) == 1\n    return results[0]\n",
          "dry run on dataset, two hospitals: aggregate raised AssertionError at analysis.py line"),
         ("    import time\n    time.sleep(30)\n", AGG_OK, "dry run on dataset: site_analysis did not finish within 1 seconds"),
     ],
-    ids=["site-raises", "aggregate-raises", "aggregate-bad-result", "aggregate-needs-two", "aggregate-needs-one", "timeout"],
+    ids=["site-raises", "aggregate-raises", "aggregate-bad-result", "aggregate-needs-one", "timeout"],
 )
 def test_dry_run_blocks(make_code, make_dataset, capsys, site_body, agg_body, expected):
     timeout = ["--timeout", "1"] if "sleep" in site_body else []
