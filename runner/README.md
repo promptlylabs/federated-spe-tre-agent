@@ -123,7 +123,9 @@ The orchestrator runs this once the hospitals have released their results (see
 "Pooling the results" in `docs/federated-tasks.md`). `results.json` is a JSON
 array with one item per hospital that released a result: the dict its
 `site_analysis` returned. It holds no hospital names. The same file defines
-both functions:
+both functions. `aggregate` must work with one result or more. A study with
+only one hospital may leave it out: the orchestrator then releases that
+hospital's result as it is, after the same checks, and runs no code.
 
 ```python
 def aggregate(results):  # a list of the dicts site_analysis returned
@@ -140,7 +142,7 @@ data behind it (bins and counts, points) and draw it in the SPE.
 
 Try `aggregate` in the SPE before you submit. `check-analysis` (see "In the
 researcher's SPE") does this on one synthetic dataset, with its result given
-twice. To try it on several, run `site_analysis` on two or more synthetic
+once, then twice. To try it on several, run `site_analysis` on two or more synthetic
 datasets, put the dicts it returned in a JSON array, and run
 the orchestrator's command on it:
 
@@ -302,16 +304,20 @@ install the commands.
   - it overwrites `analysis.py` only if the file is missing, was generated, or
     is still the untouched template; a hand-written file needs `--force`;
   - after writing, it runs the code checks of `check-analysis` and prints any
-    problem (exit 1, the file stays written). It runs no code.
+    problem (exit 1, the file stays written), or that the code can only be used
+  in a study with one hospital (no `aggregate`). It runs no code.
 - `check-analysis [--dataset <dir>] [--timeout <seconds>] <analysis.py>` is
   what DAAMS runs before it submits (see `docs/federated-tasks.md`, "Before
-  submission"). It checks that the code defines `site_analysis` and
-  `aggregate` at the top level, is at most 262,144 bytes and isn't the
-  unfilled template. With `--dataset`, it runs `site_analysis` on that
-  synthetic dataset with `run-analysis`, then `aggregate` on the result given
-  twice, each within the timeout (default 300 seconds). Exit 0 prints
-  `analysis.py passed (...)` and `code_sha256 <hex>`; exit 1 prints one line
-  saying what failed. A synthetic dataset that can't be read or doesn't match
+  submission"). It checks that the code defines `site_analysis` at the top
+  level, is at most 262,144 bytes and isn't the unfilled template. With
+  `--dataset`, it runs `site_analysis` on that synthetic dataset with
+  `run-analysis`, then, if the code defines `aggregate` at the top level,
+  `aggregate` on the result given once and then twice, each within the
+  timeout (default 300 seconds). Exit 0 prints `analysis.py passed (...)` and
+  `code_sha256 <hex>`, with a line between them when the code has no
+  `aggregate`: it can then only be used in a study with one hospital (intake
+  refuses it for a study with more). Exit 1 prints one line saying what
+  failed. A synthetic dataset that can't be read or doesn't match
   its schema skips the dry run (exit 0, `no dry run: ...`): it's the data's
   fault, not the code's.
 

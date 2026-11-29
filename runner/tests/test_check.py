@@ -26,25 +26,38 @@ TEMPLATE_BODY = (
 
 @pytest.mark.parametrize("source", [GOOD.encode(), b"\xef\xbb\xbf" + GOOD.encode()], ids=["plain", "bom"])
 def test_check_code_accepts(source):
-    check_code(source)
+    assert check_code(source) is True
+
+
+SITE_ONLY = GOOD.split("def aggregate")[0]
+
+
+# Without a top-level aggregate(), the code is fine for a study with one hospital only: the orchestrator releases that
+# hospital's result as it is, and refuses the code at intake for a study with more.
+@pytest.mark.parametrize(
+    "source",
+    [
+        SITE_ONLY,
+        GOOD.replace("def aggregate(results):", "class C:\n  def aggregate(results):"),
+        GOOD.replace("def aggregate", "async def aggregate"),
+        SITE_ONLY + "aggregate = lambda results: {'n': 0}\n",
+    ],
+    ids=["no-aggregate", "nested", "async", "lambda"],
+)
+def test_check_code_without_aggregate_is_for_one_hospital(source):
+    assert check_code(source.encode()) is False
 
 
 @pytest.mark.parametrize(
     "source, message_part",
     [
         (GOOD.replace("def site_analysis", "def other").encode(), "no site_analysis(df) function"),
-        (GOOD.replace("def aggregate", "def other").encode(), "no aggregate(results) function"),
-        (GOOD.replace("def aggregate(results):", "class C:\n  def aggregate(results):").encode(),
-         "no aggregate(results) function"),
-        (GOOD.replace("def aggregate", "async def aggregate").encode(), "no aggregate(results) function"),
-        (GOOD.split("def aggregate")[0].encode() + b"aggregate = lambda results: {'n': 0}\n",
-         "no aggregate(results) function"),
         (GOOD.encode() + b"#" * MAX_CODE_BYTES, f"at most {MAX_CODE_BYTES} bytes"),
         (b"def site_analysis(df:\n", "line 1"),
         (b"\xff\xfe", "UTF-8"),
         (TEMPLATE_BODY.encode(), "site_analysis is still the template"),
     ],
-    ids=["no-site", "no-aggregate", "nested", "async", "lambda", "too-large", "syntax", "not-utf8", "template"],
+    ids=["no-site", "too-large", "syntax", "not-utf8", "template"],
 )
 def test_check_code_refuses(source, message_part):
     with pytest.raises(AnalysisError) as e:
@@ -72,6 +85,16 @@ def test_passes_with_dry_run(make_code, make_dataset, capsys):
     ]
 
 
+def test_without_aggregate_passes_for_one_hospital(make_code, make_dataset, capsys):
+    code = make_code("def site_analysis(df):\n" + SITE_OK)
+    assert main(["--dataset", str(make_dataset(AGES, AGE_SCHEMA)), str(code)]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "analysis.py passed (dry run on dataset)",
+        "no aggregate(): this code can only be used in a study with one hospital",
+        "code_sha256 " + hashlib.sha256(code.read_bytes()).hexdigest(),
+    ]
+
+
 def test_passes_without_dataset(make_code, capsys):
     assert main([str(make_code(analysis()))]) == 0
     assert capsys.readouterr().out.splitlines()[0] == "analysis.py passed (no dry run: no synthetic data)"
@@ -81,11 +104,17 @@ def test_passes_without_dataset(make_code, capsys):
     "site_body, agg_body, expected",
     [
         ("    raise KeyError('age')\n", AGG_OK, "dry run on dataset: site_analysis raised KeyError at analysis.py line"),
-        (SITE_OK, "    raise ZeroDivisionError\n", "dry run on dataset: aggregate raised ZeroDivisionError at analysis.py line"),
-        (SITE_OK, "    return [1]\n", "dry run on dataset: aggregate must return a dict, not list"),
+        (SITE_OK, "    raise ZeroDivisionError\n",
+         "dry run on dataset, one hospital: aggregate raised ZeroDivisionError at analysis.py line"),
+        (SITE_OK, "    return [1]\n", "dry run on dataset, one hospital: aggregate must return a dict, not list"),
+        # aggregate() must work with one result as well as several.
+        (SITE_OK, "    return {'n': results[0]['n'] + results[1]['n']}\n",
+         "dry run on dataset, one hospital: aggregate raised IndexError at analysis.py line"),
+        (SITE_OK, "    assert len(results) == 1\n    return results[0]\n",
+         "dry run on dataset, two hospitals: aggregate raised AssertionError at analysis.py line"),
         ("    import time\n    time.sleep(30)\n", AGG_OK, "dry run on dataset: site_analysis did not finish within 1 seconds"),
     ],
-    ids=["site-raises", "aggregate-raises", "aggregate-bad-result", "timeout"],
+    ids=["site-raises", "aggregate-raises", "aggregate-bad-result", "aggregate-needs-two", "aggregate-needs-one", "timeout"],
 )
 def test_dry_run_blocks(make_code, make_dataset, capsys, site_body, agg_body, expected):
     timeout = ["--timeout", "1"] if "sleep" in site_body else []
@@ -105,9 +134,9 @@ def test_broken_synthetic_data_skips(make_code, make_dataset, capsys):
 def test_invalid_code_blocks_before_dry_run(make_code, tmp_path, capsys):
     # The dataset directory is empty: had a dry run started, the check would pass with the dry run skipped.
     (tmp_path / "empty").mkdir()
-    code = make_code("def site_analysis(df):\n    return {'n': 0}\n")
+    code = make_code("def aggregate(results):\n    return {'n': 0}\n")
     assert main(["--dataset", str(tmp_path / "empty"), str(code)]) == 1
-    assert "no aggregate(results) function" in capsys.readouterr().out
+    assert "no site_analysis(df) function" in capsys.readouterr().out
 
 
 def test_dry_run_output_is_only_ours(make_code, make_dataset, capsys):
