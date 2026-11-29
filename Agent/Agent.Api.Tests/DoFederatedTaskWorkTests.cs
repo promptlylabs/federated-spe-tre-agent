@@ -956,10 +956,17 @@ public class DoFederatedTaskWorkTests
         Assert.Equal(ShaOf(outputs.Files[T1]), approval.Registered[T1].ResultSha256);
     }
 
-    [Fact]
-    public async Task Registration_carries_study_code_and_result()
+    [Theory]
+    [InlineData("1", 1)]
+    [InlineData("3", 3)]
+    [InlineData(null, null)]
+    // Informational: a value the Agent can't read is left out, and the review is still registered.
+    [InlineData("abc", null)]
+    [InlineData("0", null)]
+    public async Task Registration_carries_study_code_and_result(string? hospitalsTag, int? hospitals)
     {
         var client = OneTask();
+        if (hospitalsTag != null) client.Pending[0].Tags!["fed.hospitals"] = hospitalsTag;
         var outputs = new FakeResultOutputStore();
         var approval = new FakeOutputApproval { AutoApprove = false };
 
@@ -975,6 +982,7 @@ public class DoFederatedTaskWorkTests
         Assert.Equal($"Federated task {T1}: {command} code sha256 {client.Pending[0].Tags!["fed.code_sha256"]}", r.Name);
         Assert.Equal(Encoding.UTF8.GetString(outputs.Files[T1]), r.ResultContent);
         Assert.Equal(new FederatedTaskSettings().OutputBucket, r.OutputBucket);
+        Assert.Equal(hospitals, r.Hospitals);
     }
 
     [Fact]

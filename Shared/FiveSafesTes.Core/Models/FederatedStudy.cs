@@ -9,6 +9,12 @@ namespace FiveSafesTes.Core.Models
         public string Id { get; set; } = string.Empty;
         public string? Name { get; set; }
         public string? Researcher { get; set; }
+
+        /// <summary>
+        /// The number of hospitals in the study, from the task's fed.hospitals tag; null when the tag is missing or unreadable.
+        /// 1 means the result is released on its own, without other hospitals' results.
+        /// </summary>
+        public int? Hospitals { get; set; }
         public virtual DataPermit? DataPermit { get; set; }
     }
 

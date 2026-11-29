@@ -161,12 +161,37 @@ namespace Submission.Api.Tests
             {
                 Assert.Equal(part.TreName == "tre-a" ? 1 : 2, part.TreId);
                 Assert.Equal(FederatedTaskPhase.Queued, part.Phase);
-                Assert.Equal(version.TesTaskJson.Replace($"\"{sitesKey}\":\"tre-a|tre-b\"", $"\"fed.sites\":\"{part.TreName}\""), part.TesTaskJson);
+                // The orchestrator's fed.hospitals is the only other difference (Enqueue_tells_each_part_how_many_hospitals_the_study_has).
+                Assert.Equal(version.TesTaskJson.Replace($"\"{sitesKey}\":\"tre-a|tre-b\"", $"\"fed.sites\":\"{part.TreName}\""),
+                    part.TesTaskJson.Replace(",\"fed.hospitals\":\"2\"", ""));
                 var sitesKeys = JsonConvert.DeserializeObject<TesTask>(part.TesTaskJson)!.Tags!
                     .Where(t => t.Key.Equals("fed.sites", StringComparison.OrdinalIgnoreCase)).ToList();
                 Assert.Equal(new[] { new KeyValuePair<string, string>("fed.sites", part.TreName) }, sitesKeys);
                 Assert.Equal("1", part.ToTesTask().Logs![0].Metadata!["round"]);
             }
+        }
+
+        [Theory]
+        [InlineData("tre-a|tre-b", "2")]
+        [InlineData("tre-a", "1")]
+        public async Task Enqueue_tells_each_part_how_many_hospitals_the_study_has(string sites, string expected)
+        {
+            using var db = NewDb();
+            var task = CodeTask();
+            task.Tags!["fed.sites"] = sites;
+            // A submitter's value never counts: the orchestrator sets it, in every spelling.
+            task.Tags["FED.HOSPITALS"] = "7";
+
+            await ControllerFor(db, "dare-admin").Enqueue(task);
+
+            foreach (var part in db.FederatedTasks)
+            {
+                var tags = JsonConvert.DeserializeObject<TesTask>(part.TesTaskJson)!.Tags!
+                    .Where(t => t.Key.Equals("fed.hospitals", StringComparison.OrdinalIgnoreCase)).ToList();
+                Assert.Equal(new[] { new KeyValuePair<string, string>("fed.hospitals", expected) }, tags);
+            }
+            // The stored submission is as sent, so a repeated fed.request_id still compares the same bytes.
+            Assert.Contains("\"FED.HOSPITALS\":\"7\"", db.FederatedStudyVersions.Single().TesTaskJson);
         }
 
         [Theory]

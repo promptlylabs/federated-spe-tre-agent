@@ -119,7 +119,7 @@ namespace Submission.Api.Services
                 };
                 foreach (var site in spec.Sites)
                 {
-                    var part = FederatedStudyFanOut.BuildPart(task, version, tresBySite[site], site);
+                    var part = FederatedStudyFanOut.BuildPart(task, version, tresBySite[site], site, spec.Sites.Count);
                     part.Operation = spec.Operation;
                     part.Dataset = spec.Dataset;
                     part.Round = spec.Round;

@@ -76,7 +76,7 @@ public class EgressReviewClientTests
             Options.Create(new ApiEndpointSettings { EgressApiUrl = "http://egress" }));
 
     private static EgressRegistration Registration() =>
-        new(TaskId, "Count by sex", "study-1", "print(1)", "{\"n\":1}", "abc123", "federated-outputs");
+        new(TaskId, "Count by sex", "study-1", "print(1)", "{\"n\":1}", "abc123", "federated-outputs", 1);
 
     [Fact]
     public async Task Client_treats_already_registered_as_success()
@@ -106,6 +106,7 @@ public class EgressReviewClientTests
         Assert.Equal("Count by sex", (string?)json["Name"]);
         Assert.Equal("federated", (string?)json["Kind"]);
         Assert.Equal("study-1", (string?)json["Study"]!["Id"]);
+        Assert.Equal(1, (int?)json["Study"]!["Hospitals"]);
         Assert.Equal("print(1)", (string?)json["Code"]);
         Assert.Equal("{\"n\":1}", (string?)json["ResultContent"]);
         Assert.Equal("abc123", (string?)json["ResultSha256"]);
