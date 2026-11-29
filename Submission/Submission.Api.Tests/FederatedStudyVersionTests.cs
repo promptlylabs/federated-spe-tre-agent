@@ -112,11 +112,20 @@ namespace Submission.Api.Tests
             // 1 released, one still working, before the deadline: wait.
             { false, [FederatedTaskPhase.Released, FederatedTaskPhase.Running],
                 null, null, [FederatedTaskPhase.Released, FederatedTaskPhase.Running] },
+            // One hospital: its release is enough.
+            { false, [FederatedTaskPhase.Released],
+                FederatedStudyOutcome.ReadyForAggregation, "all_final", [FederatedTaskPhase.Released] },
+            { false, [FederatedTaskPhase.RejectedAtOutputApproval],
+                FederatedStudyOutcome.Incomplete, "minimum_unreachable", [FederatedTaskPhase.RejectedAtOutputApproval] },
+            { true, [FederatedTaskPhase.Queued],
+                FederatedStudyOutcome.Incomplete, "timeout_below_minimum", [FederatedTaskPhase.Canceled] },
+            { false, [FederatedTaskPhase.Running],
+                null, null, [FederatedTaskPhase.Running] },
         };
 
         [Theory]
         [MemberData(nameof(DecideCases))]
-        public void Decide_follows_the_two_hospital_minimum_and_the_deadline(bool deadlinePassed, FederatedTaskPhase[] before,
+        public void Decide_follows_the_minimum_and_the_deadline(bool deadlinePassed, FederatedTaskPhase[] before,
             FederatedStudyOutcome? outcome, string? reason, FederatedTaskPhase[] after)
         {
             var version = VersionWith(null, before);
@@ -132,7 +141,8 @@ namespace Submission.Api.Tests
             Assert.Equal(outcome == FederatedStudyOutcome.ReadyForAggregation ? now : null, version.ReadyAt);
             if (reason is "minimum_unreachable" or "timeout_below_minimum")
             {
-                Assert.Contains("at least 2", version.OutcomeMessage);
+                // One hospital needs its own release; several need 2.
+                Assert.Contains(before.Length == 1 ? "at least 1" : "at least 2", version.OutcomeMessage);
             }
             if (reason == "minimum_unreachable")
             {

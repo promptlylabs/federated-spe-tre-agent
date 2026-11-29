@@ -21,8 +21,17 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
     public static class FederatedStudyOutcomeReasons
     {
-        /// <summary>A study is pooled only from at least this many hospitals, so no single site's result is ever released.</summary>
+        /// <summary>
+        /// A study that names several hospitals is pooled only from at least this many, so a reviewer who approved a result to
+        /// be combined never has it released alone.
+        /// </summary>
         public const int MinimumHospitals = 2;
+
+        /// <summary>
+        /// The released results a version needs: 1 when it names one hospital (its result is released on its own, after the
+        /// same checks as a pooled one), otherwise <see cref="MinimumHospitals"/>.
+        /// </summary>
+        public static int RequiredReleases(int parts) => parts == 1 ? 1 : MinimumHospitals;
 
         public const string AllFinal = "all_final";
         public const string Timeout = "timeout";

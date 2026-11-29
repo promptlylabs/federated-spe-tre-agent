@@ -169,29 +169,32 @@ namespace Submission.Api.Tests
             }
         }
 
-        [Fact]
-        public async Task Enqueue_one_hospital_is_refused_and_stores_nothing()
+        [Theory]
+        [InlineData(Code)]
+        // One hospital: aggregate() is optional, the result is released on its own.
+        [InlineData("def site_analysis(df):\n    return {'n': len(df)}\n")]
+        public async Task Enqueue_one_hospital_is_accepted_with_or_without_aggregate(string code)
         {
             using var db = NewDb();
-            var task = AnalysisTask();
+            var task = CodeTask(code: code);
             task.Tags!["fed.sites"] = "tre-a";
 
-            var error = AssertError(await ControllerFor(db, "dare-admin").Enqueue(task), 400, FederatedTaskErrorCodes.InvalidTask);
-
-            Assert.Contains("at least 2 hospitals", error.ErrorMessage);
-            Assert.Empty(db.FederatedStudyVersions);
-            Assert.Empty(db.FederatedTasks);
+            Assert.IsType<OkObjectResult>(await ControllerFor(db, "dare-admin").Enqueue(task));
+            Assert.Single(db.FederatedTasks);
         }
 
-        [Fact]
-        public async Task Enqueue_code_without_aggregate_is_refused()
+        [Theory]
+        [InlineData("def site_analysis(df):\n    return {'n': len(df)}\n")]
+        // Not at the top level: the aggregator can't call it.
+        [InlineData("def site_analysis(df):\n    def aggregate(results):\n        return results[0]\n    return {'n': len(df)}\n")]
+        public async Task Enqueue_several_hospitals_without_aggregate_is_refused(string code)
         {
             using var db = NewDb();
-            var code = "def site_analysis(df):\n    return {'n': len(df)}\n";
 
             var error = AssertError(await ControllerFor(db, "dare-admin").Enqueue(CodeTask(code: code)), 400, FederatedTaskErrorCodes.InvalidTask);
 
             Assert.Contains("aggregate(results)", error.ErrorMessage);
+            Assert.Contains("more than one hospital", error.ErrorMessage);
             Assert.Empty(db.FederatedStudyVersions);
         }
 

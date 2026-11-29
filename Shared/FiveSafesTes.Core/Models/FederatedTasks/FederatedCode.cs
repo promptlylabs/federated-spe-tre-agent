@@ -7,6 +7,17 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
     {
         private static readonly Regex AggregateWord = new(@"\baggregate\b", RegexOptions.Compiled);
 
+        // A top-level def aggregate(…), allowing extra spaces; a byte-order mark before the first line is ignored.
+        private static readonly Regex AggregateDefinition = new(@"^def\s+aggregate\s*\(", RegexOptions.Multiline | RegexOptions.Compiled);
+
+        /// <summary>
+        /// True when the code defines aggregate() at the top level. Intake needs it for a study with several hospitals; the
+        /// aggregator runs it when it is there, and otherwise releases a single hospital's result as it is. A function defined
+        /// some other way is not found here and fails at the aggregator.
+        /// </summary>
+        public static bool DefinesAggregate(string? code) =>
+            code != null && AggregateDefinition.IsMatch(code.TrimStart('\uFEFF'));
+
         /// <summary>
         /// The aggregate() function, for the review page's "How your result will be combined": from the line that starts
         /// with "def aggregate(" up to the next non-blank line at column 0 that is not a comment or decorator. Null when the
