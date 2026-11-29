@@ -16,6 +16,9 @@ public class DoFederatedAggregationWorkTests
 {
     private const string Image = "python-runner:1";
     private const string Code = "def site_analysis(df):\n    return {'n': len(df)}\n\n\ndef aggregate(results):\n    return {'n': sum(r['n'] for r in results)}\n";
+    // A single-hospital study may leave aggregate() out.
+    private const string NoAggregate = "def site_analysis(df):\n    return {'n': len(df)}\n";
+    private const string OneResult = "[{\"n\":12,\"mean_age\":3.5}]";
     private static readonly DateTimeOffset Now = new(2026, 11, 25, 12, 0, 0, TimeSpan.Zero);
 
     private readonly FakeClient _client = new();
@@ -86,6 +89,9 @@ public class DoFederatedAggregationWorkTests
     [InlineData("scan", "unsafe_code")]
     [InlineData("scanner", "internal_error")]
     [InlineData("small", "small_numbers")]   // pooled n 3 + 1 below the minimum of 10: aggregate() never runs
+    // One hospital without aggregate(): the same checks before its result is released as it is.
+    [InlineData("single small", "small_numbers")]
+    [InlineData("single code", "invalid_task")]
     public async Task Refuses_before_staging_anything(string what, string code)
     {
         _scanner.Result = what switch
@@ -100,6 +106,8 @@ public class DoFederatedAggregationWorkTests
             "tag" => Job(tagSha: new string('0', 64)),
             "image" => Job(image: "python:3.12"),
             "small" => Job(results: "[{\"n\":3},{\"n\":1}]"),
+            "single small" => Job(code: NoAggregate, results: "[{\"n\":5}]"),
+            "single code" => Job(code: NoAggregate, codeSha: new string('0', 64), results: OneResult),
             _ => Job()
         };
 
@@ -125,6 +133,39 @@ public class DoFederatedAggregationWorkTests
         Assert.Equal(new[] { "code/analysis.py", "data/results.json" }, _runner.StagedBytes.Keys.Order());
         Assert.Equal(Code, Encoding.UTF8.GetString(_runner.StagedBytes["code/analysis.py"]));
         Assert.Equal(job.ResultsJson, Encoding.UTF8.GetString(_runner.StagedBytes["data/results.json"]));
+    }
+
+    [Fact]
+    public async Task Passes_a_single_hospitals_result_through_without_running_code()
+    {
+        const string table = "{\"method\":\"crosstab\",\"statistic\":\"count\",\"rows\":[\"F\",\"M\"],\"columns\":[\"x\"],\"count\":[[11],[1]]}";
+        var job = Job(code: NoAggregate, results: OneResult, evidence: $"[{{\"tables\":[{table}]}}]");
+
+        await Work().Execute();
+
+        Assert.Empty(_runner.Started);
+        var (report, file) = Assert.Single(_client.Reports);
+        Assert.Equal(FederatedAggregationPhases.Aggregated, report.Phase);
+        var doc = JsonDocument.Parse(file!).RootElement;
+        Assert.Equal(job.VersionId, doc.GetProperty("versionId").GetGuid());
+        Assert.Equal(1, doc.GetProperty("sites").GetInt32());
+        var result = doc.GetProperty("result");
+        Assert.Equal(12, result.GetProperty("n").GetInt64());
+        Assert.Equal("{\"n\":12,\"mean_age\":3.5}", result.GetProperty("value").GetRawText());
+        // The same small-number checks as a pooled result: M (1) is withheld, then F with it.
+        Assert.Equal("[[null],[null]]", result.GetProperty("tables")[0].GetProperty("cells").GetRawText());
+        Assert.False(result.GetProperty("checks").GetProperty("valueChecked").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Runs_aggregate_for_a_single_hospital_when_the_code_defines_it()
+    {
+        Job(results: OneResult);
+
+        await Work().Execute();
+
+        Assert.Single(_runner.Started);
+        Assert.Equal((FederatedAggregationPhases.Running, (string?)null), Last());
     }
 
     [Fact]
