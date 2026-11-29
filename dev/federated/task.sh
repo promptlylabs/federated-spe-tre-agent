@@ -14,8 +14,8 @@
 #   ./task.sh reject <task-id> "<reason>"       reject the result in the Egress app, wait for the report
 #   ./task.sh cancel <version-id>               cancel the version as an admin, wait for my-tre to confirm
 #
-# Each enqueue is a new study unless STUDY_ID is set; the hospitals are SITES (default 'my-tre|other-tre'; a study
-# needs at least 2). other-tre has no Agent, so its part stays queued.
+# Each enqueue is a new study unless STUDY_ID is set; the hospitals are SITES (default 'my-tre|other-tre'; 'my-tre'
+# alone for a study with one hospital). other-tre has no Agent, so its part stays queued.
 #
 # Examples:
 #   ./task.sh run cohort_2024 code/analysis.py  -> RUNNING, phase waiting_for_output_approval

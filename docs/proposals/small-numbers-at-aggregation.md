@@ -87,7 +87,11 @@ We ran ACRO 1.1.0 on test data to confirm this behavior. ACRO 1.1.0 writes the f
 
 ### Before the researcher
 
-9. **DAAMS export review.** A person reviews the pooled result before the researcher gets it. The researcher gets only the pooled result, never the result of one hospital.
+9. **DAAMS export review.** A person reviews the pooled result before the researcher gets it. The researcher gets only the pooled result, never the result of one hospital in a study with several.
+
+### A study with one hospital (ANZE-6205)
+
+A study can name a single hospital. Its result is then released on its own, after the same steps 5 to 9: the orchestrator builds the tables from that hospital's ACRO evidence and withholds the small cells, refuses an `n` less than the minimum, marks the other values as not checked, and a person in DAAMS reviews the result. The researcher's `aggregate()` is optional in such a study. The hospital's reviewer is told on the review page that the result is not combined with other hospitals' results. A study that names several hospitals still needs at least 2 released results, so a result that a reviewer approved to be combined is never released alone.
 
 ## 5. Values that ACRO did not produce
 

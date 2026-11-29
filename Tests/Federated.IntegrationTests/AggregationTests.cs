@@ -107,6 +107,59 @@ public class AggregationTests
     }
 
     /// <summary>
+    /// ANZE-6205: a study that names only my-tre. Its reviewer is told the result is released on its own, and with no
+    /// aggregate() the aggregator releases my-tre's result as it is. A dataset of 12 people, so the n minimum of 10 passes.
+    /// </summary>
+    [SkippableFact]
+    public async Task One_hospital_study_releases_its_result_on_its_own()
+    {
+        stack.EnsureReady();
+        var dataset = $"single_{Guid.NewGuid():N}";
+        try
+        {
+            await stack.Storage.PutDatasetFileAsync(dataset, "cohort.csv",
+                "age,sex\n" + string.Concat(Enumerable.Range(0, 12).Select(i => $"{30 + i},{(i % 2 == 0 ? "F" : "M")}\n")));
+            await stack.Storage.PutDatasetFileAsync(dataset, "schema.json",
+                """{"columns": [{"name": "age", "type": "integer"}, {"name": "sex", "type": "string"}]}""");
+            var version = await stack.Submission.EnqueueCodeAsync(dataset, Code.NoAggregate, sites: StackSettings.Tre);
+            Assert.Equal(200, version.Status);
+
+            var waiting = await Await.UntilSettledAsync(stack, version.Id!, Await.PhaseWait);
+            Assert.Equal("waiting_for_output_approval", waiting.Phase);
+            Assert.Equal(1, (await stack.Egress.GetStudyAsync(version.Id!))["hospitals"]!.GetValue<int>());
+            await stack.Egress.DecideAsync(version.Id!, approve: true, reason: null);
+
+            var ended = await Await.UntilStudyAsync(stack, version.VersionId!, s => s.Outcome is "aggregated" or "failed", PoolWait);
+            Assert.Equal("aggregated", ended.Outcome);
+            var mine = JsonDocument.Parse((await stack.Submission.GetResultAsync(version.Id!))!.Bytes).RootElement.GetProperty("result").GetProperty("value");
+            var pooled = JsonDocument.Parse((await stack.Results.GetPooledAsync(version.VersionId!))!).RootElement;
+            Assert.Equal(1, pooled.GetProperty("sites").GetInt32());
+            Assert.Equal(12, pooled.GetProperty("result").GetProperty("n").GetInt32());
+            Assert.Equal(mine.GetRawText(), pooled.GetProperty("result").GetProperty("value").GetRawText());
+        }
+        finally
+        {
+            await stack.Storage.DeleteDatasetAsync(dataset);
+        }
+    }
+
+    /// <summary>ANZE-6205: one hospital with my-tre's 3-person dev cohort: below the n minimum, nothing is released.</summary>
+    [SkippableFact]
+    public async Task One_hospital_study_with_too_few_people_is_not_released()
+    {
+        stack.EnsureReady();
+        var version = await stack.Submission.EnqueueCodeAsync("cohort_2024", Code.NoAggregate, sites: StackSettings.Tre);
+        Assert.Equal(200, version.Status);
+        await Await.UntilSettledAsync(stack, version.Id!, Await.PhaseWait);
+        await stack.Egress.DecideAsync(version.Id!, approve: true, reason: null);
+
+        var ended = await Await.UntilStudyAsync(stack, version.VersionId!, s => s.Outcome is "aggregated" or "failed", PoolWait);
+
+        Assert.Equal(("failed", "small_numbers"), (ended.Outcome, ended.AggregationErrorCode));
+        Assert.Null(await stack.Results.GetPooledAsync(version.VersionId!));
+    }
+
+    /// <summary>
     /// ANZE-6142. my-tre's dev cohort has 2 F and 1 M; other-tre releases 9 F and 3 M. Pooled: M 4 is withheld, and F 11
     /// with it (else M would be the pooled n minus F); aggregate()'s value is marked as not checked for small numbers.
     /// </summary>
