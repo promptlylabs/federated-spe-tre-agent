@@ -1,0 +1,107 @@
+using System.Diagnostics;
+using System.Net;
+using System.Text;
+using Submission.Api.Models;
+using Submission.Api.Services;
+using Xunit;
+
+namespace Submission.Api.Tests
+{
+    public class DaamsPermitsTests
+    {
+        private static DaamsSettings Settings(string? baseUrl = "http://daams.test") =>
+            new() { BaseUrl = baseUrl, ApiKey = "the-key", TimeoutSeconds = 1 };
+
+        private static DaamsPermitsClient Client(ScriptedHandler handler, DaamsSettings? settings = null, bool realDelays = false) =>
+            new(new HttpClient(handler), settings ?? Settings(), realDelays ? null : (_, _) => Task.CompletedTask);
+
+        [Theory]
+        [InlineData("200 active", DaamsPermitStatus.Active, 1)]
+        [InlineData("200 expired", DaamsPermitStatus.Expired, 1)]
+        [InlineData("200 revoked", DaamsPermitStatus.Revoked, 1)]
+        [InlineData("404", DaamsPermitStatus.NotFound, 1)]
+        [InlineData("401", DaamsPermitStatus.Unavailable, 1)]
+        [InlineData("403", DaamsPermitStatus.Unavailable, 1)]
+        [InlineData("400", DaamsPermitStatus.Unavailable, 1)]
+        [InlineData("500,500,200 active", DaamsPermitStatus.Active, 3)]
+        [InlineData("503,503,503", DaamsPermitStatus.Unavailable, 3)]
+        [InlineData("timeout,200 active", DaamsPermitStatus.Active, 2)]
+        [InlineData("connect,connect,connect", DaamsPermitStatus.Unavailable, 3)]
+        [InlineData("200 suspended", DaamsPermitStatus.Unavailable, 1)]
+        [InlineData("200 not-json", DaamsPermitStatus.Unavailable, 1)]
+        public async Task Maps_DAAMS_answers(string script, DaamsPermitStatus expected, int calls)
+        {
+            var handler = new ScriptedHandler(script);
+
+            var status = await Client(handler).GetStatusAsync("P-1", CancellationToken.None);
+
+            Assert.Equal((expected, calls), (status, handler.Requests.Count));
+        }
+
+        [Fact]
+        public async Task Sends_the_key_and_escapes_the_permit_id()
+        {
+            var handler = new ScriptedHandler("200 active");
+
+            await Client(handler).GetStatusAsync("P 1", CancellationToken.None);
+
+            var request = Assert.Single(handler.Requests);
+            Assert.Equal("/permits/P%201", request.RequestUri!.AbsolutePath);
+            Assert.Equal("the-key", Assert.Single(request.Headers.GetValues("X-API-Key")));
+        }
+
+        [Fact]
+        public async Task Unconfigured_is_unavailable_without_a_call()
+        {
+            var handler = new ScriptedHandler("200 active");
+
+            var status = await Client(handler, Settings(baseUrl: null)).GetStatusAsync("P-1", CancellationToken.None);
+
+            Assert.Equal((DaamsPermitStatus.Unavailable, 0), (status, handler.Requests.Count));
+        }
+
+        [Fact]
+        public async Task A_hanging_DAAMS_ends_within_the_budget()
+        {
+            var handler = new ScriptedHandler("hang,hang,hang");
+            var clock = Stopwatch.StartNew();
+
+            var status = await Client(handler, realDelays: true).GetStatusAsync("P-1", CancellationToken.None);
+
+            Assert.Equal(DaamsPermitStatus.Unavailable, status);
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"took {clock.Elapsed}");
+        }
+
+        /// <summary>Answers each request with the next step of a comma-separated script; records the requests.</summary>
+        private sealed class ScriptedHandler(string script) : HttpMessageHandler
+        {
+            private readonly Queue<string> _steps = new(script.Split(','));
+            public List<HttpRequestMessage> Requests { get; } = new();
+
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            {
+                Requests.Add(request);
+                var step = _steps.Count > 1 ? _steps.Dequeue() : _steps.Peek();
+                switch (step)
+                {
+                    case "timeout":
+                        throw new TaskCanceledException("timed out");
+                    case "connect":
+                        throw new HttpRequestException("connection refused");
+                    case "hang":
+                        await Task.Delay(Timeout.Infinite, ct);
+                        throw new InvalidOperationException("unreachable");
+                }
+
+                var parts = step.Split(' ');
+                var response = new HttpResponseMessage((HttpStatusCode)int.Parse(parts[0]));
+                if (parts.Length > 1)
+                {
+                    var body = parts[1] == "not-json" ? "<html>" : $"{{\"reference\":\"P-1\",\"status\":\"{parts[1]}\"}}";
+                    response.Content = new StringContent(body, Encoding.UTF8, "application/json");
+                }
+                return response;
+            }
+        }
+    }
+}
