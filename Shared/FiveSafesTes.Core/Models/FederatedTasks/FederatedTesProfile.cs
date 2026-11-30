@@ -32,6 +32,22 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         private static readonly System.Text.RegularExpressions.Regex RequestIdPattern =
             new(@"^[A-Za-z0-9._:-]{1,128}\z", System.Text.RegularExpressions.RegexOptions.Compiled);
 
+        /// <summary>
+        /// The data permit the study runs under, as DAAMS knows it: 1–50 of [A-Za-z0-9._-]. Intake requires it and checks
+        /// it with DAAMS; at a hospital it is informational, and a node must not refuse a task without it.
+        /// </summary>
+        public const string PermitIdTag = "fed.permit_id";
+
+        /// <summary>
+        /// The researcher behind the study, as DAAMS knows them: 1–256 characters, no control characters. Required at
+        /// intake; informational at a hospital.
+        /// </summary>
+        public const string RequestedByTag = "fed.requested_by";
+
+        private const int MaxRequestedByLength = 256;
+
+        private static readonly Regex PermitIdPattern = new(@"^[A-Za-z0-9._-]{1,50}\z", RegexOptions.Compiled);
+
         // Code tasks: the researcher's file, run by run-analysis in an approved runner image.
         public const string RunAnalysisCommand = "run-analysis";
         public const string CodePath = "/code/analysis.py";
@@ -167,7 +183,28 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                 requestId = requested;
             }
 
-            var spec = new FederatedTaskSpec(RunAnalysisCommand, dataset, studyId, sites, codeSha) { Round = 1, RequestId = requestId };
+            string? permitId = null;
+            if (tags.TryGetValue(PermitIdTag, out var permit))
+            {
+                if (permit is null || !PermitIdPattern.IsMatch(permit))
+                    return Fail(FederatedTaskErrorCodes.InvalidTask,
+                        $"tag '{PermitIdTag}' must be 1 to 50 letters, digits or the characters . _ -");
+                permitId = permit;
+            }
+
+            string? requestedBy = null;
+            if (tags.TryGetValue(RequestedByTag, out var researcher))
+            {
+                if (string.IsNullOrWhiteSpace(researcher) || researcher.Length > MaxRequestedByLength || researcher.Any(char.IsControl))
+                    return Fail(FederatedTaskErrorCodes.InvalidTask,
+                        $"tag '{RequestedByTag}' must be 1 to {MaxRequestedByLength} characters, without control characters");
+                requestedBy = researcher;
+            }
+
+            var spec = new FederatedTaskSpec(RunAnalysisCommand, dataset, studyId, sites, codeSha)
+            {
+                Round = 1, RequestId = requestId, PermitId = permitId, RequestedBy = requestedBy
+            };
             return new FederatedTaskParseResult(spec, null, null);
         }
 
