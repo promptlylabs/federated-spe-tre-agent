@@ -229,6 +229,9 @@ public class FederatedCodeTaskProfileTests
     [InlineData(null, null, null)]
     [InlineData("a/b", "ana", "invalid_task")]
     [InlineData("../x", "ana", "invalid_task")]
+    [InlineData("..", "ana", "invalid_task")]
+    [InlineData(".", "ana", "invalid_task")]
+    [InlineData("-x", "ana", "invalid_task")]
     [InlineData("P 1", "ana", "invalid_task")]
     [InlineData("", "ana", "invalid_task")]
     [InlineData("pppppppppppppppppppppppppppppppppppppppppppppppppp1", "ana", "invalid_task")]
@@ -248,6 +251,23 @@ public class FederatedCodeTaskProfileTests
             Assert.Equal(permit, result.Spec!.PermitId);
             Assert.Equal(researcher, result.Spec!.RequestedBy);
         }
+    }
+
+    // Informational at a hospital (no intake limits): a value it can't read is left out, never a reason to refuse the task.
+    [Theory]
+    [InlineData("a/b", "ana")]
+    [InlineData("P-1", "ana\nx")]
+    public void A_hospital_ignores_an_unreadable_permit_or_researcher(string permit, string researcher)
+    {
+        var task = ValidCodeTask();
+        task.Tags!["fed.permit_id"] = permit;
+        task.Tags!["fed.requested_by"] = researcher;
+
+        var result = FederatedTesProfile.Parse(task);
+
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        Assert.Equal(permit == "a/b" ? null : permit, result.Spec!.PermitId);
+        Assert.Equal(researcher.Contains('\n') ? null : researcher, result.Spec!.RequestedBy);
     }
 
     [Fact]

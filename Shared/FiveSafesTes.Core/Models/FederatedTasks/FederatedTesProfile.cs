@@ -33,8 +33,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             new(@"^[A-Za-z0-9._:-]{1,128}\z", System.Text.RegularExpressions.RegexOptions.Compiled);
 
         /// <summary>
-        /// The data permit the study runs under, as DAAMS knows it: 1–50 of [A-Za-z0-9._-]. Intake requires it and checks
-        /// it with DAAMS; at a hospital it is informational, and a node must not refuse a task without it.
+        /// The data permit the study runs under, as DAAMS knows it: 1–50 of [A-Za-z0-9._-], starting with a letter or digit
+        /// (so "." and ".." can't change the DAAMS lookup's path). Intake requires it and checks it with DAAMS; at a hospital
+        /// it is informational, and a node must not refuse a task without it or with a value it can't read.
         /// </summary>
         public const string PermitIdTag = "fed.permit_id";
 
@@ -46,7 +47,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         private const int MaxRequestedByLength = 256;
 
-        private static readonly Regex PermitIdPattern = new(@"^[A-Za-z0-9._-]{1,50}\z", RegexOptions.Compiled);
+        private static readonly Regex PermitIdPattern = new(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,49}\z", RegexOptions.Compiled);
 
         // Code tasks: the researcher's file, run by run-analysis in an approved runner image.
         public const string RunAnalysisCommand = "run-analysis";
@@ -183,22 +184,26 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                 requestId = requested;
             }
 
+            // Intake (with its limits) refuses a malformed permit or researcher. At a hospital they are informational: a value
+            // the node can't read is left out, never a reason to refuse the task.
             string? permitId = null;
             if (tags.TryGetValue(PermitIdTag, out var permit))
             {
-                if (permit is null || !PermitIdPattern.IsMatch(permit))
+                if (permit is not null && PermitIdPattern.IsMatch(permit))
+                    permitId = permit;
+                else if (intake is not null)
                     return Fail(FederatedTaskErrorCodes.InvalidTask,
-                        $"tag '{PermitIdTag}' must be 1 to 50 letters, digits or the characters . _ -");
-                permitId = permit;
+                        $"tag '{PermitIdTag}' must be 1 to 50 letters, digits or the characters . _ -, starting with a letter or digit");
             }
 
             string? requestedBy = null;
             if (tags.TryGetValue(RequestedByTag, out var researcher))
             {
-                if (string.IsNullOrWhiteSpace(researcher) || researcher.Length > MaxRequestedByLength || researcher.Any(char.IsControl))
+                if (!string.IsNullOrWhiteSpace(researcher) && researcher.Length <= MaxRequestedByLength && !researcher.Any(char.IsControl))
+                    requestedBy = researcher;
+                else if (intake is not null)
                     return Fail(FederatedTaskErrorCodes.InvalidTask,
                         $"tag '{RequestedByTag}' must be 1 to {MaxRequestedByLength} characters, without control characters");
-                requestedBy = researcher;
             }
 
             var spec = new FederatedTaskSpec(RunAnalysisCommand, dataset, studyId, sites, codeSha)
