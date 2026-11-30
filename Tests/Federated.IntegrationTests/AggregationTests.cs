@@ -5,7 +5,7 @@ using Xunit;
 namespace Federated.IntegrationTests;
 
 /// <summary>
-/// Pooling a study's results (ANZE-6132). my-tre's Agent runs and its reviewer approves; the test stands in for
+/// Pooling a study's results. my-tre's Agent runs and its reviewer approves; the test stands in for
 /// other-tre's Agent and releases a chosen result; then the sweep marks the version ready and the aggregator runs the
 /// researcher's aggregate(). The no-network case runs as an Agent Docker test: the hospitals' code scan refuses socket.
 /// </summary>
@@ -60,7 +60,7 @@ public class AggregationTests
         Assert.Equal(myN + 20, value.GetProperty("n").GetInt32());
         Assert.Equal((myN * myMean + 20 * 30.0) / (myN + 20), value.GetProperty("mean_age").GetDouble(), 9);
 
-        // 3.4: the pooled result read back, hash checked, and the audit trail of how it was produced.
+        // The pooled result read back, hash checked, and the audit trail of how it was produced.
         var (status, served) = await stack.Submission.GetStudyResultAsync(version.VersionId!);
         Assert.Equal(200, status);
         Assert.Equal(pooledBytes, served);
@@ -107,7 +107,7 @@ public class AggregationTests
     }
 
     /// <summary>
-    /// ANZE-6205: a study that names only my-tre. Its reviewer is told the result is released on its own, and with no
+    /// A study that names only my-tre. Its reviewer is told the result is released on its own, and with no
     /// aggregate() the aggregator releases my-tre's result as it is. A dataset of 12 people, so the n minimum of 10 passes.
     /// </summary>
     [SkippableFact]
@@ -144,7 +144,7 @@ public class AggregationTests
     }
 
     /// <summary>
-    /// ANZE-6142. my-tre's dev cohort has 2 F and 1 M; other-tre releases 9 F and 3 M. Pooled: M 4 is withheld, and F 11
+    /// Small numbers: my-tre's dev cohort has 2 F and 1 M; other-tre releases 9 F and 3 M. Pooled: M 4 is withheld, and F 11
     /// with it (else M would be the pooled n minus F); aggregate()'s value is marked as not checked for small numbers.
     /// </summary>
     [SkippableFact]

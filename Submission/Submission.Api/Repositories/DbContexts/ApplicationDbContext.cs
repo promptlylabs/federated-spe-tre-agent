@@ -52,7 +52,7 @@ namespace Submission.Api.Repositories.DbContexts
                 b.HasIndex(x => x.RequestId).IsUnique();
                 // A version is the audit record of what was submitted; deleting it must not erase its parts.
                 b.HasMany(x => x.Parts).WithOne(x => x.StudyVersion).HasForeignKey(x => x.StudyVersionId).IsRequired().OnDelete(DeleteBehavior.Restrict);
-                // Like FederatedTask: once saved, EF refuses to change the submitted code (ANZE-6045).
+                // Like FederatedTask: once saved, EF refuses to change the submitted code.
                 b.Property(x => x.TesTaskJson).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Throw);
             });
             modelBuilder.Entity<FederatedTask>(b =>
@@ -65,7 +65,7 @@ namespace Submission.Api.Repositories.DbContexts
                 b.HasMany(x => x.PhaseChanges).WithOne().HasForeignKey(x => x.FederatedTaskId).OnDelete(DeleteBehavior.Cascade);
                 // Task history is the audit record of released results; deleting a TRE must not erase it.
                 b.HasOne(x => x.Tre).WithMany().HasForeignKey(x => x.TreId).OnDelete(DeleteBehavior.Restrict);
-                // The stored task holds the code a hospital runs: once saved, EF refuses to change it (ANZE-6045).
+                // The stored task holds the code a hospital runs: once saved, EF refuses to change it.
                 b.Property(x => x.TesTaskJson).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Throw);
             });
             modelBuilder.Entity<FederatedTaskPhaseChange>(b =>

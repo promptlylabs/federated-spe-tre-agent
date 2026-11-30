@@ -96,7 +96,7 @@ internal sealed class ClientTokenSource(HttpClient http, Uri keycloak, string re
 }
 
 /// <summary>
-/// Stands in for other-tre's Agent, which this stack doesn't run (until ANZE-6145): picks its part up and releases a
+/// Stands in for other-tre's Agent, which this stack doesn't run: picks its part up and releases a
 /// result chosen by the test, as an Agent does after the hospital's reviewer approved it. Lets a study pool two hospitals.
 /// </summary>
 public sealed class OtherTreAgent

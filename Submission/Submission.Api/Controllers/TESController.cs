@@ -18,7 +18,7 @@ using Swashbuckle.AspNetCore.Annotations;
 namespace Submission.Api.Controllers
 {
     /// <summary>
-    /// The GA4GH TES API (1.1) for federated studies, for TES clients such as DAAMS (ANZE-6134). A task here is a study
+    /// The GA4GH TES API (1.1) for federated studies, for TES clients such as DAAMS. A task here is a study
     /// version: CreateTask submits one (the same rules as FederatedTask/Enqueue), GetTask and ListTasks show it with a
     /// standard TES state, CancelTask cancels it. GetTask also shows one hospital's part by its task id. The 5S-TES native
     /// tasks are not served (docs/5s-tes-fork.md). No response contains result content.

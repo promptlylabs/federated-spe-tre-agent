@@ -27,7 +27,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         /// <summary>
         /// The submitted TES task, Newtonsoft-serialized. Written once, at intake: for a code task it holds the code the
-        /// hospital runs, so nothing may change it afterwards (init-only; ANZE-6045).
+        /// hospital runs, so nothing may change it afterwards (init-only).
         /// </summary>
         public string TesTaskJson { get; init; } = string.Empty;
 

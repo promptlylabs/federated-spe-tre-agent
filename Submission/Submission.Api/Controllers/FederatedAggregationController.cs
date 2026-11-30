@@ -13,7 +13,7 @@ using Swashbuckle.AspNetCore.Annotations;
 namespace Submission.Api.Controllers
 {
     /// <summary>
-    /// Pooling a study version's released results (ANZE-6132). The aggregator, an Agent in the aggregator role, takes
+    /// Pooling a study version's released results. The aggregator, an Agent in the aggregator role, takes
     /// ready versions and runs the researcher's aggregate() in a locked-down container; Submission never starts one.
     /// Nothing aggregate() produced is ever logged here: only version IDs, error codes and hashes.
     /// </summary>

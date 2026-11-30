@@ -6,7 +6,7 @@ using Submission.Api.Repositories.DbContexts;
 namespace Submission.Api.Services
 {
     /// <summary>
-    /// Audit-log entries for federated studies (ANZE-6133). Added, not saved: the caller saves the entry in the same save
+    /// Audit-log entries for federated studies. Added, not saved: the caller saves the entry in the same save
     /// as the change it records, so there is never an entry without the change or a change without its entry.
     /// </summary>
     public static class FederatedAudit

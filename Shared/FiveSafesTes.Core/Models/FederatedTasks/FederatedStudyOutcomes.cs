@@ -1,6 +1,6 @@
 namespace FiveSafesTes.Core.Models.FederatedTasks
 {
-    /// <summary>Decides when a study version is finished (ANZE-6130).</summary>
+    /// <summary>Decides when a study version is finished.</summary>
     public static class FederatedStudyOutcomes
     {
         /// <summary>

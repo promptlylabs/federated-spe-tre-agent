@@ -16,7 +16,7 @@ using Xunit;
 
 namespace Submission.Api.Tests
 {
-    /// <summary>The pooled result read back and a study version's audit trail (ANZE-6133).</summary>
+    /// <summary>The pooled result read back and a study version's audit trail.</summary>
     public class FederatedStudyAuditTests
     {
         private static readonly DateTime At = new(2026, 11, 25, 12, 0, 0, DateTimeKind.Utc);

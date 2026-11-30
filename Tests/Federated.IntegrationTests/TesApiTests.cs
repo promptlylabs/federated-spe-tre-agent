@@ -4,7 +4,7 @@ using Xunit;
 namespace Federated.IntegrationTests;
 
 /// <summary>
-/// The standard GA4GH TES routes for federated studies (ANZE-6134), called as DAAMS calls them: submit, follow and cancel a
+/// The standard GA4GH TES routes for federated studies, called as DAAMS calls them: submit, follow and cancel a
 /// study version; refusals store nothing; a repeated fed.request_id gives the same study; no anonymous access.
 /// </summary>
 [Collection(StackCollection.Name)]

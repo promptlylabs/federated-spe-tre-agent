@@ -238,7 +238,7 @@ services:
       TreKeyCloakSettings__MetadataAddress: http://keycloak:8080/realms/tre-test/.well-known/openid-configuration
       FederatedTaskSettings__Role: Aggregator
       FederatedTaskSettings__ApprovedImages: "python-runner:1"
-      # Pooled results and pooled ACRO cells based on fewer people are withheld (ANZE-6142).
+      # Pooled results and pooled ACRO cells based on fewer people are withheld.
       FederatedTaskSettings__SmallNumberMinimum: "10"
       FederatedTaskSettings__MaxRunMinutes: "5"
       JobSettings__federatedTaskSchedule: "1"
@@ -369,7 +369,7 @@ services:
                  WHERE NOT EXISTS (SELECT 1 FROM \"Tres\" WHERE lower(\"Name\")='my-tre');"
         psql -c "UPDATE \"Tres\" SET \"KeycloakClientId\"='tre-my-tre' WHERE lower(\"Name\")='my-tre' AND (\"KeycloakClientId\" IS NULL OR \"KeycloakClientId\" = '');"
         # A second hospital with no Agent: its part of a study version stays queued until the version ends. Its Keycloak
-        # client tre-other-tre lets the integration tests act as its Agent, to pool two hospitals before ANZE-6145.
+        # client tre-other-tre lets the integration tests act as its Agent, to pool two hospitals before a second Agent exists.
         psql -c "INSERT INTO \"Tres\" (\"Name\",\"AdminUsername\",\"About\",\"FormData\",\"LastHeartBeatReceived\",\"KeycloakClientId\")
                  SELECT 'other-tre','tre-agent-other-tre','Second dev TRE, no Agent','{}',now(),'tre-other-tre'
                  WHERE NOT EXISTS (SELECT 1 FROM \"Tres\" WHERE lower(\"Name\")='other-tre');"
