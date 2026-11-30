@@ -852,7 +852,7 @@ The aggregator is an Agent.Api deployment with `FederatedTaskSettings:Role = Agg
 - a Keycloak client in the Dare-Control realm whose service account has the realm role `dare-federated-aggregator`, set as `SubmissionKeyCloakSettings` (`ConfigInputMethod` `Upload`, `ClientId`, `ClientSecret`);
 - `ApiEndpoints:SubmissionApiUrl`;
 - `FederatedTaskSettings:ApprovedImages` (required in this role), `DockerEndpoint`, `MaxRunMinutes`, `MaxConcurrentRuns` and the run limits, as a hospital Agent;
-- `FederatedTaskSettings:SmallNumberMinimum` (default `10`): the fewest people a pooled result and a pooled ACRO cell may be based on (see "Small numbers in the pooled result"). A value below 1 is used as 1, and the Agent logs it at startup;
+- `FederatedTaskSettings:SmallNumberMinimum` (default `10`): the fewest people a pooled result and a pooled ACRO cell may be based on (see "Small numbers in the pooled result"). A value below 1 is used as 1, and the Agent logs it at startup. There is no other floor: SPMS runs the aggregator and chooses the value. The spec's refusal of less protective values (§4.6) is deliberately not built;
 - its own databases (Hangfire must not share a hospital Agent's).
 
 It skips the hospital-only setup: no dataset or output buckets, no Egress, no `TreName`. It does scan the code, with its own rule file (see step 3 above). It has the same security note as a hospital Agent: the Docker socket is root on its host; production moves to the research environment's SPE operator, as hospitals move to theirs.
