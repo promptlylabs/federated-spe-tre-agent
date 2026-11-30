@@ -1826,6 +1826,8 @@ public class DoFederatedTaskWorkTests
         public Queue<ExecutionResult> Results { get; } = new();
         public bool HasRun { get; set; }
         public bool CanStart { get; set; } = true;
+        public Exception? HasRunFault { get; set; }
+        public Exception? CanStartFault { get; set; }
         public bool ThrowOnSweep { get; set; }
         /// <summary>When set, each removal records whether the task's result was saved at that moment.</summary>
         public FakeResultOutputStore? Outputs { get; set; }
@@ -1840,12 +1842,14 @@ public class DoFederatedTaskWorkTests
         public Task<bool> HasRunAsync(string taskId, CancellationToken ct)
         {
             HasRunCalls.Add(taskId);
+            if (HasRunFault != null) throw HasRunFault;
             return Task.FromResult(HasRun);
         }
 
         public Task<bool> CanStartAsync(FederatedTaskSpec spec, CancellationToken ct)
         {
             CanStartCalls++;
+            if (CanStartFault != null) throw CanStartFault;
             return Task.FromResult(CanStart);
         }
 
@@ -1966,6 +1970,34 @@ public class DoFederatedTaskWorkTests
 
         Assert.Equal(givenUp ? new[] { "internal_error" } : [], client.Reports.Select(r => r.ErrorCode));
         Assert.Equal(givenUp ? 1 : 0, execution.Removed.Count);
+    }
+
+    /// <summary>
+    /// A Docker fault before the run starts (checking for a run, or for room to start one) is handled like one during
+    /// the run: one that may pass keeps the task's phase until the window ends, any other is reported at once. A wrong
+    /// DockerEndpoint must not leave the task queued for ever with nothing the orchestrator can see.
+    /// </summary>
+    [Theory]
+    [InlineData("has-run", "docker-socket", 0, false)]
+    [InlineData("has-run", "docker-socket", 61, true)]
+    [InlineData("has-run", "docker-404", 0, true)]
+    [InlineData("can-start", "docker-500", 0, false)]
+    [InlineData("can-start", "docker-500", 61, true)]
+    [InlineData("can-start", "docker-404", 0, true)]
+    public async Task Execute_docker_fault_before_the_run_is_retried_then_reported(string call, string fault,
+        int faultMinutesAgo, bool reported)
+    {
+        var client = OneTask();
+        var faults = new DockerFaultTimes();
+        if (faultMinutesAgo > 0) faults.FirstSeen(T1, Now.AddMinutes(-faultMinutesAgo));
+        var execution = new FakeExecution(ExecutionResult.InProgress());
+        if (call == "has-run") execution.HasRunFault = RunFault(fault);
+        else execution.CanStartFault = RunFault(fault);
+
+        await Work(client, new FindingReader(), execution: execution, dockerFaults: faults).Execute();
+
+        Assert.Empty(execution.Runs);
+        Assert.Equal(reported ? new[] { "internal_error" } : [], client.Reports.Select(r => r.ErrorCode));
     }
 
     [Theory]
