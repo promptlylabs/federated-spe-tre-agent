@@ -17,7 +17,7 @@ docker compose -f dev/federated/docker-compose.yml down -v         # stop and de
 ```
 
 On start, three one-shot steps prepare the test data:
-- `seed-tre` registers the TREs `my-tre` and `other-tre` in Submission. `other-tre` has no Agent on this stack, so its part of a study version stays `queued` until the version ends: it shows a study sent to two hospitals, one of which has not answered yet. A study needs at least 2 hospitals, so every study here names both. With one Agent, no study on this stack is ready for aggregation: one `my-tre` rejects ends `incomplete` at the next sweep (every 15 s here), and one it releases stays `open` until its deadline (30 minutes here), then ends `incomplete`;
+- `seed-tre` registers the TREs `my-tre` and `other-tre` in Submission. `other-tre` has no Agent on this stack, so its part of a study version stays `queued` until the version ends: it shows a study sent to two hospitals, one of which has not answered yet. A study with several hospitals needs at least 2 to release, and most studies here name both; a study that names only `my-tre` is released from its result alone (ANZE-6205). With one Agent, a study that names both hospitals is never ready for aggregation: one `my-tre` rejects ends `incomplete` at the next sweep (every 15 s here), and one it releases stays `open` until its deadline (30 minutes here), then ends `incomplete`;
 - `seed-dataset` uploads `data/cohort.csv` as `dataset/cohort_2024/cohort.csv`, and `data/schema.json` next to it (every task needs it);
 - `seed-egress-creds` stores the `egress-app` login (realm `tre-test`) in the Egress app, so the app can send decisions back to the Agent.
 
@@ -71,7 +71,7 @@ When a study is `ready_for_aggregation`, the `aggregator` service (the Agent ima
 
 A task runs a Python file that defines `site_analysis(df)` (see `runner/README.md`) in a locked-down `python-runner:1` container. `task.sh` sends the file inline, with its SHA-256 as `fed.code_sha256`. `code/analysis.py` returns the number of people and their mean age. `code/acro_count_by_sex.py` takes an ACRO session (`site_analysis(df, acro)`) and makes one ACRO table, which the aggregator pools and checks for small numbers (see "Small numbers in the pooled result" in `docs/federated-tasks.md`). The pooled `n` must be at least the aggregator's `SmallNumberMinimum` (10 here), so a study of the 3-row dev cohort is only pooled when the other hospital releases at least 7 people.
 
-Each `enqueue` (and `run`) creates a study version and prints its version ID; the commands that follow one hospital (`get`, `result`, `approve`, `reject`) take that hospital's task ID, which `part` prints. `cancel` takes the version ID. Every call is a new study (`study-<random>`), so runs never wait for each other's open version; set `STUDY_ID` to reuse one. The hospitals are `SITES`, `my-tre|other-tre` by default (Submission refuses fewer than 2):
+Each `enqueue` (and `run`) creates a study version and prints its version ID; the commands that follow one hospital (`get`, `result`, `approve`, `reject`) take that hospital's task ID, which `part` prints. `cancel` takes the version ID. Every call is a new study (`study-<random>`), so runs never wait for each other's open version; set `STUDY_ID` to reuse one. The hospitals are `SITES`, `my-tre|other-tre` by default (`SITES=my-tre` for a study with one hospital):
 
 ```bash
 v=$(./task.sh enqueue cohort_2024 code/analysis.py)   # prints the version ID
@@ -137,7 +137,7 @@ docker volume ls --filter label=fed.task-id
 
 `demo.sh` runs four requests through both hospital gates, in plain language, for a recorded or live demo:
 
-1. the hospital checks pass, a reviewer approves the result, and the hospital releases it to the orchestrator (the result is shown). The researcher does not get it: only results pooled from at least 2 hospitals go to researchers, and the study waits for a second hospital;
+1. the hospital checks pass, a reviewer approves the result, and the hospital releases it to the orchestrator (the result is shown). The researcher does not get it: in a study with both hospitals, only results pooled from at least 2 go to researchers, and the study waits for a second hospital;
 2. the request asks for a dataset the hospital does not hold, and its checks stop it;
 3. R1: the code (`code/open_socket.py`) imports `socket` to send the data out; the hospital's code scan refuses it before the dataset is touched, and the demo prints the refusal with the rule and line;
 4. the hospital checks pass, but the reviewer rejects the result, and nothing leaves.

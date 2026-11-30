@@ -3,10 +3,16 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
     /// <summary>How a study version finished. Plain JSON on the study view, not a TES state.</summary>
     public enum FederatedStudyOutcome
     {
-        /// <summary>At least 2 hospitals released a result; 3.3 pools them.</summary>
+        /// <summary>
+        /// Enough hospitals released a result (<see cref="FederatedStudyOutcomeReasons.RequiredReleases"/>: 2, or 1 when the
+        /// study names one hospital); 3.3 pools them.
+        /// </summary>
         ReadyForAggregation,
 
-        /// <summary>Fewer than 2 hospitals released, or could still release, a result. Nothing is released to researchers.</summary>
+        /// <summary>
+        /// Fewer hospitals than <see cref="FederatedStudyOutcomeReasons.RequiredReleases"/> released, or could still release, a
+        /// result. Nothing is released to researchers.
+        /// </summary>
         Incomplete,
 
         /// <summary>An orchestrator admin cancelled the version.</summary>
@@ -21,8 +27,17 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
     public static class FederatedStudyOutcomeReasons
     {
-        /// <summary>A study is pooled only from at least this many hospitals, so no single site's result is ever released.</summary>
+        /// <summary>
+        /// A study that names several hospitals is pooled only from at least this many, so a reviewer who approved a result to
+        /// be combined never has it released alone.
+        /// </summary>
         public const int MinimumHospitals = 2;
+
+        /// <summary>
+        /// The released results a version needs: 1 when it names one hospital (its result is released on its own, after the
+        /// same checks as a pooled one), otherwise <see cref="MinimumHospitals"/>.
+        /// </summary>
+        public static int RequiredReleases(int parts) => parts == 1 ? 1 : MinimumHospitals;
 
         public const string AllFinal = "all_final";
         public const string Timeout = "timeout";

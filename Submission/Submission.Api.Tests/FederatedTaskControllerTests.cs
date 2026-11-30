@@ -161,7 +161,9 @@ namespace Submission.Api.Tests
             {
                 Assert.Equal(part.TreName == "tre-a" ? 1 : 2, part.TreId);
                 Assert.Equal(FederatedTaskPhase.Queued, part.Phase);
-                Assert.Equal(version.TesTaskJson.Replace($"\"{sitesKey}\":\"tre-a|tre-b\"", $"\"fed.sites\":\"{part.TreName}\""), part.TesTaskJson);
+                // The orchestrator's fed.hospitals is the only other difference (Enqueue_tells_each_part_how_many_hospitals_the_study_has).
+                Assert.Equal(version.TesTaskJson.Replace($"\"{sitesKey}\":\"tre-a|tre-b\"", $"\"fed.sites\":\"{part.TreName}\""),
+                    part.TesTaskJson.Replace(",\"fed.hospitals\":\"2\"", ""));
                 var sitesKeys = JsonConvert.DeserializeObject<TesTask>(part.TesTaskJson)!.Tags!
                     .Where(t => t.Key.Equals("fed.sites", StringComparison.OrdinalIgnoreCase)).ToList();
                 Assert.Equal(new[] { new KeyValuePair<string, string>("fed.sites", part.TreName) }, sitesKeys);
@@ -169,29 +171,55 @@ namespace Submission.Api.Tests
             }
         }
 
-        [Fact]
-        public async Task Enqueue_one_hospital_is_refused_and_stores_nothing()
+        [Theory]
+        [InlineData("tre-a|tre-b", "2")]
+        [InlineData("tre-a", "1")]
+        public async Task Enqueue_tells_each_part_how_many_hospitals_the_study_has(string sites, string expected)
         {
             using var db = NewDb();
-            var task = AnalysisTask();
-            task.Tags!["fed.sites"] = "tre-a";
+            var task = CodeTask();
+            task.Tags!["fed.sites"] = sites;
+            // A submitter's value never counts: the orchestrator sets it, in every spelling.
+            task.Tags["FED.HOSPITALS"] = "7";
 
-            var error = AssertError(await ControllerFor(db, "dare-admin").Enqueue(task), 400, FederatedTaskErrorCodes.InvalidTask);
+            await ControllerFor(db, "dare-admin").Enqueue(task);
 
-            Assert.Contains("at least 2 hospitals", error.ErrorMessage);
-            Assert.Empty(db.FederatedStudyVersions);
-            Assert.Empty(db.FederatedTasks);
+            foreach (var part in db.FederatedTasks)
+            {
+                var tags = JsonConvert.DeserializeObject<TesTask>(part.TesTaskJson)!.Tags!
+                    .Where(t => t.Key.Equals("fed.hospitals", StringComparison.OrdinalIgnoreCase)).ToList();
+                Assert.Equal(new[] { new KeyValuePair<string, string>("fed.hospitals", expected) }, tags);
+            }
+            // The stored submission is as sent, so a repeated fed.request_id still compares the same bytes.
+            Assert.Contains("\"FED.HOSPITALS\":\"7\"", db.FederatedStudyVersions.Single().TesTaskJson);
         }
 
-        [Fact]
-        public async Task Enqueue_code_without_aggregate_is_refused()
+        [Theory]
+        [InlineData(Code)]
+        // One hospital: aggregate() is optional, the result is released on its own.
+        [InlineData("def site_analysis(df):\n    return {'n': len(df)}\n")]
+        public async Task Enqueue_one_hospital_is_accepted_with_or_without_aggregate(string code)
         {
             using var db = NewDb();
-            var code = "def site_analysis(df):\n    return {'n': len(df)}\n";
+            var task = CodeTask(code: code);
+            task.Tags!["fed.sites"] = "tre-a";
+
+            Assert.IsType<OkObjectResult>(await ControllerFor(db, "dare-admin").Enqueue(task));
+            Assert.Single(db.FederatedTasks);
+        }
+
+        [Theory]
+        [InlineData("def site_analysis(df):\n    return {'n': len(df)}\n")]
+        // Not at the top level: the aggregator can't call it.
+        [InlineData("def site_analysis(df):\n    def aggregate(results):\n        return results[0]\n    return {'n': len(df)}\n")]
+        public async Task Enqueue_several_hospitals_without_aggregate_is_refused(string code)
+        {
+            using var db = NewDb();
 
             var error = AssertError(await ControllerFor(db, "dare-admin").Enqueue(CodeTask(code: code)), 400, FederatedTaskErrorCodes.InvalidTask);
 
             Assert.Contains("aggregate(results)", error.ErrorMessage);
+            Assert.Contains("more than one hospital", error.ErrorMessage);
             Assert.Empty(db.FederatedStudyVersions);
         }
 

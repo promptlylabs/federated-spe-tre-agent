@@ -515,6 +515,10 @@ namespace Agent.Api
             // page shows aggregate() on its own too).
             var source = task.Inputs?.FirstOrDefault(i => i.Path == FederatedTesProfile.CodePath)?.Content;
             var code = $"{executor?.Image} {command}".Trim() + (string.IsNullOrEmpty(source) ? "" : $"\n\n{source}");
+            // Informational, from the orchestrator: a missing or unreadable count is left out, and the review still registers.
+            int? hospitals = task.Tags?.GetValueOrDefault(FederatedTesProfile.HospitalsTag) is { } tag
+                && int.TryParse(tag, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var count)
+                && count > 0 ? count : null;
             return new EgressRegistration(
                 storeKey,
                 $"Federated task {storeKey}: {command}{codeSha}",
@@ -522,7 +526,8 @@ namespace Agent.Api
                 code,
                 System.Text.Encoding.UTF8.GetString(bytes),
                 sha,
-                _settings.OutputBucket);
+                _settings.OutputBucket,
+                hospitals);
         }
 
         /// <summary>Tells Submission the result is waiting for output approval; logs when it is not accepted.</summary>

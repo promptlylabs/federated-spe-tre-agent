@@ -13,7 +13,7 @@ using Submission.Api.Repositories.DbContexts;
 namespace Submission.Api.Services
 {
     /// <summary>
-    /// Accepting a study version: the profile, at least 2 hospitals, an aggregate(), registered TREs, one open version per
+    /// Accepting a study version: the profile, an aggregate() when there are several hospitals, registered TREs, one open version per
     /// study, idempotency by fed.request_id, the fan-out to one part per hospital, and the audit entry. Shared by
     /// FederatedTask/Enqueue and the TES CreateTask route, so both apply the same rules.
     /// </summary>
@@ -21,9 +21,6 @@ namespace Submission.Api.Services
     {
         /// <summary>Attempts at one submission when concurrent submissions of the same study keep taking the version number.</summary>
         private const int MaxEnqueueAttempts = 3;
-
-        // A top-level def aggregate(…), allowing extra spaces; a byte-order mark before the first line is ignored below.
-        private static readonly Regex AggregateDefinition = new(@"^def\s+aggregate\s*\(", RegexOptions.Multiline | RegexOptions.Compiled);
 
         private readonly ApplicationDbContext _db;
         private readonly FederatedTaskSettings _settings;
@@ -46,20 +43,14 @@ namespace Submission.Api.Services
             }
 
             var spec = parsed.Spec!;
-            // Here, not in FederatedTesProfile.Parse: the Agent parses each hospital's part, which names one site.
-            if (spec.Sites.Count < FederatedStudyOutcomeReasons.MinimumHospitals)
+            // A study with several hospitals pools their results with the same file's aggregate(); without it every hospital
+            // would run and review the study for nothing. With one hospital, aggregate() is optional: the result is released
+            // on its own. A function defined some other way still fails at the aggregator.
+            var code = task.Inputs?.FirstOrDefault(i => i.Path == FederatedTesProfile.CodePath)?.Content;
+            if (spec.Sites.Count > 1 && !FederatedCode.DefinesAggregate(code))
             {
                 return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask,
-                    $"a study needs at least {FederatedStudyOutcomeReasons.MinimumHospitals} hospitals in fed.sites, so that no single hospital's result is released");
-            }
-
-            // The orchestrator pools the hospitals' results with the same file's aggregate(); without it every hospital
-            // would run and review the study for nothing. A function defined some other way still fails at the aggregator.
-            var code = task.Inputs?.FirstOrDefault(i => i.Path == FederatedTesProfile.CodePath)?.Content ?? "";
-            if (!AggregateDefinition.IsMatch(code.TrimStart('\uFEFF')))
-            {
-                return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask,
-                    "the code has no aggregate(results) function; the orchestrator needs it to pool the hospitals' results. " +
+                    "the code has no aggregate(results) function; a study with more than one hospital needs it to pool their results. " +
                     "Define it at the top level of the file, as 'def aggregate(results):' (not inside a class or another function)");
             }
 
@@ -128,7 +119,7 @@ namespace Submission.Api.Services
                 };
                 foreach (var site in spec.Sites)
                 {
-                    var part = FederatedStudyFanOut.BuildPart(task, version, tresBySite[site], site);
+                    var part = FederatedStudyFanOut.BuildPart(task, version, tresBySite[site], site, spec.Sites.Count);
                     part.Operation = spec.Operation;
                     part.Dataset = spec.Dataset;
                     part.Round = spec.Round;

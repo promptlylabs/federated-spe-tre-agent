@@ -5,8 +5,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
     {
         /// <summary>
         /// Sets the version's outcome when it can be decided, and asks every unfinished part to cancel. Only released parts
-        /// count. The version ends incomplete as soon as fewer than 2 parts can still release, is ready for aggregation
-        /// when every part is final with 2 or more released, and at its deadline is ready with 2 or more released, otherwise
+        /// count, and the version needs <see cref="FederatedStudyOutcomeReasons.RequiredReleases"/> of them (1 for one hospital,
+        /// otherwise 2). The version ends incomplete as soon as fewer than that can still release, is ready for aggregation
+        /// when every part is final with enough released, and at its deadline is ready with enough released, otherwise
         /// incomplete. The parts must be loaded. Nothing is saved here.
         /// </summary>
         /// <returns>True when an outcome was set; false when the version already had one or must keep waiting.</returns>
@@ -19,13 +20,14 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
             var released = version.Parts.Count(p => p.Phase == FederatedTaskPhase.Released);
             var unfinished = version.Parts.Count(p => !FederatedTaskPhases.IsFinal(p.Phase));
-            const int minimum = FederatedStudyOutcomeReasons.MinimumHospitals;
+            var parts = version.Parts.Count;
+            var minimum = FederatedStudyOutcomeReasons.RequiredReleases(parts);
 
             (FederatedStudyOutcome Outcome, string Reason, string Message) decision;
             if (released + unfinished < minimum)
             {
                 decision = (FederatedStudyOutcome.Incomplete, FederatedStudyOutcomeReasons.MinimumUnreachable,
-                    $"only {released + unfinished} hospital(s) released or can still release a result; a study needs at least {minimum}");
+                    $"only {released + unfinished} hospital(s) released or can still release a result; a study with {parts} hospital(s) needs at least {minimum}");
             }
             else if (unfinished == 0)
             {
@@ -39,7 +41,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                     ? (FederatedStudyOutcome.ReadyForAggregation, FederatedStudyOutcomeReasons.Timeout,
                         $"the deadline passed with {released} released results; the hospitals still working were cancelled")
                     : (FederatedStudyOutcome.Incomplete, FederatedStudyOutcomeReasons.TimeoutBelowMinimum,
-                        $"the deadline passed with {released} released result(s); a study needs at least {minimum}");
+                        $"the deadline passed with {released} released result(s); a study with {parts} hospital(s) needs at least {minimum}");
             }
             else
             {

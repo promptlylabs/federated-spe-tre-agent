@@ -162,6 +162,9 @@ namespace Data_Egress_API.Migrations
                             b1.Property<int>("EgressSubmissionId")
                                 .HasColumnType("integer");
 
+                            b1.Property<int?>("Hospitals")
+                                .HasColumnType("integer");
+
                             b1.Property<string>("Id")
                                 .HasColumnType("text");
 

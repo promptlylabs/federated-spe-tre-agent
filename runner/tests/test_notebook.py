@@ -130,7 +130,14 @@ def test_overwrite_rule(tmp_path, capsys, existing, force, written):
 
 def test_reports_check_problems_after_writing(tmp_path, capsys):
     notebook = tmp_path / "study.ipynb"
-    notebook.write_text(nb(code("def site_analysis(df):\n    return {'n': 0}\n")))
+    notebook.write_text(nb(code("def aggregate(results):\n    return {'n': 0}\n")))
     assert main([str(notebook)]) == 1
     assert (tmp_path / "analysis.py").exists()
-    assert "no aggregate(results) function" in capsys.readouterr().err
+    assert "no site_analysis(df) function" in capsys.readouterr().err
+
+
+def test_says_when_the_code_is_for_one_hospital_only(tmp_path, capsys):
+    notebook = tmp_path / "study.ipynb"
+    notebook.write_text(nb(code("def site_analysis(df):\n    return {'n': 0}\n")))
+    assert main([str(notebook)]) == 0
+    assert "can only be used in a study with one hospital" in capsys.readouterr().err

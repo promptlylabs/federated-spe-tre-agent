@@ -24,7 +24,7 @@ public static class Code
     /// <summary>A count at each hospital whose aggregate() raises: the study fails with code_error.</summary>
     public const string AggregateRaises = "def site_analysis(df):\n    return {'n': len(df)}\n\n\ndef aggregate(results):\n    raise ValueError('no')\n";
 
-    /// <summary>A count with no aggregate(): intake refuses it.</summary>
+    /// <summary>A count with no aggregate(): intake refuses it for several hospitals; with one, the result is released as it is.</summary>
     public const string NoAggregate = "def site_analysis(df):\n    return {'n': len(df)}\n";
 
     /// <summary>

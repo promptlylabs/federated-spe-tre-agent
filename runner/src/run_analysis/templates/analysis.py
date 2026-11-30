@@ -15,7 +15,9 @@
 #
 # aggregate(results)
 #     results is the list of the dicts site_analysis returned, one per hospital. Return the pooled dict, also with
-#     "n". It must work when two hospitals return the same values.
+#     "n". It must work when two hospitals return the same values, and with one result if the study can have
+#     one hospital. A study with only one hospital may leave aggregate out: that hospital's result is then released
+#     as it is.
 #
 # The code has no files, no network and cannot install packages; it gets its data as df and returns a dict.
 # Before your study is submitted, this file is tried on synthetic data shaped like the hospitals' data. If it fails

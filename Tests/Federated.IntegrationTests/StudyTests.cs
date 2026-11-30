@@ -80,16 +80,6 @@ public class StudyTests
         Assert.Equal("canceled", ended.PhaseOf(StackSettings.OtherTre));
     }
 
-    [SkippableFact]
-    public async Task One_hospital_is_refused_at_intake()
-    {
-        stack.EnsureReady();
-
-        var outcome = await stack.Submission.EnqueueCodeAsync("cohort_2024", Code.CountRows, sites: StackSettings.Tre);
-
-        Assert.Equal((400, "invalid_task"), (outcome.Status, outcome.ErrorCode));
-    }
-
     /// <summary>Demo refusal R2: the hospital's reviewer rejects, so only other-tre could still release; that is not 2.</summary>
     [SkippableFact]
     public async Task Rejected_review_ends_the_study_incomplete()

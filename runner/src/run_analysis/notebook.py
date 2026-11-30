@@ -13,7 +13,7 @@ import sys
 import tokenize
 from pathlib import Path
 
-from run_analysis.check import check_code
+from run_analysis.check import ONE_HOSPITAL_ONLY, check_code
 from run_analysis.errors import AnalysisError
 
 MARKER = "# Generated from {name} by convert-notebook. Edit the notebook, not this file."
@@ -168,7 +168,8 @@ def main(argv: list[str] | None = None) -> int:
     out.write_bytes(data)
     print(f"wrote {out}", file=sys.stderr)
     try:
-        check_code(data, out.name)
+        if not check_code(data, out.name):
+            print(ONE_HOSPITAL_ONLY, file=sys.stderr)
     except AnalysisError as e:
         print(e.message, file=sys.stderr)
         return 1

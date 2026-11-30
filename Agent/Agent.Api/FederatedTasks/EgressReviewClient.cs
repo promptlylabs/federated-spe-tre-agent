@@ -55,7 +55,7 @@ namespace Agent.Api.FederatedTasks
                 Name = r.Name,
                 Status = EgressStatus.NotCompleted,
                 Kind = "federated",
-                Study = new FederatedStudy { Id = r.StudyId },
+                Study = new FederatedStudy { Id = r.StudyId, Hospitals = r.Hospitals },
                 Code = r.Code,
                 ResultContent = r.ResultContent,
                 ResultSha256 = r.ResultSha256,

@@ -1,10 +1,13 @@
 """check-analysis: what DAAMS runs in the researcher's SPE before it submits analysis.py.
 
 It checks the code the way intake and the orchestrator will, then, given a synthetic copy of a dataset, dry-runs
-site_analysis on it and aggregate on the result. Exit 0 means the code may be submitted, 1 that it may not.
+site_analysis on it and aggregate on the result. Exit 0 means the code may be submitted, 1 that it may not. Code without
+aggregate passes, with a line saying it can only be used in a study with one hospital: the orchestrator releases that
+hospital's result as it is, and intake refuses the code for a study with more.
 """
 
 import ast
+import re
 import hashlib
 import json
 import subprocess
@@ -28,7 +31,12 @@ DEFAULT_TIMEOUT_SECONDS = 300
 
 USAGE = "usage: check-analysis [--dataset <synthetic dataset dir>] [--timeout <seconds>] <analysis.py>"
 
-_FUNCTIONS = (("site_analysis", "site_analysis(df)"), ("aggregate", "aggregate(results)"))
+# The same rule as the orchestrator's FederatedCode.DefinesAggregate.
+_AGGREGATE_LINE = re.compile(r"^def\s+aggregate\s*\(", re.MULTILINE)
+
+ONE_HOSPITAL_ONLY = "no aggregate(): this code can only be used in a study with one hospital"
+SEVERAL_HOSPITALS_ONLY = ("aggregate() failed with one result: this code can only be used in a study with more than one "
+                          "hospital")
 
 
 def _invalid(message: str) -> AnalysisError:
@@ -49,8 +57,11 @@ def _is_template(function: ast.FunctionDef) -> bool:
     return isinstance(exc, ast.Name) and exc.id == "NotImplementedError"
 
 
-def check_code(source: bytes, name: str = "analysis.py") -> None:
-    """Raises AnalysisError("invalid_code", ...) on the first reason intake or the orchestrator would refuse the code."""
+def check_code(source: bytes, name: str = "analysis.py") -> bool:
+    """Raises AnalysisError("invalid_code", ...) on the first reason intake or the orchestrator would refuse the code.
+
+    Returns whether the code defines aggregate at the top level; without it, the code is for a study with one hospital.
+    """
     if len(source) > MAX_CODE_BYTES:
         raise _invalid(f"{name} is {len(source)} bytes; the code may be at most {MAX_CODE_BYTES} bytes")
     try:
@@ -63,13 +74,18 @@ def check_code(source: bytes, name: str = "analysis.py") -> None:
         raise _invalid(f"{name} has a syntax error at line {e.lineno}") from None
 
     defined = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
-    for function, signature in _FUNCTIONS:
-        if function not in defined:
-            raise _invalid(f"{name} has no {signature} function; define it at the top level of the file, "
-                           f"as 'def {signature}:'")
-    for function, _ in _FUNCTIONS:
-        if _is_template(defined[function]):
+    if "site_analysis" not in defined:
+        raise _invalid(f"{name} has no site_analysis(df) function; define it at the top level of the file, "
+                       f"as 'def site_analysis(df):'")
+    for function in ("site_analysis", "aggregate"):
+        if function in defined and _is_template(defined[function]):
             raise _invalid(f"{function} is still the template; write your analysis in it")
+    # The orchestrator finds aggregate() by a line starting "def aggregate(" (FederatedCode.DefinesAggregate): if Python
+    # doesn't see that line as a function (in a string, say), the orchestrator would run aggregate and fail.
+    if "aggregate" not in defined and _AGGREGATE_LINE.search(text):
+        raise _invalid(f"{name} has a line starting def aggregate( but no aggregate(results) function at the top level; "
+                       f"the orchestrator would try to run it")
+    return "aggregate" in defined
 
 
 # Runs run-analysis isolated (-I, like the run-analysis shim). -I also ignores PYTHONPATH, so the package's location is
@@ -92,10 +108,12 @@ def _run_analysis(args: list[str], cwd: Path, timeout_seconds: float, function: 
         raise AnalysisError("internal_error", f"{where}: run-analysis did not write a result") from None
 
 
-def dry_run(code: bytes, dataset_dir: Path, timeout_seconds: float) -> str | None:
-    """Runs site_analysis on the synthetic dataset, then aggregate on that result as if two hospitals had returned it.
+def dry_run(code: bytes, dataset_dir: Path, timeout_seconds: float, aggregate: bool = True) -> tuple[str | None, bool]:
+    """Runs site_analysis on the synthetic dataset, then, if the code has it, aggregate on that result as if one hospital,
+    then two, had returned it.
 
-    Returns None if both passed, or the reason the dry run was skipped (the synthetic data could not be used). Raises
+    Returns the reason the dry run was skipped (the synthetic data could not be used), or None, and whether aggregate
+    failed with one result but passed with two: such code is fine for a study with several hospitals only. Raises
     AnalysisError if the code failed.
     """
     where = f"dry run on {dataset_dir.name}"
@@ -107,15 +125,23 @@ def dry_run(code: bytes, dataset_dir: Path, timeout_seconds: float) -> str | Non
                              timeout_seconds, "site_analysis", where)
         if site.get("status") != "ok":
             if site.get("code") in DATASET_PROBLEMS:
-                return f"the synthetic data could not be used: {site.get('message')}"
+                return f"the synthetic data could not be used: {site.get('message')}", False
             raise AnalysisError(site.get("code", "internal_error"), f"{where}: {site.get('message')}")
-        # Two identical results: a study has at least two hospitals, and aggregate must cope with equal values.
-        (work / "results.json").write_text(json.dumps([site["result"], site["result"]]), encoding="utf-8")
-        pooled = _run_analysis(["--aggregate", "analysis.py", str(work / "results.json"), str(work / "pooled.json")],
-                               work, timeout_seconds, "aggregate", where)
-        if pooled.get("status") != "ok":
-            raise AnalysisError(pooled.get("code", "internal_error"), f"{where}: {pooled.get('message')}")
-    return None
+        if not aggregate:
+            return None, False
+        # One result, then two identical ones: a study can have one hospital or several, and aggregate must cope with
+        # equal values. Code that fails only with one result can still be submitted for a study with several.
+        failures = {}
+        for hospitals, label in ((1, "one hospital"), (2, "two hospitals")):
+            run_where = f"{where}, {label}"
+            (work / "results.json").write_text(json.dumps([site["result"]] * hospitals), encoding="utf-8")
+            pooled = _run_analysis(["--aggregate", "analysis.py", str(work / "results.json"), str(work / "pooled.json")],
+                                   work, timeout_seconds, "aggregate", run_where)
+            if pooled.get("status") != "ok":
+                failures[hospitals] = AnalysisError(pooled.get("code", "internal_error"), f"{run_where}: {pooled.get('message')}")
+        if 2 in failures:
+            raise failures.get(1, failures[2])
+    return None, 1 in failures
 
 
 def _parse(args: list[str]) -> tuple[Path, Path | None, float] | None:
@@ -158,13 +184,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{path.name} could not be read ({type(e).__name__})")
         return 1
     try:
-        check_code(source, path.name)
-        skipped = dry_run(source, dataset, timeout) if dataset is not None else "no synthetic data"
+        aggregate = check_code(source, path.name)
+        skipped, several_only = (dry_run(source, dataset, timeout, aggregate) if dataset is not None
+                                 else ("no synthetic data", False))
     except AnalysisError as e:
         print(e.message)
         return 1
     print(f"{path.name} passed (dry run on {dataset.name})" if skipped is None
           else f"{path.name} passed (no dry run: {skipped})")
+    if not aggregate:
+        print(ONE_HOSPITAL_ONLY)
+    elif several_only:
+        print(SEVERAL_HOSPITALS_ONLY)
     print(f"code_sha256 {hashlib.sha256(source).hexdigest()}")
     return 0
 

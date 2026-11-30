@@ -19,6 +19,13 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         public const string CodeSha256Tag = "fed.code_sha256";
         public const string RoundTag = "fed.round";
 
+        /// <summary>
+        /// Informational: the number of hospitals in the study, set by the orchestrator on each hospital's part (whatever the
+        /// submitter sent), so the hospital's reviewer knows when the result is released on its own. Never required or
+        /// validated: a node must not refuse a task without it.
+        /// </summary>
+        public const string HospitalsTag = "fed.hospitals";
+
         /// <summary>Optional: the submitter's key that makes a submission idempotent. 1–128 of [A-Za-z0-9._:-].</summary>
         public const string RequestIdTag = "fed.request_id";
 

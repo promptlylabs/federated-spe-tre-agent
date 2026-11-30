@@ -35,7 +35,7 @@ cached_login() {
 token() { cached_login submission "$KEYCLOAK" Dare-Control-API dev-dare-control-api-secret control-admin 'ControlAdmin1!'; }
 
 # Prints the TES body of a code task: the Python file inline, fed.code_sha256 the SHA-256 of its bytes.
-# The hospitals are $SITES (default "my-tre|other-tre": a study needs at least 2). The study is $STUDY_ID, by default a
+# The hospitals are $SITES (default "my-tre|other-tre"; "my-tre" alone for a study with one hospital). The study is $STUDY_ID, by default a
 # new one per call, so one run never waits for another's open version.
 code_task_body() {
   local dataset=$1 file=$2

@@ -154,6 +154,24 @@ namespace Agent.Api
                 return;
             }
 
+            // One hospital and no aggregate(): nothing to combine, so the hospital's result is released as it is, with the same
+            // checks as a pooled result (the ACRO tables pooled from it, value not checked). No code runs, so the image check
+            // and the scan, which guard running it here, don't apply. Both the study (fed.sites) and the results must name
+            // one hospital, so a study with several is never released from one result even if it were ready with one.
+            var oneHospital = FederatedTesProfile.Parse(task).Spec?.Sites.Count == 1;
+            using (var results = JsonDocument.Parse(job.ResultsJson))
+            {
+                if (oneHospital && results.RootElement.GetArrayLength() == 1 && !FederatedCode.DefinesAggregate(code))
+                {
+                    var value = results.RootElement[0];
+                    var n = value.TryGetProperty("n", out var nElement) && nElement.TryGetInt64(out var count) ? count : 0;
+                    var (failure, pooled) = BuildPooled(job, id, n, value, 1, _clock.GetUtcNow());
+                    Log.Information("Federated aggregation: study version {VersionId} has one hospital and no aggregate(); its result is released as it is", id);
+                    await ReportAndRemoveAsync(job, id, failure, pooled);
+                    return;
+                }
+            }
+
             var image = task.Executors?.FirstOrDefault()?.Image;
             if (image == null || !_settings.ApprovedImages.Contains(image, StringComparer.Ordinal))
             {
@@ -282,7 +300,18 @@ namespace Agent.Api
                 sites = results.RootElement.GetArrayLength();
             }
 
-            // The ACRO tables are pooled here, in the aggregator's own process: the researcher's code has no part in it.
+            // When the run finished, not when it was collected: a report sent again is the same bytes, stored under the same key.
+            return BuildPooled(job, id, n, value, sites, state.FinishedAt ?? _clock.GetUtcNow());
+        }
+
+        /// <summary>
+        /// The pooled document from the released value and n, with the ACRO tables pooled here, in the aggregator's own
+        /// process (the researcher's code has no part in it), checked as Submission will. The failure code, or null with the
+        /// document.
+        /// </summary>
+        private (string? Code, byte[]? Pooled) BuildPooled(FederatedAggregationJob job, string id, long n, JsonElement value, int sites,
+            DateTimeOffset completedAt)
+        {
             AcroPoolingResult tables;
             try
             {
@@ -300,9 +329,7 @@ namespace Agent.Api
                 VersionId = job.VersionId,
                 CodeSha256 = job.CodeSha256,
                 Sites = sites,
-                // When the run finished, not when it was collected: a report sent again is the same bytes, stored under the
-                // same key.
-                CompletedAt = state.FinishedAt ?? _clock.GetUtcNow(),
+                CompletedAt = completedAt,
                 Result = new FederatedPooledResult
                 {
                     N = n, Value = value.Clone(), Tables = tables.Tables,

@@ -218,10 +218,10 @@ public class TesRoutesTests
     public async Task Create_applies_the_shared_intake()
     {
         using var db = NewDb();
-        var oneSite = Study();
-        oneSite.Tags!["fed.sites"] = "tre-a";
+        var unknownSite = Study();
+        unknownSite.Tags!["fed.sites"] = "tre-a|tre-unknown";
 
-        AssertError(await Tes(db).CreateTaskAsync(oneSite, default), 400, FederatedTaskErrorCodes.InvalidTask);
+        AssertError(await Tes(db).CreateTaskAsync(unknownSite, default), 400, FederatedTaskErrorCodes.InvalidTask);
         var id = await Submit(db);
 
         Assert.Equal(id, db.FederatedStudyVersions.Single().VersionId);

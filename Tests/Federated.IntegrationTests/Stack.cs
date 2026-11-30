@@ -45,7 +45,7 @@ public sealed class StackSettings
     /// <summary>A second registered TRE with no Agent: its parts stay queued until they are cancelled.</summary>
     public const string OtherTre = "other-tre";
 
-    /// <summary>A study names at least 2 hospitals. other-tre has no Agent on this stack, so its part stays queued.</summary>
+    /// <summary>A study with both hospitals. other-tre has no Agent on this stack, so its part stays queued.</summary>
     public const string BothHospitals = $"{Tre}|{OtherTre}";
     public const string Image = "python-runner:1";
 }
@@ -356,6 +356,15 @@ public sealed class EgressClient
         response.EnsureSuccessStatusCode();
         return JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsArray()
             .Any(r => r?["submissionId"]?.GetValue<string>() == taskId);
+    }
+
+    /// <summary>The study the Agent registered with the task's review request, as the Egress app stores it.</summary>
+    public async Task<JsonNode> GetStudyAsync(string taskId)
+    {
+        var row = await WaitForRowAsync(taskId, TimeSpan.FromSeconds(60));
+        using var get = await SendAsync(HttpMethod.Get, $"/api/DataEgress/GetEgress?id={row}");
+        get.EnsureSuccessStatusCode();
+        return JsonNode.Parse(await get.Content.ReadAsStringAsync())!["study"]!;
     }
 
     /// <summary>Decides every file of the task's review request and completes it, as the Egress UI does.</summary>
