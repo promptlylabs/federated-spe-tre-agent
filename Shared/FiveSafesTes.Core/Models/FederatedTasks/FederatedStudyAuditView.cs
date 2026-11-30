@@ -14,6 +14,8 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         [JsonProperty("version")] public int Version { get; set; }
         [JsonProperty("version_id")] public Guid VersionId { get; set; }
         [JsonProperty("submitted_by")] public string? SubmittedBy { get; set; }
+        [JsonProperty("permit_id")] public string? PermitId { get; set; }
+        [JsonProperty("requested_by")] public string? RequestedBy { get; set; }
         [JsonProperty("submitted_at")] public DateTime SubmittedAt { get; set; }
         [JsonProperty("code_sha256")] public string CodeSha256 { get; set; } = "";
         [JsonProperty("deadline_at")] public DateTime DeadlineAt { get; set; }

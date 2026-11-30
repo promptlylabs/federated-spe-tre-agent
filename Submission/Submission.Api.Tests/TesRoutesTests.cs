@@ -34,8 +34,8 @@ public class TesRoutesTests
         return db;
     }
 
-    private static TaskServiceApiController Tes(ApplicationDbContext db) =>
-        new(db, new FederatedTaskSettings(), new AgentPollDispatch())
+    private static TaskServiceApiController Tes(ApplicationDbContext db, FakeDaamsPermits? permits = null) =>
+        new(db, new FederatedTaskSettings(), new AgentPollDispatch(), permits ?? new FakeDaamsPermits())
         {
             ControllerContext = new ControllerContext
             {
@@ -49,7 +49,7 @@ public class TesRoutesTests
 
     /// <summary>The TES controller as a hospital's Agent calls it: its Keycloak client, as GetAgentTre reads it.</summary>
     private static TaskServiceApiController Hospital(ApplicationDbContext db, string tre) =>
-        new(db, new FederatedTaskSettings(), new AgentPollDispatch())
+        new(db, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits())
         {
             ControllerContext = new ControllerContext
             {
@@ -65,6 +65,8 @@ public class TesRoutesTests
     {
         var task = FederatedTesProfile.BuildCodeTask("cohort_2024", Code, studyId, "tre-a|tre-b");
         task.Name = name;
+        task.Tags!["fed.permit_id"] = "PERMIT-1";
+        task.Tags!["fed.requested_by"] = "ana.silva";
         return task;
     }
 
@@ -128,7 +130,7 @@ public class TesRoutesTests
     {
         using var db = NewDb();
         var version = await Submit(db);
-        var human = new TaskServiceApiController(db, new FederatedTaskSettings(), new AgentPollDispatch())
+        var human = new TaskServiceApiController(db, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits())
         {
             ControllerContext = new ControllerContext
             {
@@ -178,10 +180,21 @@ public class TesRoutesTests
         Assert.False(string.IsNullOrEmpty(info.Organization.Name));
         Assert.False(string.IsNullOrEmpty(info.Organization.Url));
         Assert.False(string.IsNullOrEmpty(info.Version));
-        foreach (var tag in new[] { "fed.sites", "fed.study_id", "fed.code_sha256", "fed.request_id" })
+        foreach (var tag in new[] { "fed.sites", "fed.study_id", "fed.code_sha256", "fed.request_id", "fed.permit_id", "fed.requested_by" })
         {
             Assert.Contains(tag, info.Description);
         }
+    }
+
+    [Fact]
+    public async Task CreateTask_refuses_a_revoked_permit()
+    {
+        using var db = NewDb();
+
+        var result = await Tes(db, new FakeDaamsPermits(DaamsPermitStatus.Revoked)).CreateTaskAsync(Study(), default);
+
+        AssertError(result, 400, "permit_revoked");
+        Assert.Empty(db.FederatedStudyVersions);
     }
 
     [Fact]

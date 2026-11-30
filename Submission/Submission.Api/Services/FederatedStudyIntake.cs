@@ -25,12 +25,15 @@ namespace Submission.Api.Services
         private readonly ApplicationDbContext _db;
         private readonly FederatedTaskSettings _settings;
         private readonly IFederatedTaskDispatch _dispatch;
+        private readonly IDaamsPermits _permits;
 
-        public FederatedStudyIntake(ApplicationDbContext db, FederatedTaskSettings settings, IFederatedTaskDispatch dispatch)
+        public FederatedStudyIntake(ApplicationDbContext db, FederatedTaskSettings settings, IFederatedTaskDispatch dispatch,
+            IDaamsPermits permits)
         {
             _db = db;
             _settings = settings;
             _dispatch = dispatch;
+            _permits = permits;
         }
 
         /// <summary>200 with the version's id (<see cref="TesCreateTaskResponse"/>), or the refusal as a <see cref="FederatedApiError"/>.</summary>
@@ -43,6 +46,19 @@ namespace Submission.Api.Services
             }
 
             var spec = parsed.Spec!;
+            // DAAMS names the researcher and the data permit on every study; a hospital's part may lack them, so the profile
+            // reads them and intake requires them.
+            if (spec.PermitId is null)
+            {
+                return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask,
+                    $"tag '{FederatedTesProfile.PermitIdTag}' is required: the data permit the study runs under");
+            }
+            if (spec.RequestedBy is null)
+            {
+                return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask,
+                    $"tag '{FederatedTesProfile.RequestedByTag}' is required: the researcher behind the study");
+            }
+
             // A study with several hospitals pools their results with the same file's aggregate(); without it every hospital
             // would run and review the study for nothing. With one hospital, aggregate() is optional: the result is released
             // on its own. A function defined some other way still fails at the aggregator.
@@ -69,6 +85,7 @@ namespace Submission.Api.Services
             FederatedStudyFanOut.ClearServerOwnedFields(task);
             var tesTaskJson = JsonConvert.SerializeObject(task);
 
+            DaamsPermitStatus? permitStatus = null;
             for (var attempt = 0; attempt < MaxEnqueueAttempts; attempt++)
             {
                 // A repeated fed.request_id: the version it created, or a conflict if the content differs. Before the
@@ -86,6 +103,14 @@ namespace Submission.Api.Services
                             : Error(StatusCodes.Status409Conflict, FederatedTaskErrorCodes.RequestIdConflict,
                                 "fed.request_id was already used for a different submission");
                     }
+                }
+
+                // The permit is checked once per call, after the replay check: a retry of an accepted submission gets its study
+                // back even if the permit has ended since. DAAMS's status is the only judge; no dates are compared.
+                permitStatus ??= await _permits.GetStatusAsync(spec.PermitId, cancellationToken);
+                if (PermitRefusal(permitStatus.Value, spec.PermitId) is { } refusal)
+                {
+                    return refusal;
                 }
 
                 // Only the latest version can block: an older one is either ended or was followed by a newer submission.
@@ -114,6 +139,8 @@ namespace Submission.Api.Services
                     TesTaskJson = tesTaskJson,
                     SubmittedAt = submittedAt,
                     SubmittedBy = user.FindFirst("preferred_username")?.Value,
+                    PermitId = spec.PermitId,
+                    RequestedBy = spec.RequestedBy,
                     RequestId = spec.RequestId,
                     DeadlineAt = submittedAt.AddMinutes(_settings.StudyTimeoutMinutes)
                 };
@@ -128,7 +155,8 @@ namespace Submission.Api.Services
 
                 _db.FederatedStudyVersions.Add(version);
                 FederatedAudit.Add(_db, FiveSafesTes.Core.Models.LogType.FederatedStudySubmitted, user, http,
-                    new { versionId = version.VersionId, studyId = version.StudyId, version = version.Version, codeSha256 = version.CodeSha256, sites = version.Sites });
+                    new { versionId = version.VersionId, studyId = version.StudyId, version = version.Version, codeSha256 = version.CodeSha256, sites = version.Sites,
+                        permitId = version.PermitId, requestedBy = version.RequestedBy });
                 try
                 {
                     await _db.SaveChangesAsync(cancellationToken);
@@ -154,6 +182,19 @@ namespace Submission.Api.Services
             return Error(StatusCodes.Status409Conflict, FederatedTaskErrorCodes.TaskBusy,
                 "the study is being submitted by other requests, try again");
         }
+
+        private static ObjectResult? PermitRefusal(DaamsPermitStatus status, string permitId) => status switch
+        {
+            DaamsPermitStatus.Active => null,
+            DaamsPermitStatus.NotFound => Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.PermitMissing,
+                $"data permit '{permitId}' is not known to DAAMS"),
+            DaamsPermitStatus.Expired => Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.PermitExpired,
+                $"data permit '{permitId}' has expired"),
+            DaamsPermitStatus.Revoked => Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.PermitRevoked,
+                $"data permit '{permitId}' was revoked"),
+            _ => Error(StatusCodes.Status503ServiceUnavailable, FederatedTaskErrorCodes.PermitUnavailable,
+                "the data permit could not be checked with DAAMS; try again later")
+        };
 
         private static ObjectResult Error(int status, string code, string message) =>
             new(new FederatedApiError { ErrorCode = code, ErrorMessage = message }) { StatusCode = status };

@@ -50,11 +50,11 @@ namespace Submission.Api.Tests
         };
 
         private static FederatedTaskController ControllerFor(ApplicationDbContext db, string username, FakeResultStore? store = null,
-            FederatedTaskSettings? settings = null, IFederatedTaskDispatch? dispatch = null)
+            FederatedTaskSettings? settings = null, IFederatedTaskDispatch? dispatch = null, FakeDaamsPermits? permits = null)
         {
             var identity = new ClaimsIdentity([new Claim("preferred_username", username)], "test");
             return new FederatedTaskController(db, store ?? new FakeResultStore(), settings ?? new FederatedTaskSettings(),
-                dispatch ?? new AgentPollDispatch())
+                dispatch ?? new AgentPollDispatch(), permits ?? new FakeDaamsPermits())
             {
                 ControllerContext = new ControllerContext
                 {
@@ -70,7 +70,7 @@ namespace Submission.Api.Tests
             ControllerWithClaims(db, null, claims);
 
         private static FederatedTaskController ControllerWithClaims(ApplicationDbContext db, FakeResultStore? store, params Claim[] claims) =>
-            new(db, store ?? new FakeResultStore(), new FederatedTaskSettings(), new AgentPollDispatch())
+            new(db, store ?? new FakeResultStore(), new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits())
             {
                 ControllerContext = new ControllerContext
                 {
@@ -90,7 +90,7 @@ namespace Submission.Api.Tests
 
         // A study names two hospitals: intake refuses fewer.
         private static TesTask AnalysisTask(string tre = "tre-a|tre-b", string dataset = "cohort_2024") =>
-            FederatedTesProfile.BuildCodeTask(dataset, Code, "study-1", tre);
+            FakeDaamsPermits.WithPermit(FederatedTesProfile.BuildCodeTask(dataset, Code, "study-1", tre));
 
         private static FederatedStudyVersion NewVersion(ApplicationDbContext db, string studyId = "study-1") =>
             new()
@@ -417,6 +417,8 @@ namespace Submission.Api.Tests
             {
                 ["fed.sites"] = "tre-a|tre-b",
                 ["fed.study_id"] = "study-1",
+                ["fed.permit_id"] = "PERMIT-1",
+                ["fed.requested_by"] = "ana.silva",
                 ["fed.code_sha256"] = Convert.ToHexStringLower(
                     System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(code)))
             }
@@ -462,6 +464,78 @@ namespace Submission.Api.Tests
                 Assert.Contains("fed.request_id", AssertError(result, 400, FederatedTaskErrorCodes.InvalidTask).ErrorMessage);
                 Assert.Empty(db.FederatedStudyVersions);
             }
+        }
+
+        [Theory]
+        [InlineData("fed.permit_id")]
+        [InlineData("fed.requested_by")]
+        public async Task Enqueue_refuses_without_researcher_or_permit(string missingTag)
+        {
+            using var db = NewDb();
+            var permits = new FakeDaamsPermits();
+            var task = CodeTask();
+            task.Tags!.Remove(missingTag);
+
+            var result = await ControllerFor(db, "dare-admin", permits: permits).Enqueue(task);
+
+            Assert.Contains(missingTag, AssertError(result, 400, FederatedTaskErrorCodes.InvalidTask).ErrorMessage);
+            Assert.Empty(db.FederatedStudyVersions);
+            Assert.Empty(permits.Lookups);
+        }
+
+        [Theory]
+        [InlineData(DaamsPermitStatus.NotFound, 400, "permit_missing")]
+        [InlineData(DaamsPermitStatus.Expired, 400, "permit_expired")]
+        [InlineData(DaamsPermitStatus.Revoked, 400, "permit_revoked")]
+        [InlineData(DaamsPermitStatus.Unavailable, 503, "permit_unavailable")]
+        public async Task Enqueue_refuses_a_permit_DAAMS_does_not_allow(DaamsPermitStatus status, int httpStatus, string code)
+        {
+            using var db = NewDb();
+            var dispatch = new RecordingDispatch();
+
+            var result = await ControllerFor(db, "dare-admin", dispatch: dispatch, permits: new FakeDaamsPermits(status)).Enqueue(CodeTask());
+
+            AssertError(result, httpStatus, code);
+            Assert.Empty(db.FederatedStudyVersions);
+            Assert.Empty(db.FederatedTasks);
+            Assert.Empty(dispatch.Sent);
+        }
+
+        [Fact]
+        public async Task Enqueue_stores_the_permit_and_researcher()
+        {
+            using var db = NewDb();
+            var permits = new FakeDaamsPermits();
+
+            var versionId = EnqueuedVersionId(await ControllerFor(db, "dare-admin", permits: permits).Enqueue(CodeTask()));
+
+            Assert.Equal(["PERMIT-1"], permits.Lookups);
+            var version = db.FederatedStudyVersions.Single();
+            Assert.Equal(("PERMIT-1", "ana.silva"), (version.PermitId, version.RequestedBy));
+            var json = JsonConvert.SerializeObject(ViewOf(await ControllerFor(db, "dare-admin").GetStudyVersion(versionId.ToString())));
+            Assert.Contains("\"permit_id\":\"PERMIT-1\"", json);
+            Assert.Contains("\"requested_by\":\"ana.silva\"", json);
+            var audit = db.AuditLogs.Single(a => a.LogType == FiveSafesTes.Core.Models.LogType.FederatedStudySubmitted).HistoricFormData;
+            Assert.Contains("PERMIT-1", audit);
+            Assert.Contains("ana.silva", audit);
+            Assert.All(db.FederatedTasks, t => Assert.Contains("fed.permit_id", t.TesTaskJson));
+            Assert.All(db.FederatedTasks, t => Assert.Contains("fed.requested_by", t.TesTaskJson));
+        }
+
+        // A retry of an accepted submission gets its study back, even when the permit has ended since: the permit was
+        // checked when the study was accepted.
+        [Fact]
+        public async Task A_replayed_request_is_not_checked_again()
+        {
+            using var db = NewDb();
+            var permits = new FakeDaamsPermits();
+
+            var first = EnqueuedVersionId(await ControllerFor(db, "dare-admin", permits: permits).Enqueue(WithRequestId(CodeTask(), "r1")));
+            permits.Status = DaamsPermitStatus.Revoked;
+            var again = EnqueuedVersionId(await ControllerFor(db, "dare-admin", permits: permits).Enqueue(WithRequestId(CodeTask(), "r1")));
+
+            Assert.Equal(first, again);
+            Assert.Single(permits.Lookups);
         }
 
         // A client that retries after a timeout gets the study it already created, even though that version is still open

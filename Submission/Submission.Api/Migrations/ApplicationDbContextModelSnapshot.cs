@@ -107,6 +107,9 @@ namespace Submission.Api.Migrations
                     b.Property<string>("OutcomeReason")
                         .HasColumnType("text");
 
+                    b.Property<string>("PermitId")
+                        .HasColumnType("text");
+
                     b.Property<string>("PooledResultBucket")
                         .HasColumnType("text");
 
@@ -120,6 +123,9 @@ namespace Submission.Api.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("RequestId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("RequestedBy")
                         .HasColumnType("text");
 
                     b.Property<string>("Sites")

@@ -37,7 +37,7 @@ namespace Submission.Api.Tests
         };
 
         private FederatedTaskController Studies(string user = "control-admin") =>
-            new(_db, _store, new FederatedTaskSettings(), new AgentPollDispatch()) { ControllerContext = As(user) };
+            new(_db, _store, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits()) { ControllerContext = As(user) };
 
         private FederatedAggregationController Aggregation(string user) => new(_db, _store) { ControllerContext = As(user) };
 
@@ -99,7 +99,7 @@ namespace Submission.Api.Tests
         public async Task Enqueue_records_the_submitter_and_writes_an_audit_entry()
         {
             const string code = "def site_analysis(df):\n    return {'n': len(df)}\n\n\ndef aggregate(results):\n    return results[0]\n";
-            var task = FederatedTesProfile.BuildCodeTask("cohort_2024", code, "study-9", "tre-a|tre-b");
+            var task = FakeDaamsPermits.WithPermit(FederatedTesProfile.BuildCodeTask("cohort_2024", code, "study-9", "tre-a|tre-b"));
 
             var result = await Studies("alice").Enqueue(task);
 
