@@ -218,7 +218,18 @@ namespace Agent.Api
                 // A run of researcher code started by an earlier poll passed the input checks and was marked running
                 // then; it is only checked now. Without a run, the task is checked and started.
                 string? fileKey = null;
-                if (!await _execution.HasRunAsync(storeKey, CancellationToken.None))
+                bool hasRun;
+                try
+                {
+                    hasRun = await _execution.HasRunAsync(storeKey, CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    await RetryOrReportDockerFaultAsync(taskId, storeKey, ex, ScanRecordAsync);
+                    return Hold.None;
+                }
+
+                if (!hasRun)
                 {
                     // The hospital's input checks run before the task is marked running and before any data is read.
                     // A task that fails one is rejected; one the TRE cannot judge now keeps its phase.
@@ -262,7 +273,18 @@ namespace Agent.Api
 
                     // At the TRE's limit of runs at the same time, the task is not started and keeps its phase. This
                     // comes before the running report, so a QUEUED task stays QUEUED while it waits.
-                    if (!await _execution.CanStartAsync(prepared.Spec!, CancellationToken.None))
+                    bool canStart;
+                    try
+                    {
+                        canStart = await _execution.CanStartAsync(prepared.Spec!, CancellationToken.None);
+                    }
+                    catch (Exception ex)
+                    {
+                        await RetryOrReportDockerFaultAsync(taskId, storeKey, ex, ScanRecordAsync);
+                        return Hold.None;
+                    }
+
+                    if (!canStart)
                     {
                         Log.Information("Federated tasks: task {TaskId} is not started this poll; the TRE is at its limit of runs at the same time",
                             taskId);
@@ -298,25 +320,9 @@ namespace Agent.Api
                         await _execution.RemoveRunAsync(storeKey, CancellationToken.None);
                     return Hold.None;
                 }
-                catch (Exception ex) when (DockerCodeRunner.IsTransient(ex))
-                {
-                    var since = _dockerFaults.FirstSeen(taskId, _clock.GetUtcNow());
-                    if (!HasWaitedTooLong(since, _settings.DatasetUnreachableGiveUpMinutes))
-                    {
-                        Log.Warning(ex, "Federated tasks: Docker could not be reached for task {TaskId} (since {Since}); it keeps its phase and is tried again at the next poll",
-                            taskId, since);
-                        return Hold.None;
-                    }
-
-                    _dockerFaults.Clear(taskId);
-                    if (await ReportErrorAsync(InternalError(taskId, ex), await ScanRecordAsync()))
-                        await _execution.RemoveRunAsync(storeKey, CancellationToken.None);
-                    return Hold.None;
-                }
                 catch (Exception ex)
                 {
-                    if (await ReportErrorAsync(InternalError(taskId, ex), await ScanRecordAsync()))
-                        await _execution.RemoveRunAsync(storeKey, CancellationToken.None);
+                    await RetryOrReportDockerFaultAsync(taskId, storeKey, ex, ScanRecordAsync);
                     return Hold.None;
                 }
 
@@ -744,6 +750,32 @@ namespace Agent.Api
                 Log.Warning("Federated tasks: Submission did not accept the running report for task {TaskId} (status {Status}, {ErrorCode}); it will be retried on the next poll",
                     taskId, outcome.StatusCode, outcome.ErrorCode);
             return false;
+        }
+
+        /// <summary>
+        /// A fault of the task's execution (checking for its run, for room to start one, or running it). One that may pass
+        /// by itself (<see cref="DockerCodeRunner.IsTransient"/>) keeps the task's phase for DatasetUnreachableGiveUpMinutes
+        /// from the first such fault; any other cannot be fixed by waiting, so it is reported at once. Once the report is
+        /// settled, the task's run (if any) is removed.
+        /// </summary>
+        private async Task RetryOrReportDockerFaultAsync(string taskId, string storeKey, Exception ex,
+            Func<Task<ScanRecord?>> scan)
+        {
+            if (DockerCodeRunner.IsTransient(ex))
+            {
+                var since = _dockerFaults.FirstSeen(taskId, _clock.GetUtcNow());
+                if (!HasWaitedTooLong(since, _settings.DatasetUnreachableGiveUpMinutes))
+                {
+                    Log.Warning(ex, "Federated tasks: Docker could not be reached for task {TaskId} (since {Since}); it keeps its phase and is tried again at the next poll",
+                        taskId, since);
+                    return;
+                }
+
+                _dockerFaults.Clear(taskId);
+            }
+
+            if (await ReportErrorAsync(InternalError(taskId, ex), await scan()))
+                await _execution.RemoveRunAsync(storeKey, CancellationToken.None);
         }
 
         /// <summary>

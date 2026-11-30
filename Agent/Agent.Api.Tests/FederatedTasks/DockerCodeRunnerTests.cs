@@ -577,7 +577,7 @@ public class DockerCodeRunnerTests
     }
 
     [DockerFact]
-    public async Task NoLogsKept()
+    public async Task Run_container_is_locked_down()
     {
         var runner = Runner();
         var taskId = NewTaskId();
@@ -606,8 +606,11 @@ public class DockerCodeRunnerTests
             Assert.Equal("fsize", fsize.Name);
             Assert.Equal(request.TmpBytes, fsize.Soft);
             Assert.Equal(request.TmpBytes, fsize.Hard);
+            // The run stops itself a minute after MaxRunMinutes, even when no Agent polls it (Agent down, or cancelled
+            // while down).
             Assert.Equal(
-                ["run-analysis", "/code/analysis.py", $"/data/{Dataset}", "/outputs/result.json"],
+                ["timeout", "-s", "KILL", $"{(_settings.MaxRunMinutes + 1) * 60}s",
+                    "run-analysis", "/code/analysis.py", $"/data/{Dataset}", "/outputs/result.json"],
                 inspect.Config.Cmd);
             Assert.Empty(inspect.Config.Env?.Where(e => e.StartsWith("FED", StringComparison.Ordinal)) ?? []);
             Assert.Equal(request.DatasetSha256, inspect.Config.Labels["fed.dataset-sha256"]);

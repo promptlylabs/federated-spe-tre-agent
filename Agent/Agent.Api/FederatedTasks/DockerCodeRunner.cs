@@ -52,11 +52,13 @@ namespace Agent.Api.FederatedTasks
 
         private readonly IDockerClient _docker;
         private readonly string _owner;
+        private readonly int _runSeconds;
 
         public DockerCodeRunner(IDockerClient docker, FederatedTaskSettings settings)
         {
             _docker = docker;
             _owner = settings.IsAggregator ? "aggregator" : "hospital";
+            _runSeconds = (settings.MaxRunMinutes + 1) * 60;
         }
 
         /// <summary>Whether this Agent made something with these labels (a missing owner is the hospital's).</summary>
@@ -251,7 +253,12 @@ namespace Agent.Api.FederatedTasks
                 Image = request.Image,
                 // Built by the Agent (here from the dataset name, or the aggregator's); never the task's command, env or other
                 // executor fields.
-                Cmd = request.Command?.ToList() ?? ["run-analysis", "/code/analysis.py", $"/data/{request.DatasetName}", ResultPath],
+                // timeout stops the run a minute after MaxRunMinutes even when no Agent polls it (the Agent is down, or the
+                // task was cancelled while it was down); the Agent's own check normally reports the timeout first.
+                Cmd = [
+                    "timeout", "-s", "KILL", $"{_runSeconds}s",
+                    ..request.Command ?? ["run-analysis", "/code/analysis.py", $"/data/{request.DatasetName}", ResultPath]
+                ],
                 User = RunUser,
                 Labels = labels,
                 NetworkDisabled = true,
