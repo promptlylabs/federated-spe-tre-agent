@@ -5,7 +5,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
     {
         /// <summary>
         /// Enough hospitals released a result (<see cref="FederatedStudyOutcomeReasons.RequiredReleases"/>: 2, or 1 when the
-        /// study names one hospital); 3.3 pools them.
+        /// study names one hospital); the aggregator pools them.
         /// </summary>
         ReadyForAggregation,
 

@@ -60,7 +60,7 @@ public class AggregationTests
         Assert.Equal(myN + 20, value.GetProperty("n").GetInt32());
         Assert.Equal((myN * myMean + 20 * 30.0) / (myN + 20), value.GetProperty("mean_age").GetDouble(), 9);
 
-        // 3.4: the pooled result read back, hash checked, and the audit trail of how it was produced.
+        // The pooled result read back, hash checked, and the audit trail of how it was produced.
         var (status, served) = await stack.Submission.GetStudyResultAsync(version.VersionId!);
         Assert.Equal(200, status);
         Assert.Equal(pooledBytes, served);
