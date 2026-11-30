@@ -19,7 +19,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         public string CodeSha256 { get; set; } = string.Empty;
 
-        /// <summary>The submitted TES task. Written once, at intake: nothing may change it afterwards (init-only; ANZE-6045).</summary>
+        /// <summary>The submitted TES task. Written once, at intake: nothing may change it afterwards (init-only).</summary>
         public string TesTaskJson { get; init; } = string.Empty;
 
         /// <summary>UTC.</summary>

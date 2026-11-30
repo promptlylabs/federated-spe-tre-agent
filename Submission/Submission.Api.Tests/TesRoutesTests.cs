@@ -17,7 +17,7 @@ using Xunit;
 
 namespace Submission.Api.Tests;
 
-/// <summary>The standard GA4GH TES routes, which serve federated studies only (ANZE-6134).</summary>
+/// <summary>The standard GA4GH TES routes, which serve federated studies only.</summary>
 public class TesRoutesTests
 {
     private const string Code = "def site_analysis(df):\n    return {'n': len(df)}\n\n\ndef aggregate(results):\n    return {'n': sum(r['n'] for r in results)}\n";
