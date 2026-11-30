@@ -78,6 +78,21 @@ public class EgressReviewClientTests
     private static EgressRegistration Registration() =>
         new(TaskId, "Count by sex", "study-1", "print(1)", "{\"n\":1}", "abc123", "federated-outputs", 1);
 
+    [Theory]
+    [InlineData("PERMIT-1", "ana.silva")]
+    [InlineData(null, null)]
+    public async Task Client_sends_researcher_and_permit_with_the_study(string? permitId, string? researcher)
+    {
+        var handler = new StubHandler(HttpStatusCode.OK, "{\"Result\":true}");
+
+        await Client(handler).RegisterAsync(Registration() with { PermitId = permitId, Researcher = researcher }, CancellationToken.None);
+
+        var study = JObject.Parse(handler.Body!)["Study"]!;
+        Assert.Equal(researcher, (string?)study["Researcher"]);
+        if (permitId == null) Assert.Equal(JTokenType.Null, study["DataPermit"]!.Type);
+        else Assert.Equal(permitId, (string?)study["DataPermit"]!["Identifier"]);
+    }
+
     [Fact]
     public async Task Client_treats_already_registered_as_success()
     {
