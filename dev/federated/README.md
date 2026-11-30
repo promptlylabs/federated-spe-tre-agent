@@ -17,7 +17,7 @@ docker compose -f dev/federated/docker-compose.yml down -v         # stop and de
 ```
 
 On start, three one-shot steps prepare the test data:
-- `seed-tre` registers the TREs `my-tre` and `other-tre` in Submission. `other-tre` has no Agent on this stack, so its part of a study version stays `queued` until the version ends: it shows a study sent to two hospitals, one of which has not answered yet. A study with several hospitals needs at least 2 to release, and most studies here name both; a study that names only `my-tre` is released from its result alone (ANZE-6205). With one Agent, no study on this stack is ready for aggregation: one `my-tre` rejects ends `incomplete` at the next sweep (every 15 s here), and one it releases stays `open` until its deadline (30 minutes here), then ends `incomplete`;
+- `seed-tre` registers the TREs `my-tre` and `other-tre` in Submission. `other-tre` has no Agent on this stack, so its part of a study version stays `queued` until the version ends: it shows a study sent to two hospitals, one of which has not answered yet. A study with several hospitals needs at least 2 to release, and most studies here name both; a study that names only `my-tre` is released from its result alone (ANZE-6205). With one Agent, a study that names both hospitals is never ready for aggregation: one `my-tre` rejects ends `incomplete` at the next sweep (every 15 s here), and one it releases stays `open` until its deadline (30 minutes here), then ends `incomplete`;
 - `seed-dataset` uploads `data/cohort.csv` as `dataset/cohort_2024/cohort.csv`, and `data/schema.json` next to it (every task needs it);
 - `seed-egress-creds` stores the `egress-app` login (realm `tre-test`) in the Egress app, so the app can send decisions back to the Agent.
 

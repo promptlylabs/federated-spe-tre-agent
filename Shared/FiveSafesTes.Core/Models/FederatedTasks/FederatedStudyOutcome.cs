@@ -3,10 +3,16 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
     /// <summary>How a study version finished. Plain JSON on the study view, not a TES state.</summary>
     public enum FederatedStudyOutcome
     {
-        /// <summary>At least 2 hospitals released a result; 3.3 pools them.</summary>
+        /// <summary>
+        /// Enough hospitals released a result (<see cref="FederatedStudyOutcomeReasons.RequiredReleases"/>: 2, or 1 when the
+        /// study names one hospital); 3.3 pools them.
+        /// </summary>
         ReadyForAggregation,
 
-        /// <summary>Fewer than 2 hospitals released, or could still release, a result. Nothing is released to researchers.</summary>
+        /// <summary>
+        /// Fewer hospitals than <see cref="FederatedStudyOutcomeReasons.RequiredReleases"/> released, or could still release, a
+        /// result. Nothing is released to researchers.
+        /// </summary>
         Incomplete,
 
         /// <summary>An orchestrator admin cancelled the version.</summary>
