@@ -100,6 +100,23 @@ public class InputGateTests
         Assert.Null(outcome.Id);
     }
 
+    /// <summary>Intake asks DAAMS (the fake on this stack) for the permit; one it doesn't allow stops the study before any hospital.</summary>
+    [SkippableTheory]
+    [InlineData("PERMIT-DEV-EXPIRED", "permit_expired")]
+    [InlineData("PERMIT-DEV-REVOKED", "permit_revoked")]
+    [InlineData("PERMIT-UNKNOWN", "permit_missing")]
+    public async Task Intake_refuses_a_permit_DAAMS_does_not_allow(string permitId, string code)
+    {
+        stack.EnsureReady();
+        var body = SubmissionClient.CodeTask("cohort_2024", Code.CountRows);
+        body["tags"]!["fed.permit_id"] = permitId;
+
+        var outcome = await stack.Submission.EnqueueBodyAsync(body);
+
+        Assert.Equal((400, code), (outcome.Status, outcome.ErrorCode));
+        Assert.Null(outcome.Id);
+    }
+
     private static JsonObject WithTags(JsonObject task, JsonObject tags)
     {
         task["tags"] = tags;

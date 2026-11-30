@@ -1,0 +1,5 @@
+{
+  "PERMIT-DEV-ACTIVE": {"reference": "PERMIT-DEV-ACTIVE", "status": "active"},
+  "PERMIT-DEV-EXPIRED": {"reference": "PERMIT-DEV-EXPIRED", "status": "expired"},
+  "PERMIT-DEV-REVOKED": {"reference": "PERMIT-DEV-REVOKED", "status": "revoked"}
+}

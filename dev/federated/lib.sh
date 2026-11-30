@@ -36,13 +36,14 @@ token() { cached_login submission "$KEYCLOAK" Dare-Control-API dev-dare-control-
 
 # Prints the TES body of a code task: the Python file inline, fed.code_sha256 the SHA-256 of its bytes.
 # The hospitals are $SITES (default "my-tre|other-tre"; "my-tre" alone for a study with one hospital). The study is $STUDY_ID, by default a
-# new one per call, so one run never waits for another's open version.
+# new one per call, so one run never waits for another's open version. The data permit is $PERMIT_ID (default PERMIT-DEV-ACTIVE,
+# one of the fake DAAMS's permits) and the researcher $REQUESTED_BY (default "researcher").
 code_task_body() {
   local dataset=$1 file=$2
   [ -f "$file" ] || { echo "no such file: $file" >&2; return 1; }
-  python3 - "$dataset" "$file" "${SITES:-my-tre|other-tre}" "${STUDY_ID:-}" <<'PY'
+  python3 - "$dataset" "$file" "${SITES:-my-tre|other-tre}" "${STUDY_ID:-}" "${PERMIT_ID:-PERMIT-DEV-ACTIVE}" "${REQUESTED_BY:-researcher}" <<'PY'
 import hashlib, json, sys, uuid
-dataset, path, sites = sys.argv[1], sys.argv[2], sys.argv[3]
+dataset, path, sites, permit, researcher = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[5], sys.argv[6]
 study = sys.argv[4] or f"study-{uuid.uuid4().hex[:12]}"
 raw = open(path, "rb").read()
 print(json.dumps({
@@ -51,7 +52,8 @@ print(json.dumps({
     "inputs": [{"path": "/code/analysis.py", "type": "FILE", "content": raw.decode("utf-8")},
                {"url": f"dataset://{dataset}", "path": f"/data/{dataset}", "type": "DIRECTORY"}],
     "outputs": [{"path": "/outputs/result.json", "url": "result://", "type": "FILE"}],
-    "tags": {"fed.sites": sites, "fed.study_id": study, "fed.code_sha256": hashlib.sha256(raw).hexdigest()},
+    "tags": {"fed.sites": sites, "fed.study_id": study, "fed.code_sha256": hashlib.sha256(raw).hexdigest(),
+             "fed.permit_id": permit, "fed.requested_by": researcher},
 }))
 PY
 }
