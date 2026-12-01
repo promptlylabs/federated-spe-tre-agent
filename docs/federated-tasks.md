@@ -446,7 +446,20 @@ This is the contract DAAMS builds against; tests fail when a field or code chang
 | `error_code` | when aggregation failed |
 | `pooled_result_sha256` | once the pooled result is stored; DAAMS checks the file `GetStudyResult` returns against it |
 
-**By study**: `GET /v1/tasks?tag_key=fed.study_id&tag_value=<studyId>` lists the study's versions, newest first; the first is the current one.
+For a study summary, DAAMS reads the version's state and outcome like this:
+
+| DAAMS shows | `version_state` | `outcome` | TES `state` |
+|---|---|---|---|
+| Running | `open` | (none) | `RUNNING` |
+| Running (being pooled) | `ended` | `ready_for_aggregation` | `RUNNING` |
+| Result ready | `ended` | `aggregated`, with `pooled_result_sha256` | `COMPLETE` |
+| Incomplete: no result | `ended` | `incomplete` (`outcome_reason` says why, for example `minimum_unreachable` or `timeout_below_minimum`) | `CANCELED` |
+| Failed | `ended` | `failed`, with `error_code` | `EXECUTOR_ERROR` or `SYSTEM_ERROR` |
+| Stopping, then stopped | `canceling`, then `ended` | `canceled` | `CANCELING`, then `CANCELED` |
+
+`outcome_message` is a sentence for people saying why the version ended. An outcome DAAMS doesn't know is shown with that message.
+
+**By study**: `GET /v1/tasks?tag_key=fed.study_id&tag_value=<studyId>&view=BASIC` lists the study's versions, newest first, each with its metadata; the first is the current one.
 
 **A hospital's task**, `GET /v1/tasks/{taskId}` (the `hospital.<tre>.task_id` above), in `logs[0].metadata`:
 
