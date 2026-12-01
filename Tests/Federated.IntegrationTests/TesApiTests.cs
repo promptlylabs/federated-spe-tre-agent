@@ -46,7 +46,7 @@ public class TesApiTests
         var (status, error) = await stack.Submission.TesAsync(HttpMethod.Post, "/v1/tasks",
             SubmissionClient.CodeTask("cohort_2024", Code.CountRows, image: "python:3.12"));
 
-        Assert.Equal((400, "invalid_task"), (status, error!["error_code"]!.GetValue<string>()));
+        Assert.Equal((400, "image_not_approved"), (status, error!["error_code"]!.GetValue<string>()));
         var (_, after) = await stack.Submission.TesAsync(HttpMethod.Get, "/v1/tasks?view=MINIMAL&page_size=2047");
         Assert.Equal(before!["tasks"]!.AsArray().Count, after!["tasks"]!.AsArray().Count);
     }

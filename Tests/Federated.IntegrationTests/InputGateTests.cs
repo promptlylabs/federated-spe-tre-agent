@@ -72,11 +72,11 @@ public class InputGateTests
     }
 
     [SkippableTheory]
-    [InlineData("old count task")]
-    [InlineData("foreign image")]
-    [InlineData("old tag names")]
-    [InlineData("code that does not match its hash")]
-    public async Task Submission_refuses_a_task_outside_the_federated_profile(string kind)
+    [InlineData("old count task", "invalid_task")]
+    [InlineData("foreign image", "image_not_approved")]
+    [InlineData("old tag names", "invalid_task")]
+    [InlineData("code that does not match its hash", "code_hash_mismatch")]
+    public async Task Submission_refuses_a_task_outside_the_federated_profile(string kind, string code)
     {
         stack.EnsureReady();
         var body = kind switch
@@ -96,7 +96,7 @@ public class InputGateTests
         var outcome = await stack.Submission.EnqueueBodyAsync(body);
 
         Assert.Equal(400, outcome.Status);
-        Assert.Equal("invalid_task", outcome.ErrorCode);
+        Assert.Equal(code, outcome.ErrorCode);
         Assert.Null(outcome.Id);
     }
 

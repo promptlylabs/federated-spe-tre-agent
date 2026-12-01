@@ -381,8 +381,7 @@ public class DoFederatedTaskWorkTests
         await Work(client, new FailingResolveReader(), settings: Approving(RunnerImage)).Execute();
 
         var report = Assert.Single(client.Reports);
-        Assert.Equal("invalid_task", report.ErrorCode);
-        Assert.Equal("tag 'fed.code_sha256' does not match the code", report.ErrorMessage);
+        Assert.Equal("code_hash_mismatch", report.ErrorCode);
         Assert.Empty(client.ProgressCalls);
     }
 

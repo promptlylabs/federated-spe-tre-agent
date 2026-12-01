@@ -103,7 +103,7 @@ public class AggregationTests
 
         var outcome = await stack.Submission.EnqueueCodeAsync("cohort_2024", Code.NoAggregate);
 
-        Assert.Equal((400, "invalid_task"), (outcome.Status, outcome.ErrorCode));
+        Assert.Equal((400, "aggregate_missing"), (outcome.Status, outcome.ErrorCode));
     }
 
     /// <summary>

@@ -65,9 +65,9 @@ namespace Submission.Api.Services
             var code = task.Inputs?.FirstOrDefault(i => i.Path == FederatedTesProfile.CodePath)?.Content;
             if (spec.Sites.Count > 1 && !FederatedCode.DefinesAggregate(code))
             {
-                return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask,
-                    "the code has no aggregate(results) function; a study with more than one hospital needs it to pool their results. " +
-                    "Define it at the top level of the file, as 'def aggregate(results):' (not inside a class or another function)");
+                return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.AggregateMissing,
+                    "a study with more than one hospital needs an aggregate(results) function to pool their results; define it at " +
+                    "the top level of the analysis file, as 'def aggregate(results):' (not inside a class or another function)");
             }
 
             var tres = await _db.Tres
@@ -78,8 +78,10 @@ namespace Submission.Api.Services
             var missing = spec.Sites.Where(x => !tresBySite.ContainsKey(x)).ToList();
             if (missing.Count > 0)
             {
-                return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask,
-                    $"TRE(s) {string.Join(", ", missing.Select(x => $"'{x}'"))} don't exist");
+                // Which one is in the server log only: the message repeats nothing submitted (DAAMS knows what it sent).
+                Log.Information("Federated intake: TRE(s) {Missing} are not registered", string.Join(", ", missing));
+                return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.UnknownHospital,
+                    "a hospital in this study is not part of the federation");
             }
 
             FederatedStudyFanOut.ClearServerOwnedFields(task);
@@ -108,7 +110,7 @@ namespace Submission.Api.Services
                 // The permit is checked once per call, after the replay check: a retry of an accepted submission gets its study
                 // back even if the permit has ended since. DAAMS's status is the only judge; no dates are compared.
                 permitStatus ??= await _permits.GetStatusAsync(spec.PermitId, cancellationToken);
-                if (PermitRefusal(permitStatus.Value, spec.PermitId) is { } refusal)
+                if (PermitRefusal(permitStatus.Value) is { } refusal)
                 {
                     return refusal;
                 }
@@ -183,15 +185,15 @@ namespace Submission.Api.Services
                 "the study is being submitted by other requests, try again");
         }
 
-        private static ObjectResult? PermitRefusal(DaamsPermitStatus status, string permitId) => status switch
+        private static ObjectResult? PermitRefusal(DaamsPermitStatus status) => status switch
         {
             DaamsPermitStatus.Active => null,
             DaamsPermitStatus.NotFound => Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.PermitMissing,
-                $"data permit '{permitId}' is not known to DAAMS"),
+                "the data permit is not known to DAAMS"),
             DaamsPermitStatus.Expired => Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.PermitExpired,
-                $"data permit '{permitId}' has expired"),
+                "the data permit has expired"),
             DaamsPermitStatus.Revoked => Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.PermitRevoked,
-                $"data permit '{permitId}' was revoked"),
+                "the data permit was revoked"),
             _ => Error(StatusCodes.Status503ServiceUnavailable, FederatedTaskErrorCodes.PermitUnavailable,
                 "the data permit could not be checked with DAAMS; try again later")
         };

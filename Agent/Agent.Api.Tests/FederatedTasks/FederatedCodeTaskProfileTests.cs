@@ -83,8 +83,6 @@ public class FederatedCodeTaskProfileTests
 
     public static TheoryData<string, Action<TesTask>, string> Violations => new()
     {
-        { "image not approved", t => t.Executors[0].Image = "python-runner:2",
-            "executor image must be an approved runner image" },
         { "env set", t => t.Executors[0].Env = new Dictionary<string, string> { ["PYTHONPATH"] = "/x" },
             "executor env, workdir, stdin, stdout and stderr must not be set" },
         { "workdir set", t => t.Executors[0].Workdir = "/tmp",
@@ -122,8 +120,6 @@ public class FederatedCodeTaskProfileTests
         { "too much disk", t => t.Resources!.DiskGb = 21, "resources.disk_gb must be more than 0 and at most 20" },
         { "no code hash", t => t.Tags!.Remove("fed.code_sha256"),
             "tag 'fed.code_sha256' must be a lowercase hex SHA-256" },
-        { "hash of other code", t => t.Tags!["fed.code_sha256"] = Sha("print(1)\n"),
-            "tag 'fed.code_sha256' does not match the code" },
         { "no study id", t => t.Tags!.Remove("fed.study_id"), "tag 'fed.study_id' is required" },
         { "resource zones", t => t.Resources!.Zones = ["eu-west-1a"], "resources may only set cpu_cores, ram_gb and disk_gb" },
         { "resource backend parameters", t => t.Resources!.BackendParameters = new Dictionary<string, string> { ["x"] = "y" },
@@ -149,6 +145,22 @@ public class FederatedCodeTaskProfileTests
         Assert.False(result.IsSuccess, name);
         Assert.Equal("invalid_task", result.ErrorCode);
         Assert.Equal(message, result.ErrorMessage);
+    }
+
+    // Refusals DAAMS can expect have their own code and a message for the researcher that repeats nothing submitted.
+    [Theory]
+    [InlineData("image", "image_not_approved", "the analysis must run in an approved runner image")]
+    [InlineData("hash", "code_hash_mismatch", "the analysis file changed after its hash was taken; submit it again")]
+    [InlineData("size", "code_too_large", "the analysis file is larger than 256 KiB")]
+    public void Refusals_DAAMS_can_expect_have_their_own_code(string what, string code, string message)
+    {
+        var task = what == "size" ? ValidCodeTask(new string('a', 262145)) : ValidCodeTask();
+        if (what == "image") task.Executors[0].Image = "python-runner:2";
+        if (what == "hash") task.Tags!["fed.code_sha256"] = Sha("print(1)\n");
+
+        var result = FederatedTesProfile.Parse(task, Limits());
+
+        Assert.Equal((code, message), (result.ErrorCode, result.ErrorMessage));
     }
 
     [Fact]
@@ -178,8 +190,7 @@ public class FederatedCodeTaskProfileTests
         var over = FederatedTesProfile.Parse(ValidCodeTask(new string('a', 262145)), Limits());
 
         Assert.True(atLimit.IsSuccess, atLimit.ErrorMessage);
-        Assert.Equal("invalid_task", over.ErrorCode);
-        Assert.Equal("code must be at most 262144 bytes", over.ErrorMessage);
+        Assert.Equal("code_too_large", over.ErrorCode);
     }
 
     [Fact]
@@ -190,7 +201,7 @@ public class FederatedCodeTaskProfileTests
         var tooLong = FederatedTesProfile.Parse(ValidCodeTask(new string('é', 131073)), Limits());
 
         Assert.True(accented.IsSuccess, accented.ErrorMessage);
-        Assert.Equal("code must be at most 262144 bytes", tooLong.ErrorMessage);
+        Assert.Equal("code_too_large", tooLong.ErrorCode);
     }
 
     [Fact]
