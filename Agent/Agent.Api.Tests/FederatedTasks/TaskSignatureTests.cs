@@ -15,7 +15,11 @@ public class TaskSignatureTests
     private static readonly IReadOnlyDictionary<string, ECDsa> Trusted = new Dictionary<string, ECDsa> { [Kid] = Key };
 
     /// <summary>A hospital's part as intake builds it: one hospital, the permit and researcher, signed with the given key.</summary>
-    public static TesTask SignedPart(ECDsa key, string kid = Kid, string taskId = "task-1", string tre = "tre-a")
+    private const long IssuedAt = 1_764_000_000;
+    private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(IssuedAt + 600);
+
+    public static TesTask SignedPart(ECDsa key, string kid = Kid, string taskId = "task-1", string tre = "tre-a",
+        long expiresAt = IssuedAt + 3600, Action<System.Text.Json.Nodes.JsonObject>? editClaims = null)
     {
         var task = FederatedTesProfile.BuildCodeTask("cohort_2024", Code, "study-1", tre);
         task.Id = taskId;
@@ -24,14 +28,27 @@ public class TaskSignatureTests
         task.Tags[FederatedTesProfile.HospitalsTag] = "2";
         task.Resources = new TesResources { CpuCores = 1, RamGb = 2 };
         var spec = FederatedTesProfile.Parse(task).Spec!;
-        var input = TaskSignature.SigningInput(kid, TaskSignature.Claims(task, taskId, tre, spec, 2, 1_764_000_000));
+        var claims = TaskSignature.Claims(task, taskId, tre, spec, 2, IssuedAt, expiresAt);
+        editClaims?.Invoke(claims);
+        var input = TaskSignature.SigningInput(kid, claims);
         task.Tags[FederatedTesProfile.SignatureTag] =
             TaskSignature.Compact(input, key.SignData(Encoding.ASCII.GetBytes(input), HashAlgorithmName.SHA256));
         return task;
     }
 
-    private static string? Verify(TesTask task, string tre = "tre-a") =>
-        TaskSignature.Verify(task, FederatedTesProfile.Parse(task).Spec!, tre, Trusted);
+    private static string? Verify(TesTask task, string tre = "tre-a", DateTimeOffset? now = null) =>
+        TaskSignature.Verify(task, FederatedTesProfile.Parse(task).Spec!, tre, Trusted, now ?? Now);
+
+    // A signature is valid until the study version's deadline (exp), with 5 minutes for clocks that differ.
+    [Theory]
+    [InlineData(-240, true)]
+    [InlineData(-360, false)]
+    public void A_signature_expires_at_the_version_deadline(int deadlineSecondsAgo, bool accepted)
+    {
+        var task = SignedPart(Key, expiresAt: Now.ToUnixTimeSeconds() + deadlineSecondsAgo);
+
+        Assert.Equal(accepted, Verify(task) is null);
+    }
 
     [Fact]
     public void A_signed_task_is_accepted()
@@ -56,6 +73,7 @@ public class TaskSignatureTests
     [InlineData("alg none")]
     [InlineData("alg HS256")]
     [InlineData("alg not a string")]
+    [InlineData("no exp")]
     [InlineData("unknown kid")]
     [InlineData("other key")]
     [InlineData("task id")]
@@ -73,6 +91,7 @@ public class TaskSignatureTests
         {
             "unknown kid" => SignedPart(Key, kid: "task-signing:9"),
             "other key" => SignedPart(OtherKey),
+            "no exp" => SignedPart(Key, editClaims: c => c.Remove("exp")),
             _ => SignedPart(Key)
         };
         var tags = task.Tags!;

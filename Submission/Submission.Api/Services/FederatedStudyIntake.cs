@@ -160,7 +160,8 @@ namespace Submission.Api.Services
                 {
                     var taskId = Guid.NewGuid();
                     var input = keyId is null ? null
-                        : TaskSignature.SigningInput(keyId, TaskSignature.Claims(task, taskId.ToString(), site, spec, spec.Sites.Count, issuedAt));
+                        : TaskSignature.SigningInput(keyId, TaskSignature.Claims(task, taskId.ToString(), site, spec, spec.Sites.Count, issuedAt,
+                            new DateTimeOffset(DateTime.SpecifyKind(version.DeadlineAt, DateTimeKind.Utc)).ToUnixTimeSeconds()));
                     var signature = input is null ? null : await _signer.SignAsync(keyId!, Encoding.ASCII.GetBytes(input), cancellationToken);
                     if (signature is null)
                     {

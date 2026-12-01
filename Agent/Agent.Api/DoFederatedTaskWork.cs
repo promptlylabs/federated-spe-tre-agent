@@ -608,7 +608,7 @@ namespace Agent.Api
                 return null;
             return _trustedKeys.Keys.Count == 0
                 ? "this Agent trusts no signing key (TaskSigning:TrustedKeys)"
-                : TaskSignature.Verify(task, parsed.Spec, treName, _trustedKeys.Keys);
+                : TaskSignature.Verify(task, parsed.Spec, treName, _trustedKeys.Keys, _clock.GetUtcNow());
         }
 
         private const string ResultChangedReason =

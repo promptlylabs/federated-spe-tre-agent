@@ -20,7 +20,7 @@ public static class TestTaskSigning
         if (spec is not { Sites.Count: 1 }) return;
         var hospitalsTag = task.Tags?.FirstOrDefault(t => t.Key.Equals(FederatedTesProfile.HospitalsTag, StringComparison.OrdinalIgnoreCase)).Value;
         var hospitals = int.TryParse(hospitalsTag, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : 0;
-        var input = TaskSignature.SigningInput(Kid, TaskSignature.Claims(task, task.Id ?? "", spec.Sites[0], spec, hospitals, 1_764_000_000));
+        var input = TaskSignature.SigningInput(Kid, TaskSignature.Claims(task, task.Id ?? "", spec.Sites[0], spec, hospitals, 1_764_000_000, 4_102_444_800));
         task.Tags![FederatedTesProfile.SignatureTag] = TaskSignature.Compact(input, Key.SignData(Encoding.ASCII.GetBytes(input), HashAlgorithmName.SHA256));
     }
 }

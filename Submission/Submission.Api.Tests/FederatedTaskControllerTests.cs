@@ -484,7 +484,11 @@ namespace Submission.Api.Tests
             {
                 var served = part.ToTesTask();
                 Assert.Equal([FederatedTesProfile.SignatureTag], served.Tags!.Keys.Where(k => k.Contains("signature", StringComparison.OrdinalIgnoreCase)));
-                Assert.Null(TaskSignature.Verify(served, FederatedTesProfile.Parse(served).Spec!, part.TreName, signer.Trusted));
+                Assert.Null(TaskSignature.Verify(served, FederatedTesProfile.Parse(served).Spec!, part.TreName, signer.Trusted, DateTimeOffset.UtcNow));
+                // Valid until the version's deadline (plus the 5 minutes for clocks), not after.
+                var deadline = new DateTimeOffset(DateTime.SpecifyKind(part.StudyVersion!.DeadlineAt, DateTimeKind.Utc));
+                Assert.Null(TaskSignature.Verify(served, FederatedTesProfile.Parse(served).Spec!, part.TreName, signer.Trusted, deadline.AddMinutes(4)));
+                Assert.NotNull(TaskSignature.Verify(served, FederatedTesProfile.Parse(served).Spec!, part.TreName, signer.Trusted, deadline.AddMinutes(6)));
             }
         }
 

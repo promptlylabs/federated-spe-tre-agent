@@ -17,14 +17,22 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
     {
         public const string Issuer = "federated-orchestrator";
 
-        /// <summary>The claims for one hospital's part of a study version.</summary>
-        public static JsonObject Claims(TesTask task, string taskId, string tre, FederatedTaskSpec spec, int hospitals, long issuedAt)
+        /// <summary>How far a node's clock may be ahead of the orchestrator's: a signature is accepted until exp plus this.</summary>
+        public static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(5);
+
+        /// <summary>
+        /// The claims for one hospital's part of a study version. <paramref name="expiresAt"/> is the version's deadline (Unix
+        /// seconds): after it the version has ended and the part can't contribute, so a replay of it is refused.
+        /// </summary>
+        public static JsonObject Claims(TesTask task, string taskId, string tre, FederatedTaskSpec spec, int hospitals, long issuedAt,
+            long expiresAt)
         {
             var executor = task.Executors?.FirstOrDefault();
             return new JsonObject
             {
                 ["iss"] = Issuer,
                 ["iat"] = issuedAt,
+                ["exp"] = expiresAt,
                 ["task_id"] = taskId,
                 ["tre"] = tre.ToLowerInvariant(),
                 ["study_id"] = spec.StudyId,
@@ -56,10 +64,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         public static string Compact(string signingInput, byte[] signature) => $"{signingInput}.{Base64Url(signature)}";
 
         /// <summary>
-        /// Null when the task carries a valid signature from a trusted key and every signed claim matches the task as received
-        /// for <paramref name="tre"/>; otherwise the reason, for the node's log only.
+        /// Null when the task carries a valid signature from a trusted key, it has not expired at <paramref name="now"/> (exp
+        /// plus <see cref="ClockSkew"/>), and every signed claim matches the task as received for <paramref name="tre"/>;
+        /// otherwise the reason, for the node's log only.
         /// </summary>
-        public static string? Verify(TesTask task, FederatedTaskSpec spec, string tre, IReadOnlyDictionary<string, ECDsa> trustedKeys)
+        public static string? Verify(TesTask task, FederatedTaskSpec spec, string tre, IReadOnlyDictionary<string, ECDsa> trustedKeys,
+            DateTimeOffset now)
         {
             var jws = task.Tags?.FirstOrDefault(t => t.Key.Equals(FederatedTesProfile.SignatureTag, StringComparison.OrdinalIgnoreCase)).Value;
             if (string.IsNullOrEmpty(jws)) return "the task has no signature";
@@ -92,8 +102,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
             var hospitalsTag = task.Tags?.FirstOrDefault(t => t.Key.Equals(FederatedTesProfile.HospitalsTag, StringComparison.OrdinalIgnoreCase)).Value;
             int.TryParse(hospitalsTag, NumberStyles.None, CultureInfo.InvariantCulture, out var hospitals);
-            var issuedAt = signed["iat"]?.GetValueKind() == JsonValueKind.Number ? signed["iat"]!.GetValue<long>() : 0;
-            var expected = Claims(task, task.Id ?? string.Empty, tre, spec, hospitals, issuedAt);
+            if (signed["exp"]?.GetValueKind() != JsonValueKind.Number || !signed["exp"]!.AsValue().TryGetValue<long>(out var expiresAt))
+                return "the signature has no expiry";
+            if (now > DateTimeOffset.FromUnixTimeSeconds(expiresAt) + ClockSkew)
+                return $"the signature expired at {DateTimeOffset.FromUnixTimeSeconds(expiresAt):O}";
+            var issuedAt = signed["iat"]?.GetValueKind() == JsonValueKind.Number && signed["iat"]!.AsValue().TryGetValue<long>(out var iat) ? iat : 0;
+            var expected = Claims(task, task.Id ?? string.Empty, tre, spec, hospitals, issuedAt, expiresAt);
             foreach (var (name, value) in expected)
             {
                 if (!JsonNode.DeepEquals(value, signed[name])) return $"the task's {name} does not match its signature";
