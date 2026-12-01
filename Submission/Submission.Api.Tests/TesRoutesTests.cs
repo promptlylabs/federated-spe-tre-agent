@@ -289,6 +289,36 @@ public class TesRoutesTests
         Assert.Null(metadata["result_bucket"]);
     }
 
+    // What DAAMS reads (docs/federated-tasks.md, "What DAAMS reads"): changing a key breaks DAAMS, so it breaks this test first.
+    [Theory]
+    [InlineData("version", "study_id version version_state deadline_at hospital.tre-a.task_id hospital.tre-a.phase hospital.tre-b.task_id hospital.tre-b.phase")]
+    [InlineData("queued", "phase round queued_at")]
+    [InlineData("released", "phase round queued_at running_at waiting_for_output_approval_at released_at")]
+    [InlineData("rejected", "phase round queued_at running_at waiting_for_output_approval_at rejected_at_output_approval_at error_code error_message")]
+    public async Task The_metadata_DAAMS_reads_is_frozen(string what, string keys)
+    {
+        using var db = NewDb();
+        var version = await Submit(db);
+        var part = db.FederatedTasks.Single(t => t.TreName == "tre-a");
+        if (what is "released" or "rejected")
+        {
+            part.MoveTo(FederatedTaskPhase.Running, DateTime.UtcNow);
+            part.MoveTo(FederatedTaskPhase.WaitingForOutputApproval, DateTime.UtcNow);
+        }
+        if (what == "released") part.MoveTo(FederatedTaskPhase.Released, DateTime.UtcNow);
+        if (what == "rejected") part.Reject(FederatedTaskPhase.RejectedAtOutputApproval, DateTime.UtcNow, "rejected_by_reviewer", "small cells");
+        db.SaveChanges();
+
+        var id = what == "version" ? version.ToString() : part.TaskId.ToString();
+        var task = Json(await Tes(db).GetTaskAsync(id, "FULL", default));
+
+        Assert.Equal(keys.Split(' ').Order(), ((JObject)task["logs"]![0]!["metadata"]!).Properties().Select(p => p.Name).Order());
+        foreach (var tag in new[] { "fed.study_id", "fed.permit_id", "fed.requested_by" })
+        {
+            Assert.False(string.IsNullOrEmpty((string?)task["tags"]![tag]), tag);
+        }
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("MINIMAL")]

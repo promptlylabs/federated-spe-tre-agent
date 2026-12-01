@@ -432,6 +432,35 @@ Conformance. GA4GH's TES compliance suite, run against the dev stack (`dev/feder
 
 Idempotent submission. A submission may carry `fed.request_id`, its submitter's key (1 to 128 letters, digits or `. _ : -`), on both routes. A later submission with the same key and the same task (byte for byte as stored, after Submission clears the fields it sets itself: the same code, dataset, image, resources and tags, with `fed.sites` in the same order) gets the same version ID back and stores nothing, even while that version is still open, so a client that retries after a timeout never creates a second study. The same key with anything different gets 409 `request_id_conflict`. Each key is stored with its version.
 
+### What DAAMS reads
+
+This is the contract DAAMS builds against; tests fail when a field or code changes. DAAMS keeps the version ID that `POST /v1/tasks` returns.
+
+**A study version**, `GET /v1/tasks/{versionId}`: the task as submitted, so its `tags` always hold `fed.study_id`, `fed.permit_id` and `fed.requested_by`; `state`, mapped as above; and in `logs[0].metadata`:
+
+| Field | When |
+|---|---|
+| `study_id`, `version`, `version_state` (`open`, `canceling`, `ended`), `deadline_at` | always |
+| `hospital.<tre>.task_id`, `hospital.<tre>.phase` | always, one pair per hospital in `fed.sites` |
+| `outcome`, `outcome_reason`, `outcome_message`, `outcome_at` | once the version has an outcome |
+| `error_code` | when aggregation failed |
+| `pooled_result_sha256` | once the pooled result is stored; DAAMS checks the file `GetStudyResult` returns against it |
+
+**By study**: `GET /v1/tasks?tag_key=fed.study_id&tag_value=<studyId>` lists the study's versions, newest first; the first is the current one.
+
+**A hospital's task**, `GET /v1/tasks/{taskId}` (the `hospital.<tre>.task_id` above), in `logs[0].metadata`:
+
+| Field | When |
+|---|---|
+| `phase`, `round` | always (see "Task phases and state") |
+| `<phase>_at` | for each phase reached, the time it was first reached |
+| `error_code`, `error_message` | on a refusal or a failure (see "Error codes") |
+| `dataset_sha256`, `scan_rules_version`, `scan_rules_sha256` | once the hospital has recorded them |
+
+No hospital result's hash or location is ever returned to a TES client: a small result could be guessed from its hash. DAAMS gets the pooled result's hash on the version instead.
+
+Unknown values: a `phase` or `error_code` DAAMS doesn't know is shown as a generic reason ("the study could not run at this hospital") with the `error_message`. A field DAAMS doesn't know is ignored.
+
 ## The federated TES profile
 
 Every federated task is a code task. Submission checks it against these rules at intake, and the Agent checks it again before its input checks.
@@ -698,6 +727,15 @@ TODO: researcher access scoped by study once study_id → project mapping exists
 | `invalid_result` | Submission refused the result file, and the Agent sends it as the code of a follow-up `EXECUTOR_ERROR`; the message names the field. For a code run, the Agent also uses it when `result.json` is not acceptable (message "the run produced a result file the TRE cannot accept"), or when `site_analysis` returned no valid result (message "site_analysis did not return a valid result"). |
 | `result_too_large` | The result file is over 65536 bytes. Set by the Agent's follow-up report after a 400 from Submission. For a code run it is also set when `result.json` is over 65,536 bytes (message "the run produced a result file the TRE cannot accept"), or when the runner reports that the value from `site_analysis` is over 61,440 bytes (message "the result returned by site_analysis is larger than 61,440 bytes"). |
 | `result_not_found` | API only (`GetTaskResult`). The task has no result file. |
+| `task_not_found` | API only, 404. No such task (see "API errors"). |
+| `study_not_found` | API only, 404. No such study, version or version ID. |
+| `task_already_reported` | API only, 409. A report for a task that is already final. |
+| `study_version_open` | Intake only, 409. The study's latest version is still open; the body has its `version_id`. |
+| `request_id_conflict` | Intake only, 409. `fed.request_id` was already used for a different submission. |
+| `task_canceling` | API only, 409. A report for a task the orchestrator is cancelling. |
+| `task_already_finished` | API only, 409. `Cancel` for a version that already has an outcome other than `canceled`. |
+| `aggregation_timeout` | A study's outcome: it was ready for aggregation but not pooled within `AggregationTimeoutMinutes` (see "Pooling the results"). |
+| `small_numbers` | A study's outcome: the pooled `n` is below `SmallNumberMinimum`, so nothing is pooled (see "Small numbers in the pooled result"). |
 | `permit_missing` | Intake only. DAAMS doesn't know the study's data permit (see "The data permit check"). |
 | `permit_expired` | Intake only. DAAMS reports the study's data permit as expired. |
 | `permit_revoked` | Intake only. DAAMS reports the study's data permit as revoked. |
