@@ -37,12 +37,14 @@ namespace Agent.Api
         private readonly FederatedInputChecks _checks;
         private readonly AgentStartTime _startedAt;
         private readonly DockerFaultTimes _dockerFaults;
+        private readonly TrustedTaskKeys _trustedKeys;
 
         public DoFederatedTaskWork(IFederatedTaskClient client, IDatasetReader reader, IFederatedTaskExecution execution,
             IResultOutputStore outputs, IOutputApproval approval, IEgressReviewClient egress, IConfiguration config,
             TimeProvider clock, FederatedTaskSettings settings, AgentStartTime startedAt, ICodeScanner scanner,
-            DockerFaultTimes? dockerFaults = null)
+            TrustedTaskKeys trustedKeys, DockerFaultTimes? dockerFaults = null)
         {
+            _trustedKeys = trustedKeys;
             _dockerFaults = dockerFaults ?? new DockerFaultTimes();
             _client = client;
             _execution = execution;
@@ -159,6 +161,19 @@ namespace Agent.Api
             if (task.State == TesState.CANCELINGEnum || FederatedTaskPhases.PhaseOf(task) == FederatedTaskPhase.Canceling)
             {
                 await CancelAsync(taskId, storeKey);
+                return Hold.None;
+            }
+
+            // Every poll that acts on a task checks the orchestrator's signature first: before running it, registering its
+            // result for review or acting on a decision. Only cancelling (above) is exempt, so clean-up is never blocked. A
+            // task outside the profile or for another TRE is left to the checks below, as before.
+            if (SignatureProblem(task, treName) is { } problem)
+            {
+                Log.Error("Federated tasks: task {TaskId} refused: {Problem}; it is not run and nothing is released", taskId, problem);
+                if (await _approval.GetAsync(storeKey, CancellationToken.None) is { IsPending: true })
+                    await WithdrawPendingReviewAsync(storeKey, SignatureFailedReason);
+                await ReportErrorAsync(Error(taskId, FederatedTaskErrorCodes.InvalidSignature,
+                    "the task's signature is missing or does not match; it did not run"), null);
                 return Hold.None;
             }
 
@@ -571,6 +586,24 @@ namespace Agent.Api
         /// </summary>
         private Task WithdrawPendingReviewAsync(string storeKey, string reason) =>
             _approval.WithdrawAsync(storeKey, reason, CancellationToken.None);
+
+        private const string SignatureFailedReason =
+            "The task's signature from the orchestrator is missing or does not match, so its result is not released. It cannot be decided.";
+
+        /// <summary>
+        /// Null when the task carries the orchestrator's valid signature for this TRE, or when the task is outside the profile
+        /// or for another TRE (the later checks handle those); otherwise why it fails, for the log.
+        /// </summary>
+        private string? SignatureProblem(TesTask task, string treName)
+        {
+            var parsed = FederatedTesProfile.Parse(task);
+            if (!parsed.IsSuccess || parsed.Spec!.Sites.Count != 1
+                || !string.Equals(parsed.Spec.Sites[0], treName, StringComparison.OrdinalIgnoreCase))
+                return null;
+            return _trustedKeys.Keys.Count == 0
+                ? "this Agent trusts no signing key (TaskSigning:TrustedKeys)"
+                : TaskSignature.Verify(task, parsed.Spec, treName, _trustedKeys.Keys);
+        }
 
         private const string ResultChangedReason =
             "The result changed before it was reviewed, so the task has failed. It cannot be decided.";

@@ -57,7 +57,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         public static readonly IReadOnlySet<string> InputCheckCodes = new HashSet<string>
         {
             InvalidTask, InvalidDatasetName, DatasetNotFound, AmbiguousDataset, SchemaNotFound, ImageNotApproved, UnsafeCode,
-            CodeHashMismatch, CodeTooLarge
+            CodeHashMismatch, CodeTooLarge, InvalidSignature
         };
 
         // Returned only in API error bodies, never in task metadata.
