@@ -199,7 +199,8 @@ public class TesRoutesTests
     }
 
     // DAAMS lists every study and version under a permit for its timeline: newest first, so the first version of each study is
-    // its current one. The permit and study are read from the stored columns, so a tag sent with other case still matches.
+    // its current one. The permit and study are read from the stored columns, so a tag key sent with other case still matches,
+    // and the permit number matches ignoring case, as DAAMS matches it.
     [Fact]
     public async Task List_by_permit_gives_each_study_and_version_newest_first()
     {
@@ -210,10 +211,10 @@ public class TesRoutesTests
         var first = await SubmitUnder("study-1", "PERMIT-P");
         await Tes(db).CancelTask(first.ToString(), default);
         var second = await SubmitUnder("study-1", "PERMIT-P");
-        var other = await SubmitUnder("study-2", "PERMIT-P", permitKey: "Fed.Permit_Id");
+        var other = await SubmitUnder("study-2", "permit-p", permitKey: "Fed.Permit_Id");
         await SubmitUnder("study-3", "PERMIT-Q");
 
-        var tasks = Json(await Tes(db).ListTasks(null, null, null, "BASIC", default, null, ["fed.permit_id"], ["PERMIT-P"]))["tasks"]!;
+        var tasks = Json(await Tes(db).ListTasks(null, null, null, "BASIC", default, null, ["fed.permit_id"], ["Permit-P"]))["tasks"]!;
 
         Assert.Equal([other.ToString(), second.ToString(), first.ToString()], tasks.Select(t => (string)t["id"]!));
         Assert.Equal(["study-2", "study-1", "study-1"], tasks.Select(t => (string)t["logs"]![0]!["metadata"]!["study_id"]!));
