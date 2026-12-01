@@ -1,6 +1,7 @@
 using Submission.Api.Repositories.DbContexts;
 using Submission.Api.Services.Contract;
 using Submission.Api.Services;
+using Submission.Api.Services.TaskSigning;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -125,6 +126,17 @@ if (string.IsNullOrWhiteSpace(daamsSettings.BaseUrl) && !Microsoft.EntityFramewo
 }
 builder.Services.AddSingleton(daamsSettings);
 builder.Services.AddHttpClient<IDaamsPermits, DaamsPermitsClient>(client => client.Timeout = Timeout.InfiniteTimeSpan);
+// Intake signs each hospital's task with Vault Transit; without an address every study is refused with signing_unavailable.
+var taskSigningSettings = configuration.GetSection(TaskSigningSettings.SectionName).Get<TaskSigningSettings>() ?? new TaskSigningSettings();
+if (string.IsNullOrWhiteSpace(taskSigningSettings.VaultAddress) && !Microsoft.EntityFrameworkCore.EF.IsDesignTime)
+{
+    Log.Error("TaskSigning:VaultAddress is not set: every federated study is refused with signing_unavailable");
+}
+builder.Services.AddSingleton(taskSigningSettings);
+builder.Services.AddHttpClient(nameof(VaultTransitSigner));
+// One signer for the process, so the Vault token is reused across requests.
+builder.Services.AddSingleton<ITaskSigner>(sp => new VaultTransitSigner(
+    sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(VaultTransitSigner)), taskSigningSettings));
 
 
 var emailSettings = new EmailSettings();
