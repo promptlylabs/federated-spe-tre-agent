@@ -249,13 +249,29 @@ namespace Submission.Api.Controllers
             }
 
             var size = (int)(pageSize ?? DefaultPageSize);
-            // The name lives in the stored task, so the prefix is applied after reading. The PoC has few versions.
-            var versions = await _db.FederatedStudyVersions.AsNoTracking().Include(v => v.Parts)
+            // The study and the permit are columns, read from the tags at intake whatever their case: filtering on them in the
+            // database keeps a listing by permit (how DAAMS builds its timeline) from reading every version, and finds a
+            // version whose submitter spelled the tag key differently. Any other tag, and the name, live only in the stored
+            // task, so they are applied after reading.
+            var query = _db.FederatedStudyVersions.AsNoTracking().Include(v => v.Parts).AsQueryable();
+            var columnFilters = tagFilters.Where(f => IsColumnTag(f.Key)).ToList();
+            foreach (var (key, value) in columnFilters)
+            {
+                var isStudy = key.Equals(FederatedTesProfile.StudyIdTag, StringComparison.OrdinalIgnoreCase);
+                query = string.IsNullOrEmpty(value)
+                    ? isStudy ? query : query.Where(v => v.PermitId != null)
+                    : isStudy ? query.Where(v => v.StudyId == value) : query.Where(v => v.PermitId == value);
+            }
+            var versions = await query
                 .OrderByDescending(v => v.SubmittedAt).ThenByDescending(v => v.Id)
                 .ToListAsync(cancellationToken);
+            var otherTags = tagFilters.Where(f => !IsColumnTag(f.Key)).ToList();
+            bool MatchesOther(TesTask t) =>
+                (stateFilter == null || t.State == stateFilter)
+                && otherTags.All(f => t.Tags != null && t.Tags.TryGetValue(f.Key, out var v) && (string.IsNullOrEmpty(f.Value) || v == f.Value));
             var tasks = versions.Select(FederatedStudyVersions.ToTesTask)
                 .Where(t => string.IsNullOrEmpty(namePrefix) || (t.Name ?? "").StartsWith(namePrefix, StringComparison.OrdinalIgnoreCase))
-                .Where(Matches)
+                .Where(MatchesOther)
                 .ToList();
             var page = tasks.Skip(start).Take(size).ToList();
             var next = (long)start + size < tasks.Count
@@ -263,6 +279,10 @@ namespace Submission.Api.Controllers
                 : null;
             return TesJson(new TesListTasksResponse { Tasks = page, NextPageToken = next }, viewEnum);
         }
+
+        private static bool IsColumnTag(string key) =>
+            key.Equals(FederatedTesProfile.StudyIdTag, StringComparison.OrdinalIgnoreCase)
+            || key.Equals(FederatedTesProfile.PermitIdTag, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
         /// A hospital's part as a TES task, without its result's hash or location: a small JSON result could be guessed from
