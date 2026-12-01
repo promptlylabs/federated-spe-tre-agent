@@ -192,6 +192,8 @@ namespace Submission.Api.Services
                 $"data permit '{permitId}' has expired"),
             DaamsPermitStatus.Revoked => Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.PermitRevoked,
                 $"data permit '{permitId}' was revoked"),
+            DaamsPermitStatus.NotStarted => Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.PermitNotStarted,
+                $"data permit '{permitId}' has not started yet"),
             _ => Error(StatusCodes.Status503ServiceUnavailable, FederatedTaskErrorCodes.PermitUnavailable,
                 "the data permit could not be checked with DAAMS; try again later")
         };

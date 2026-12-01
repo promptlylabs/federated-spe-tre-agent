@@ -71,6 +71,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>DAAMS reports the study's data permit as revoked.</summary>
         public const string PermitRevoked = "permit_revoked";
 
+        /// <summary>DAAMS reports the study's data permit as active but not started yet (its first day is still to come).</summary>
+        public const string PermitNotStarted = "permit_not_started";
+
         /// <summary>The data permit could not be checked with DAAMS (unreachable, refused the orchestrator, or answered badly); try again later.</summary>
         public const string PermitUnavailable = "permit_unavailable";
     }
