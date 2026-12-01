@@ -56,7 +56,8 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>Codes that mean the task was rejected by the input checks; every other code is a failure.</summary>
         public static readonly IReadOnlySet<string> InputCheckCodes = new HashSet<string>
         {
-            InvalidTask, InvalidDatasetName, DatasetNotFound, AmbiguousDataset, SchemaNotFound, ImageNotApproved, UnsafeCode
+            InvalidTask, InvalidDatasetName, DatasetNotFound, AmbiguousDataset, SchemaNotFound, ImageNotApproved, UnsafeCode,
+            CodeHashMismatch, CodeTooLarge
         };
 
         // Returned only in API error bodies, never in task metadata.
