@@ -9,7 +9,7 @@ namespace Submission.Api.Tests
 {
     public class DaamsPermitsTests
     {
-        private static DaamsSettings Settings(string? baseUrl = "http://daams.test") =>
+        private static DaamsSettings Settings(string? baseUrl = "http://daams.test/api") =>
             new() { BaseUrl = baseUrl, ApiKey = "the-key", TimeoutSeconds = 1 };
 
         private static DaamsPermitsClient Client(ScriptedHandler handler, DaamsSettings? settings = null, bool realDelays = false) =>
@@ -17,6 +17,7 @@ namespace Submission.Api.Tests
 
         [Theory]
         [InlineData("200 active", DaamsPermitStatus.Active, 1)]
+        [InlineData("200 not-started", DaamsPermitStatus.NotStarted, 1)]
         [InlineData("200 expired", DaamsPermitStatus.Expired, 1)]
         [InlineData("200 revoked", DaamsPermitStatus.Revoked, 1)]
         [InlineData("404", DaamsPermitStatus.NotFound, 1)]
@@ -28,6 +29,7 @@ namespace Submission.Api.Tests
         [InlineData("timeout,200 active", DaamsPermitStatus.Active, 2)]
         [InlineData("connect,connect,connect", DaamsPermitStatus.Unavailable, 3)]
         [InlineData("200 suspended", DaamsPermitStatus.Unavailable, 1)]
+        [InlineData("200 no-valid", DaamsPermitStatus.Unavailable, 1)]
         [InlineData("200 not-json", DaamsPermitStatus.Unavailable, 1)]
         public async Task Maps_DAAMS_answers(string script, DaamsPermitStatus expected, int calls)
         {
@@ -46,7 +48,7 @@ namespace Submission.Api.Tests
             await Client(handler).GetStatusAsync("P 1", CancellationToken.None);
 
             var request = Assert.Single(handler.Requests);
-            Assert.Equal("/permits/P%201", request.RequestUri!.AbsolutePath);
+            Assert.Equal("/api/permits/P%201/", request.RequestUri!.AbsolutePath);
             Assert.Equal("the-key", Assert.Single(request.Headers.GetValues("X-API-Key")));
         }
 
@@ -97,7 +99,14 @@ namespace Submission.Api.Tests
                 var response = new HttpResponseMessage((HttpStatusCode)int.Parse(parts[0]));
                 if (parts.Length > 1)
                 {
-                    var body = parts[1] == "not-json" ? "<html>" : $"{{\"reference\":\"P-1\",\"status\":\"{parts[1]}\"}}";
+                    // DAAMS's answer (portal_api_spec.yaml, PermitValidity): state, and valid only when active and started.
+                    var body = parts[1] switch
+                    {
+                        "not-json" => "<html>",
+                        "not-started" => "{\"number\":\"P-1\",\"state\":\"active\",\"valid\":false,\"startDate\":\"2099-01-01\",\"endDate\":null}",
+                        "no-valid" => "{\"number\":\"P-1\",\"state\":\"active\",\"startDate\":null,\"endDate\":null}",
+                        var state => $"{{\"number\":\"P-1\",\"state\":\"{state}\",\"valid\":{(state == "active" ? "true" : "false")},\"startDate\":null,\"endDate\":null}}"
+                    };
                     response.Content = new StringContent(body, Encoding.UTF8, "application/json");
                 }
                 return response;
