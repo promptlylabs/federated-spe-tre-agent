@@ -128,7 +128,7 @@ services:
       # A ready study that the aggregator hasn't pooled in 10 minutes fails with aggregation_timeout (an admin can retry).
       FederatedTaskSettings__AggregationTimeoutMinutes: "10"
       # Intake checks each study's data permit with DAAMS; here the fake below stands in for it.
-      DaamsSettings__BaseUrl: http://fake-daams:8080
+      DaamsSettings__BaseUrl: http://fake-daams:8080/api
       DaamsSettings__ApiKey: dev-daams-key
       # Intake signs each hospital's task with Vault Transit, logging in by AppRole (vault-setup writes the role files).
       TaskSigning__VaultAddress: http://vault:8200

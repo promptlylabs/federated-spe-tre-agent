@@ -525,6 +525,7 @@ namespace Submission.Api.Tests
         [InlineData(DaamsPermitStatus.NotFound, 400, "permit_missing")]
         [InlineData(DaamsPermitStatus.Expired, 400, "permit_expired")]
         [InlineData(DaamsPermitStatus.Revoked, 400, "permit_revoked")]
+        [InlineData(DaamsPermitStatus.NotStarted, 400, "permit_not_started")]
         [InlineData(DaamsPermitStatus.Unavailable, 503, "permit_unavailable")]
         public async Task Enqueue_refuses_a_permit_DAAMS_does_not_allow(DaamsPermitStatus status, int httpStatus, string code)
         {

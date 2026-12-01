@@ -46,7 +46,7 @@ Keycloak keeps no data: recreating its container (for example after a realm file
 | RustFS console (orchestrator storage) | http://localhost:9101/rustfs/console/ | access key `orchadmin` / `orchadmin123` |
 | Keycloak | http://localhost:8180/admin | `admin` / `admin` |
 | Postgres | localhost:55432 | `postgres` / `postgres` |
-| Fake DAAMS permit API (stands in for DAAMS) | http://localhost:5040/permits/PERMIT-DEV-ACTIVE | header `X-API-Key: dev-daams-key` |
+| Fake DAAMS permit API (stands in for DAAMS) | http://localhost:5040/api/permits/PERMIT-DEV-ACTIVE/ | header `X-API-Key: dev-daams-key` |
 | Vault (signs every hospital's task; dev mode) | http://localhost:8200 | root token `dev-root` |
 
 Keycloak users:
@@ -75,7 +75,7 @@ When a study is `ready_for_aggregation`, the `aggregator` service (the Agent ima
 
 A task runs a Python file that defines `site_analysis(df)` (see `runner/README.md`) in a locked-down `python-runner:1` container. `task.sh` sends the file inline, with its SHA-256 as `fed.code_sha256`. `code/analysis.py` returns the number of people and their mean age. `code/acro_count_by_sex.py` takes an ACRO session (`site_analysis(df, acro)`) and makes one ACRO table, which the aggregator pools and checks for small numbers (see "Small numbers in the pooled result" in `docs/federated-tasks.md`). The pooled `n` must be at least the aggregator's `SmallNumberMinimum` (10 here), so a study of the 3-row dev cohort is only pooled when the other hospital releases at least 7 people.
 
-Each `enqueue` (and `run`) creates a study version and prints its version ID; the commands that follow one hospital (`get`, `result`, `approve`, `reject`) take that hospital's task ID, which `part` prints. `cancel` takes the version ID. Every call is a new study (`study-<random>`), so runs never wait for each other's open version; set `STUDY_ID` to reuse one. The hospitals are `SITES`, `my-tre|other-tre` by default (`SITES=my-tre` for a study with one hospital). Every study names a data permit, `PERMIT_ID` (default `PERMIT-DEV-ACTIVE`), and a researcher, `REQUESTED_BY` (default `researcher`). Submission checks the permit with the fake DAAMS (`fake-daams/permits.json`): `PERMIT_ID=PERMIT-DEV-EXPIRED`, `PERMIT-DEV-REVOKED` or an unknown ID is refused with `permit_expired`, `permit_revoked` or `permit_missing`, and nothing runs:
+Each `enqueue` (and `run`) creates a study version and prints its version ID; the commands that follow one hospital (`get`, `result`, `approve`, `reject`) take that hospital's task ID, which `part` prints. `cancel` takes the version ID. Every call is a new study (`study-<random>`), so runs never wait for each other's open version; set `STUDY_ID` to reuse one. The hospitals are `SITES`, `my-tre|other-tre` by default (`SITES=my-tre` for a study with one hospital). Every study names a data permit, `PERMIT_ID` (default `PERMIT-DEV-ACTIVE`), and a researcher, `REQUESTED_BY` (default `researcher`). Submission checks the permit with the fake DAAMS (`fake-daams/permits.json`): `PERMIT_ID=PERMIT-DEV-EXPIRED`, `PERMIT-DEV-REVOKED`, `PERMIT-DEV-NOT-STARTED` or an unknown ID is refused with `permit_expired`, `permit_revoked`, `permit_not_started` or `permit_missing`, and nothing runs:
 
 ```bash
 v=$(./task.sh enqueue cohort_2024 code/analysis.py)   # prints the version ID
@@ -241,7 +241,7 @@ The Agent image installs Python and a pinned Semgrep (`ScanRules/requirements.tx
 | Hospital input checks | a dataset folder with two `.csv` files | `CANCELED`, `rejected_by_input_checks`, `ambiguous_dataset` |
 | Hospital input checks (code scan, R1) | code that imports `socket`, on a dataset the hospital holds | `CANCELED`, `rejected_by_input_checks`, `unsafe_code` naming `import-not-allowed line 1`; `scan_rules_version` `2026-11-2`; no result |
 | Submission's task profile | a count task in the shape used before every task ran code, an image Submission does not accept, the old tag names, code that does not match `fed.code_sha256` | Enqueue refused with 400: `invalid_task` for the old task shape and tag names, `image_not_approved` for the image, `code_hash_mismatch` for the code; no task |
-| Data permit (checked with the fake DAAMS) | `PERMIT-DEV-EXPIRED`, `PERMIT-DEV-REVOKED`, an unknown permit | Enqueue refused with 400 `permit_expired`, `permit_revoked`, `permit_missing`; no task |
+| Data permit (checked with the fake DAAMS) | `PERMIT-DEV-EXPIRED`, `PERMIT-DEV-REVOKED`, `PERMIT-DEV-NOT-STARTED`, an unknown permit | Enqueue refused with 400 `permit_expired`, `permit_revoked`, `permit_not_started`, `permit_missing`; no task |
 | Output approval | reviewer approves | `COMPLETE`, `released`, result stored with the reviewed SHA-256 |
 | Output approval | reviewer rejects | `CANCELED`, `rejected_at_output_approval`, `rejected_by_reviewer`, the reason; no result |
 | Output approval | result overwritten after it was registered, then approved | `SYSTEM_ERROR`, `result_changed_after_review`; no result |
