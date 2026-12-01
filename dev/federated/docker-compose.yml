@@ -135,7 +135,11 @@ services:
       TaskSigning__RoleIdPath: /signing/role_id
       TaskSigning__SecretIdPath: /signing/secret_id
     volumes:
-      - signing:/signing:ro
+      - signing-orchestrator:/signing:ro
+    # A fixed address: Vault accepts the orchestrator's AppRole only from it.
+    networks:
+      default:
+        ipv4_address: 172.31.250.10
     ports:
       - "5034:8080"
     depends_on:
@@ -166,9 +170,11 @@ services:
     environment:
       VAULT_ADDR: http://vault:8200
       VAULT_TOKEN: dev-root
+      ORCHESTRATOR_CIDR: 172.31.250.10/32
     volumes:
       - ./vault:/vault:ro
-      - signing:/signing
+      - signing-orchestrator:/orchestrator
+      - signing-public:/public
     depends_on:
       vault:
         condition: service_started
@@ -193,7 +199,8 @@ services:
     user: root
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - signing:/signing:ro
+      # Only the public key: the orchestrator's AppRole is in another volume the Agent never sees.
+      - signing-public:/signing:ro
     environment:
       <<: *kc-dare-control
       # The orchestrator's public signing keys this hospital trusts; it refuses any task without a valid signature.
@@ -461,8 +468,15 @@ services:
         condition: service_started
     restart: "no"
 
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
+
 volumes:
-  signing:
+  signing-orchestrator:
+  signing-public:
   pgdata:
   rustfsdata:
   rustfsorchdata:
