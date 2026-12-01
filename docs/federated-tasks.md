@@ -576,7 +576,7 @@ Intake looks the permit up in DAAMS before it accepts a study, with DAAMS's perm
 | 200, `"state": "expired"` or `"revoked"` | `permit_expired` or `permit_revoked` |
 | 404 | `permit_missing` |
 | 401 or 403 (a wrong key) | `permit_unavailable` at once; Submission logs a configuration error |
-| another 4xx, a `state` it doesn't know, no `valid`, or a body that isn't JSON | `permit_unavailable` at once |
+| a redirect (3xx, never followed, so the key isn't sent elsewhere), another 4xx, a `state` it doesn't know, no `valid`, or a body that isn't JSON | `permit_unavailable` at once |
 | a timeout, a connection error or a 5xx | tried again twice, after 200 ms and 1 s; still failing: `permit_unavailable` |
 
 The whole check, retries included, stays under 5 seconds, so DAAMS's own call to the orchestrator doesn't time out first (DAAMS's client timeout is to be confirmed). A repeated submission (same `fed.request_id`, same task) gets its version back without a new check: the permit was checked when the study was accepted. The study version keeps the permit and the researcher: `permit_id` and `requested_by` on `GetStudy`, `GetStudyVersion` and `GetStudyAudit`, and in the `study_submitted` audit entry.
@@ -963,7 +963,7 @@ The section `DaamsSettings` says where intake checks each study's data permit (s
 | `ApiKey` | none | The orchestrator's key for that API, sent as `X-API-Key`. Never logged. |
 | `TimeoutSeconds` | `1` | The longest one attempt may take; the whole check stays under 5 seconds. |
 
-On the dev stack, a fake DAAMS answers for three permits (see `dev/federated/README.md`).
+On the dev stack, a fake DAAMS answers for four permits (see `dev/federated/README.md`).
 
 ### Aggregator
 
