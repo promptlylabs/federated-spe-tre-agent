@@ -520,7 +520,7 @@ Nothing is stored for a refused task, and no hospital receives anything.
 
 #### The data permit check
 
-Intake looks the permit up in DAAMS before it accepts a study, with DAAMS's permit validity endpoint, `GET {DaamsSettings:BaseUrl}/permits/{fed.permit_id}/` (the trailing slash is part of DAAMS's path), and the header `X-API-Key: {DaamsSettings:ApiKey}`. DAAMS's answer is the only judge of validity: the orchestrator compares no dates, so it never disagrees with DAAMS (for example while a renewal is in progress). A permit past its end date stays active until DAAMS's daily expiry job marks it expired.
+Intake looks the permit up in DAAMS before it accepts a study, with DAAMS's permit validity endpoint, `GET {DaamsSettings:BaseUrl}/permits/{fed.permit_id}/` (the trailing slash is part of DAAMS's path), and the header `X-API-Key: {DaamsSettings:ApiKey}`. DAAMS's answer is the only judge of validity: the orchestrator compares no dates, so it never disagrees with DAAMS (for example while a renewal is in progress). DAAMS answers a permit past its end date as `expired` even before its daily job marks it so, and moves the end date when the environment is extended.
 
 | DAAMS answers | Intake |
 |---|---|
