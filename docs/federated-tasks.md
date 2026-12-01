@@ -751,6 +751,8 @@ TODO: researcher access scoped by study once study_id → project mapping exists
 | `task_already_finished` | API only, 409. `Cancel` for a version that already has an outcome other than `canceled`. |
 | `aggregation_timeout` | A study's outcome: it was ready for aggregation but not pooled within `AggregationTimeoutMinutes` (see "Pooling the results"). |
 | `small_numbers` | A study's outcome: the pooled `n` is below `SmallNumberMinimum`, so nothing is pooled (see "Small numbers in the pooled result"). |
+| `invalid_signature` | A hospital refused the task before running it: its signature (`fed.signature`) is missing, from a key the hospital doesn't trust, or doesn't match the task (phase `rejected_by_input_checks`; see "Task signing"). The details are in the Agent's log. |
+| `signing_unavailable` | Intake only, status 503. The orchestrator could not sign the study's tasks (Vault unreachable or refused); try again later. Nothing is stored. |
 | `permit_missing` | Intake only. DAAMS doesn't know the study's data permit (see "The data permit check"). |
 | `permit_expired` | Intake only. DAAMS reports the study's data permit as expired. |
 | `permit_revoked` | Intake only. DAAMS reports the study's data permit as revoked. |

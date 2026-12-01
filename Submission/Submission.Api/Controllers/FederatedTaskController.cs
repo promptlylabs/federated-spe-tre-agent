@@ -43,9 +43,12 @@ namespace Submission.Api.Controllers
 
         private readonly IDaamsPermits _permits;
 
+        private readonly Services.TaskSigning.ITaskSigner _signer;
+
         public FederatedTaskController(ApplicationDbContext db, IFederatedResultStore resultStore, FederatedTaskSettings settings,
-            IFederatedTaskDispatch dispatch, IDaamsPermits permits)
+            IFederatedTaskDispatch dispatch, IDaamsPermits permits, Services.TaskSigning.ITaskSigner signer)
         {
+            _signer = signer;
             _permits = permits;
             _DbContext = db;
             _resultStore = resultStore;
@@ -63,7 +66,7 @@ namespace Submission.Api.Controllers
         [SwaggerResponse(statusCode: 409, type: typeof(FederatedApiError), description: "")]
         public virtual async Task<IActionResult> Enqueue([FromBody] TesTask task, CancellationToken cancellationToken = default)
         {
-            return await new FederatedStudyIntake(_DbContext, _settings, _dispatch, _permits).SubmitAsync(task, User, HttpContext, cancellationToken);
+            return await new FederatedStudyIntake(_DbContext, _settings, _dispatch, _permits, _signer).SubmitAsync(task, User, HttpContext, cancellationToken);
         }
 
         [Authorize(Roles = "dare-tre-admin")]

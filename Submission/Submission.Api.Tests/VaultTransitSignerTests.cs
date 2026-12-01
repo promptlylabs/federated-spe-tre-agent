@@ -22,24 +22,29 @@ namespace Submission.Api.Tests
 
         private const string Login = "{\"auth\":{\"client_token\":\"t1\",\"lease_duration\":3600}}";
 
+        private static string Key(int latest) => $"{{\"data\":{{\"latest_version\":{latest}}}}}";
+
         private static string Signed(int version) => $"{{\"data\":{{\"signature\":\"vault:v{version}:{Signature64}\"}}}}";
 
         [Theory]
         [InlineData(1, "task-signing:1")]
         [InlineData(2, "task-signing:2")]
-        public async Task Signs_with_the_key_version_as_kid(int version, string kid)
+        public async Task Signs_with_the_current_key_version(int version, string kid)
         {
-            var vault = new ScriptedVault((200, Login), (200, Signed(version)));
+            var vault = new ScriptedVault((200, Login), (200, Key(version)), (200, Signed(version)));
+            var signer = Signer(vault);
 
-            var result = await Signer(vault).SignAsync(Input, CancellationToken.None);
+            var keyId = await signer.CurrentKeyIdAsync(CancellationToken.None);
+            var signature = await signer.SignAsync(keyId!, Input, CancellationToken.None);
 
-            Assert.Equal(kid, result!.Value.Kid);
-            Assert.Equal(64, result.Value.Signature.Length);
-            var sign = vault.Requests[1];
-            Assert.Equal("/v1/federated-transit/sign/task-signing", sign.Path);
-            Assert.Equal("t1", sign.Token);
+            Assert.Equal(kid, keyId);
+            Assert.Equal(64, signature!.Length);
+            Assert.Equal("/v1/federated-transit/keys/task-signing", vault.Requests[1].Path);
+            var sign = vault.Requests[2];
+            Assert.Equal(("/v1/federated-transit/sign/task-signing", "t1"), (sign.Path, sign.Token));
             var body = JObject.Parse(sign.Body);
             Assert.Equal(Convert.ToBase64String(Input), (string?)body["input"]);
+            Assert.Equal(version, (int?)body["key_version"]);
             Assert.Equal(("sha2-256", "jws"), ((string?)body["hash_algorithm"], (string?)body["marshaling_algorithm"]));
         }
 
@@ -49,8 +54,8 @@ namespace Submission.Api.Tests
             var vault = new ScriptedVault((200, Login), (200, Signed(1)), (200, Signed(1)));
             var signer = Signer(vault);
 
-            await signer.SignAsync(Input, CancellationToken.None);
-            await signer.SignAsync(Input, CancellationToken.None);
+            await signer.SignAsync("task-signing:1", Input, CancellationToken.None);
+            await signer.SignAsync("task-signing:1", Input, CancellationToken.None);
 
             Assert.Equal(["/v1/auth/approle/login", "/v1/federated-transit/sign/task-signing", "/v1/federated-transit/sign/task-signing"],
                 vault.Requests.Select(r => r.Path));
@@ -60,9 +65,9 @@ namespace Submission.Api.Tests
         [Fact]
         public async Task Logs_in_with_the_pods_service_account_on_kubernetes()
         {
-            var vault = new ScriptedVault((200, Login), (200, Signed(1)));
+            var vault = new ScriptedVault((200, Login), (200, Key(1)));
 
-            await Signer(vault, Settings(auth: "kubernetes")).SignAsync(Input, CancellationToken.None);
+            await Signer(vault, Settings(auth: "kubernetes")).CurrentKeyIdAsync(CancellationToken.None);
 
             var login = vault.Requests[0];
             Assert.Equal("/v1/auth/kubernetes/login", login.Path);
@@ -73,8 +78,10 @@ namespace Submission.Api.Tests
         [InlineData("login refused")]
         [InlineData("sign fails")]
         [InlineData("not a vault signature")]
+        [InlineData("another key version")]
         [InlineData("wrong length")]
         [InlineData("unreachable")]
+        [InlineData("not this signer's key")]
         public async Task A_failure_gives_no_signature(string what)
         {
             var vault = what switch
@@ -82,19 +89,24 @@ namespace Submission.Api.Tests
                 "login refused" => new ScriptedVault((400, "{\"errors\":[\"invalid role\"]}")),
                 "sign fails" => new ScriptedVault((200, Login), (500, "{}")),
                 "not a vault signature" => new ScriptedVault((200, Login), (200, "{\"data\":{\"signature\":\"abc\"}}")),
+                "another key version" => new ScriptedVault((200, Login), (200, Signed(2))),
                 "wrong length" => new ScriptedVault((200, Login), (200, "{\"data\":{\"signature\":\"vault:v1:AAAA\"}}")),
+                "not this signer's key" => new ScriptedVault((200, Login)),
                 _ => new ScriptedVault(true)
             };
 
-            Assert.Null(await Signer(vault).SignAsync(Input, CancellationToken.None));
+            var keyId = what == "not this signer's key" ? "other-key:1" : "task-signing:1";
+            Assert.Null(await Signer(vault).SignAsync(keyId, Input, CancellationToken.None));
         }
 
         [Fact]
-        public async Task Unconfigured_gives_no_signature_without_a_call()
+        public async Task Unconfigured_gives_no_key_and_no_signature_without_a_call()
         {
             var vault = new ScriptedVault((200, Login));
+            var signer = Signer(vault, Settings(address: null));
 
-            Assert.Null(await Signer(vault, Settings(address: null)).SignAsync(Input, CancellationToken.None));
+            Assert.Null(await signer.CurrentKeyIdAsync(CancellationToken.None));
+            Assert.Null(await signer.SignAsync("task-signing:1", Input, CancellationToken.None));
             Assert.Empty(vault.Requests);
         }
 

@@ -29,11 +29,36 @@ namespace Submission.Api.Services.TaskSigning
             _serviceAccountToken = serviceAccountToken ?? (() => File.ReadAllText(ServiceAccountTokenPath).Trim());
         }
 
-        public async Task<(string Kid, byte[] Signature)?> SignAsync(byte[] signingInput, CancellationToken ct)
+        public async Task<string?> CurrentKeyIdAsync(CancellationToken ct)
         {
-            if (string.IsNullOrWhiteSpace(_settings.VaultAddress))
+            if (!Configured()) return null;
+            try
             {
-                Log.Error("TaskSigning:VaultAddress is not set: the study's tasks could not be signed");
+                var token = await TokenAsync(ct);
+                if (token is null) return null;
+                var answer = await SendAsync(HttpMethod.Get, $"/v1/{_settings.Mount}/keys/{_settings.KeyName}", null, token, ct);
+                var version = (int?)answer?["data"]?["latest_version"];
+                if (version is null or < 1)
+                {
+                    Log.Error("Vault's answer about the signing key has no latest_version");
+                    return null;
+                }
+                return $"{_settings.KeyName}:{version}";
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException && !ct.IsCancellationRequested)
+            {
+                Log.Warning("Vault could not be reached to sign a task: {Error}", ex.Message);
+                return null;
+            }
+        }
+
+        public async Task<byte[]?> SignAsync(string keyId, byte[] signingInput, CancellationToken ct)
+        {
+            if (!Configured()) return null;
+            var prefix = _settings.KeyName + ":";
+            if (!keyId.StartsWith(prefix, StringComparison.Ordinal) || !int.TryParse(keyId.AsSpan(prefix.Length), out var keyVersion))
+            {
+                Log.Error("The signing key id {KeyId} is not one of this signer's", keyId);
                 return null;
             }
 
@@ -41,9 +66,10 @@ namespace Submission.Api.Services.TaskSigning
             {
                 var token = await TokenAsync(ct);
                 if (token is null) return null;
-                var answer = await PostAsync($"/v1/{_settings.Mount}/sign/{_settings.KeyName}", new JObject
+                var answer = await SendAsync(HttpMethod.Post, $"/v1/{_settings.Mount}/sign/{_settings.KeyName}", new JObject
                 {
                     ["input"] = Convert.ToBase64String(signingInput),
+                    ["key_version"] = keyVersion,
                     ["hash_algorithm"] = "sha2-256",
                     ["marshaling_algorithm"] = "jws"
                 }, token, ct);
@@ -51,9 +77,9 @@ namespace Submission.Api.Services.TaskSigning
                 // vault:v<N>:<base64url r‖s>
                 var parts = signature?.Split(':');
                 if (parts is not { Length: 3 } || parts[0] != "vault" || !parts[1].StartsWith('v')
-                    || !int.TryParse(parts[1].AsSpan(1), out var version))
+                    || !int.TryParse(parts[1].AsSpan(1), out var version) || version != keyVersion)
                 {
-                    Log.Error("Vault's answer to a signing request is not a Transit signature");
+                    Log.Error("Vault's answer to a signing request is not a Transit signature by key version {Version}", keyVersion);
                     return null;
                 }
 
@@ -63,13 +89,20 @@ namespace Submission.Api.Services.TaskSigning
                     Log.Error("Vault's Transit signature is not an ES256 (r‖s) signature; check the key type is ecdsa-p256");
                     return null;
                 }
-                return ($"{_settings.KeyName}:{version}", bytes);
+                return bytes;
             }
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException && !ct.IsCancellationRequested)
             {
                 Log.Warning("Vault could not be reached to sign a task: {Error}", ex.Message);
                 return null;
             }
+        }
+
+        private bool Configured()
+        {
+            if (!string.IsNullOrWhiteSpace(_settings.VaultAddress)) return true;
+            Log.Error("TaskSigning:VaultAddress is not set: the study's tasks could not be signed");
+            return false;
         }
 
         private async Task<string?> TokenAsync(CancellationToken ct)
@@ -81,8 +114,8 @@ namespace Submission.Api.Services.TaskSigning
                 if (_token is not null && DateTimeOffset.UtcNow < _tokenUntil) return _token;
                 var kubernetes = string.Equals(_settings.AuthMethod, "kubernetes", StringComparison.OrdinalIgnoreCase);
                 var answer = kubernetes
-                    ? await PostAsync("/v1/auth/kubernetes/login", new JObject { ["role"] = _settings.KubernetesRole, ["jwt"] = _serviceAccountToken() }, null, ct)
-                    : await PostAsync("/v1/auth/approle/login", new JObject
+                    ? await SendAsync(HttpMethod.Post, "/v1/auth/kubernetes/login", new JObject { ["role"] = _settings.KubernetesRole, ["jwt"] = _serviceAccountToken() }, null, ct)
+                    : await SendAsync(HttpMethod.Post, "/v1/auth/approle/login", new JObject
                     {
                         ["role_id"] = Setting(_settings.RoleId, _settings.RoleIdPath),
                         ["secret_id"] = Setting(_settings.SecretId, _settings.SecretIdPath)
@@ -105,14 +138,13 @@ namespace Submission.Api.Services.TaskSigning
         }
 
         /// <summary>The answer's JSON on 2xx; null (logged with the status only) otherwise.</summary>
-        private async Task<JObject?> PostAsync(string path, JObject body, string? token, CancellationToken ct)
+        private async Task<JObject?> SendAsync(HttpMethod method, string path, JObject? body, string? token, CancellationToken ct)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, _settings.TimeoutSeconds)));
-            using var request = new HttpRequestMessage(HttpMethod.Post, _settings.VaultAddress!.TrimEnd('/') + path)
-            {
-                Content = new StringContent(body.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json")
-            };
+            using var request = new HttpRequestMessage(method, _settings.VaultAddress!.TrimEnd('/') + path);
+            if (body is not null)
+                request.Content = new StringContent(body.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
             if (token is not null) request.Headers.Add("X-Vault-Token", token);
             using var response = await _http.SendAsync(request, timeout.Token);
             if (!response.IsSuccessStatusCode)
