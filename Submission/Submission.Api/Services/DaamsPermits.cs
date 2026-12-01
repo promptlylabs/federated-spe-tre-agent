@@ -11,6 +11,9 @@ namespace Submission.Api.Services
         Active,
         Expired,
         Revoked,
+
+        /// <summary>Active, but its first day is still to come (DAAMS answers valid false).</summary>
+        NotStarted,
         NotFound,
 
         /// <summary>The permit could not be checked: DAAMS is unreachable, refused the orchestrator, or answered badly.</summary>
@@ -23,7 +26,7 @@ namespace Submission.Api.Services
     }
 
     /// <summary>
-    /// GET {BaseUrl}/permits/{id} on DAAMS's permit read API. A timeout, a connection error or a 5xx is tried again twice
+    /// GET {BaseUrl}/permits/{id}/ on DAAMS's permit read API (Lake Admin, getPermitValidity). A timeout, a connection error or a 5xx is tried again twice
     /// (after 200 ms, then 1 s); a 4xx never is. The whole lookup stays under 5 seconds, so the caller's own request to
     /// the orchestrator doesn't time out first.
     /// </summary>
@@ -51,7 +54,7 @@ namespace Submission.Api.Services
                 return DaamsPermitStatus.Unavailable;
             }
 
-            var url = $"{_settings.BaseUrl.TrimEnd('/')}/permits/{Uri.EscapeDataString(permitId)}";
+            var url = $"{_settings.BaseUrl.TrimEnd('/')}/permits/{Uri.EscapeDataString(permitId)}/";
             using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
             budget.CancelAfter(Budget);
             for (var attempt = 0; ; attempt++)
@@ -121,18 +124,27 @@ namespace Submission.Api.Services
             {
                 await using var body = await response.Content.ReadAsStreamAsync(ct);
                 using var json = await JsonDocument.ParseAsync(body, cancellationToken: ct);
-                var status = json.RootElement.ValueKind == JsonValueKind.Object
-                             && json.RootElement.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.String
+                // DAAMS's PermitValidity: state (active, revoked, expired) and valid (active and started). DAAMS answers an
+                // active permit past its end date as expired itself; its dates are not read.
+                var root = json.RootElement;
+                var state = root.ValueKind == JsonValueKind.Object
+                            && root.TryGetProperty("state", out var s) && s.ValueKind == JsonValueKind.String
                     ? s.GetString()
                     : null;
-                switch (status?.ToLowerInvariant())
+                bool? valid = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("valid", out var v)
+                    && v.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? v.GetBoolean()
+                    : null;
+                switch (state?.ToLowerInvariant(), valid)
                 {
-                    case "active": return DaamsPermitStatus.Active;
-                    case "expired": return DaamsPermitStatus.Expired;
-                    case "revoked": return DaamsPermitStatus.Revoked;
+                    case ("active", true): return DaamsPermitStatus.Active;
+                    case ("active", false): return DaamsPermitStatus.NotStarted;
+                    case ("expired", not null): return DaamsPermitStatus.Expired;
+                    case ("revoked", not null): return DaamsPermitStatus.Revoked;
                 }
 
-                Log.Error("DAAMS gave data permit {PermitId} a status the orchestrator doesn't know: {Status}", permitId, status);
+                Log.Error("DAAMS's answer for data permit {PermitId} has a state or validity the orchestrator doesn't know: {State}, {Valid}",
+                    permitId, state, valid);
                 return DaamsPermitStatus.Unavailable;
             }
             catch (JsonException)

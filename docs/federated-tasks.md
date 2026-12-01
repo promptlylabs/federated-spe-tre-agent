@@ -518,26 +518,28 @@ Besides the profile's own refusals, intake can answer:
 | 400 | `permit_missing` | DAAMS doesn't know the permit | "This data permit was not found" |
 | 400 | `permit_expired` | DAAMS reports the permit as expired | "This data permit has expired" |
 | 400 | `permit_revoked` | DAAMS reports the permit as revoked | "This data permit was revoked" |
+| 400 | `permit_not_started` | DAAMS reports the permit as active but not valid yet (its start date is in the future) | "This data permit has not started yet" |
 | 503 | `permit_unavailable` | The permit could not be checked with DAAMS | "Try again later"; nothing was submitted |
 
 Nothing is stored for a refused task, and no hospital receives anything. Every message is written for the researcher and repeats nothing submitted (no hospital names, permit IDs or code); DAAMS knows what it sent. A code DAAMS doesn't know: show a generic reason and the `error_message`.
 
 #### The data permit check
 
-Intake looks the permit up in DAAMS before it accepts a study, with `GET {DaamsSettings:BaseUrl}/permits/{fed.permit_id}` and the header `X-API-Key: {DaamsSettings:ApiKey}`. DAAMS's answer is the only judge of validity: the orchestrator compares no dates, so it never disagrees with DAAMS (for example while a renewal is in progress). A permit past its end date stays active until DAAMS's daily expiry job marks it expired.
+Intake looks the permit up in DAAMS before it accepts a study, with DAAMS's permit validity endpoint, `GET {DaamsSettings:BaseUrl}/permits/{fed.permit_id}/` (the trailing slash is part of DAAMS's path), and the header `X-API-Key: {DaamsSettings:ApiKey}`. DAAMS's answer is the only judge of validity: the orchestrator compares no dates, so it never disagrees with DAAMS (for example while a renewal is in progress). A permit past its end date stays active until DAAMS's daily expiry job marks it expired.
 
 | DAAMS answers | Intake |
 |---|---|
-| 200, `"status": "active"` | accepts the study |
-| 200, `"status": "expired"` or `"revoked"` | `permit_expired` or `permit_revoked` |
+| 200, `"state": "active"`, `"valid": true` | accepts the study |
+| 200, `"state": "active"`, `"valid": false` | `permit_not_started` |
+| 200, `"state": "expired"` or `"revoked"` | `permit_expired` or `permit_revoked` |
 | 404 | `permit_missing` |
 | 401 or 403 (a wrong key) | `permit_unavailable` at once; Submission logs a configuration error |
-| another 4xx, a status it doesn't know, or a body that isn't JSON | `permit_unavailable` at once |
+| another 4xx, a `state` it doesn't know, no `valid`, or a body that isn't JSON | `permit_unavailable` at once |
 | a timeout, a connection error or a 5xx | tried again twice, after 200 ms and 1 s; still failing: `permit_unavailable` |
 
 The whole check, retries included, stays under 5 seconds, so DAAMS's own call to the orchestrator doesn't time out first (DAAMS's client timeout is to be confirmed). A repeated submission (same `fed.request_id`, same task) gets its version back without a new check: the permit was checked when the study was accepted. The study version keeps the permit and the researcher: `permit_id` and `requested_by` on `GetStudy`, `GetStudyVersion` and `GetStudyAudit`, and in the `study_submitted` audit entry.
 
-What the orchestrator needs from DAAMS (a permit read API to be built on the DAAMS side): `GET /permits/{permit_reference}` with a key of the orchestrator's own, answering `reference` and `status` (`active`, `expired` or `revoked`). Later checks (that the permit covers the study's hospitals and datasets, and that the researcher is on its team) will also need `datasets` (each with its id and owning hospital) and `team` (usernames). No dates are needed.
+The endpoint is DAAMS's existing permit validity API (Lake Admin `getPermitValidity`). It answers a `PermitValidity`: `number`, `state` (`active`, `revoked` or `expired`), `valid` (true only when the permit is active and inside its dates), `startDate` and `endDate`. The orchestrator reads only `state` and `valid`. DAAMS answers 404 for a permit that isn't a Portal Inovar Saúde permit; federated studies use the same kind of permit, so this is the same as an unknown permit. The orchestrator needs an API key of its own for this endpoint, not the Portal's. Later checks (that the permit covers the study's hospitals and datasets, and that the researcher is on its team) will also need `datasets` (each with its id and owning hospital) and `team` (usernames). No dates are needed.
 
 What the hash check catches: code changed on the way or in storage without its tag. What it does not catch: someone who can write to Submission's database could change both the code and its tag, because they are stored together. The orchestrator's database is trusted for the PoC. Closing that gap needs a signature made at intake that the Agent can verify, which is not built yet.
 
@@ -701,6 +703,7 @@ TODO: researcher access scoped by study once study_id → project mapping exists
 | `permit_missing` | Intake only. DAAMS doesn't know the study's data permit (see "The data permit check"). |
 | `permit_expired` | Intake only. DAAMS reports the study's data permit as expired. |
 | `permit_revoked` | Intake only. DAAMS reports the study's data permit as revoked. |
+| `permit_not_started` | Intake only. DAAMS reports the study's data permit as active but not valid yet. |
 | `permit_unavailable` | Intake only, status 503. The data permit could not be checked with DAAMS; try again later. |
 | `storage_unavailable` | API only. The orchestrator bucket is not reachable. |
 
@@ -905,7 +908,7 @@ The section `DaamsSettings` says where intake checks each study's data permit (s
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `BaseUrl` | none | DAAMS's permit read API. Without it, every study is refused with `permit_unavailable`, and Submission logs that at startup. There is no switch to skip the check. |
+| `BaseUrl` | none | DAAMS's API root, including `/api` (for example `https://daams.example/api`); intake adds `/permits/{id}/`. Without it, every study is refused with `permit_unavailable`, and Submission logs that at startup. There is no switch to skip the check. |
 | `ApiKey` | none | The orchestrator's key for that API, sent as `X-API-Key`. Never logged. |
 | `TimeoutSeconds` | `1` | The longest one attempt may take; the whole check stays under 5 seconds. |
 

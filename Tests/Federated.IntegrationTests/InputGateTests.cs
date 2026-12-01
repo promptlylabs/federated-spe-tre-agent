@@ -104,6 +104,7 @@ public class InputGateTests
     [SkippableTheory]
     [InlineData("PERMIT-DEV-EXPIRED", "permit_expired")]
     [InlineData("PERMIT-DEV-REVOKED", "permit_revoked")]
+    [InlineData("PERMIT-DEV-NOT-STARTED", "permit_not_started")]
     [InlineData("PERMIT-UNKNOWN", "permit_missing")]
     public async Task Intake_refuses_a_permit_DAAMS_does_not_allow(string permitId, string code)
     {
