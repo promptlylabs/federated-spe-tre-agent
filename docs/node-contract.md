@@ -42,6 +42,7 @@ Every part follows the federated TES profile (`docs/federated-tasks.md`, "The fe
 - **Inputs**: the researcher's code inline at `/code/analysis.py`, and the dataset as `dataset://<name>`, which the node resolves to its own copy.
 - **Output**: `/outputs/result.json` to `result://`.
 - **Tags**: `fed.sites` (this hospital only), `fed.study_id`, `fed.code_sha256`, `fed.hospitals` (the number of hospitals in the study, set by the orchestrator), optional `fed.round` (always 1) and `fed.request_id`, and `fed.permit_id` (the data permit the study runs under) and `fed.requested_by` (the researcher), as DAAMS sent them. `fed.hospitals`, `fed.permit_id` and `fed.requested_by` are informational: a node must not refuse a task without them, or with a value it can't read. The orchestrator checked the permit with DAAMS before the task reached the node.
+- **Signature**: `fed.signature`, the orchestrator's signature on this part: a compact JWS (`alg` `ES256`, `typ` `JWT`, `kid` the orchestrator's key and version, for example `task-signing:1`; signature r‖s, base64url). Its payload holds the claims `iss` (`federated-orchestrator`), `iat`, `task_id` (the part's `id`), `tre` (lowercase), `study_id`, `round`, `dataset`, `image`, `command`, `code_sha256`, `resources` (`cpu_cores`, `ram_gb`, `disk_gb`), `permit_id`, `requested_by` and `hospitals`; each must equal the part as received (`tre` and the hospital's own name compared ignoring case). The signature has no expiry: replaying an old part is stopped by the orchestrator (cancel, deadline, permit checks), not by the node.
 
 ## 5. Reporting
 
@@ -68,40 +69,41 @@ Error codes and messages come from the fixed list in `docs/federated-tasks.md` (
 
 ### Before anything runs
 
-1. The node must check the part against the profile (section 4), and that the SHA-256 of the code equals `fed.code_sha256`.
-2. The node must run only images on its own allow-list (`image_not_approved` otherwise).
-3. The node must scan the code with its own rules, and refuse code they flag (`unsafe_code`).
-4. The node must check that the dataset exists, with a `schema.json`, before the run.
+1. The node must check the orchestrator's signature (`fed.signature`, section 4) on every poll that acts on a part, before it reads data, runs code, registers a result for review or acts on a decision, and refuse a part whose signature is missing, from a key it doesn't trust, or doesn't match the part: report `CANCELED` at `input_checks` with `invalid_signature`, and release nothing. Only a part to cancel is handled without the check, so clean-up is never blocked. The node trusts only the public keys its own hospital configured: the orchestrator must never be able to change them.
+2. The node must check the part against the profile (section 4), and that the SHA-256 of the code equals `fed.code_sha256`.
+3. The node must run only images on its own allow-list (`image_not_approved` otherwise).
+4. The node must scan the code with its own rules, and refuse code they flag (`unsafe_code`).
+5. The node must check that the dataset exists, with a `schema.json`, before the run.
 
 ### The run
 
-5. The code must run isolated: **no network**, a **read-only file system** except a scratch `/tmp` and the output folder `/outputs`, an **unprivileged user**, **no package installers**, and **limits** on CPU, memory, disk and time.
-6. The node must **not keep** the run's standard output and error. Researcher code can print data values.
-7. The run must produce only `result.json` in the result document format (`docs/federated-tasks.md`, "Result document"): a small JSON object with `n`, at most 65,536 bytes.
+6. The code must run isolated: **no network**, a **read-only file system** except a scratch `/tmp` and the output folder `/outputs`, an **unprivileged user**, **no package installers**, and **limits** on CPU, memory, disk and time.
+7. The node must **not keep** the run's standard output and error. Researcher code can print data values.
+8. The run must produce only `result.json` in the result document format (`docs/federated-tasks.md`, "Result document"): a small JSON object with `n`, at most 65,536 bytes.
 
 ### Review and release
 
-8. A person at the hospital must approve every result before it leaves the node. The reviewer must see the researcher's code (including `aggregate()`, which combines the result with the other hospitals' results) and the exact result. The reviewer should also see the researcher and the data permit (`fed.requested_by`, `fed.permit_id`) when the task carries them. When `fed.hospitals` is 1, the reviewer must be told that the result is released on its own, without other hospitals' results (after the small-number checks at the orchestrator and the DAAMS review).
-9. The node must release only the exact bytes the reviewer approved, and must report a rejection, with the reviewer's reason, as `CANCELED` at `output_approval`.
-10. Nothing is withheld automatically at the node: small numbers are checked after pooling, at the orchestrator (`docs/proposals/small-numbers-at-aggregation.md`). The reviewer is the node's protection against patient-level data in a result.
+9. A person at the hospital must approve every result before it leaves the node. The reviewer must see the researcher's code (including `aggregate()`, which combines the result with the other hospitals' results) and the exact result. The reviewer should also see the researcher and the data permit (`fed.requested_by`, `fed.permit_id`) when the task carries them. When `fed.hospitals` is 1, the reviewer must be told that the result is released on its own, without other hospitals' results (after the small-number checks at the orchestrator and the DAAMS review).
+10. The node must release only the exact bytes the reviewer approved, and must report a rejection, with the reviewer's reason, as `CANCELED` at `output_approval`.
+11. Nothing is withheld automatically at the node: small numbers are checked after pooling, at the orchestrator (`docs/proposals/small-numbers-at-aggregation.md`). The reviewer is the node's protection against patient-level data in a result.
 
 ### Cancellation and clean-up
 
-11. For a part to cancel, the node must stop the run, withdraw the review, delete the result, and then report `canceled`.
-12. The node must delete the staged dataset copy and the run's files when a part ends, released, rejected, failed or cancelled.
+12. For a part to cancel, the node must stop the run, withdraw the review, delete the result, and then report `canceled`.
+13. The node must delete the staged dataset copy and the run's files when a part ends, released, rejected, failed or cancelled.
 
 ### Evidence
 
-13. The node must keep, for at least one year, a record of each part it processed: the task ID, the code's SHA-256, the dataset's SHA-256, the scan rules version, the times of each phase, the reviewer's decision and the result's SHA-256, and the deletion of staged data. Each entry names who or what acted.
+14. The node must keep, for at least one year, a record of each part it processed: the task ID, the code's SHA-256, the dataset's SHA-256, the scan rules version, the times of each phase, the reviewer's decision and the result's SHA-256, and the deletion of staged data. Each entry names who or what acted.
 
 ### Where the run happens
 
-14. A node may run the code with any technology (Docker, Kubernetes, SPMS's SPE operator, or its own TES server such as Funnel or TESK) **if** obligations 5 to 7 and 12 hold. With a TES server, the hospital must configure it for isolation and must turn off the keeping of executor logs: TES servers keep them by default.
-15. The hospital is responsible for these obligations on its own infrastructure. The hospital's agreement with SPMS states them.
+15. A node may run the code with any technology (Docker, Kubernetes, SPMS's SPE operator, or its own TES server such as Funnel or TESK) **if** obligations 5 to 7 and 12 hold. With a TES server, the hospital must configure it for isolation and must turn off the keeping of executor logs: TES servers keep them by default.
+16. The hospital is responsible for these obligations on its own infrastructure. The hospital's agreement with SPMS states them.
 
 ## 7. The reference implementation: our Agent
 
-Our Agent (`Agent/Agent.Api`) does all of the above, except that its record of deleting staged data (obligation 13) is only in its own log for now; sending it to the orchestrator's audit trail is planned (section 8):
+Our Agent (`Agent/Agent.Api`) does all of the above, except that its record of deleting staged data (obligation 14) is only in its own log for now; sending it to the orchestrator's audit trail is planned (section 8):
 
 | Obligation | Where |
 |---|---|
@@ -116,6 +118,6 @@ The Agent runs the code itself (Docker) or through the SPE operator. It cannot y
 
 ## 8. Planned changes to this contract
 
-- The node proves its identity with a key pair, verifies the orchestrator's signature on each task before running it, and signs its result.
+- The node proves its identity with a key pair, and signs its result.
 - The node encrypts its result with crypt4GH to the aggregator's key, so only the aggregator can read it.
 - A record of the deletion of staged data, with hashes and times, is sent to the orchestrator's audit trail.
