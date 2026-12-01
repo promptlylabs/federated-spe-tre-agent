@@ -251,7 +251,8 @@ namespace Submission.Api.Controllers
             var size = (int)(pageSize ?? DefaultPageSize);
             // The study and the permit are columns, read from the tags at intake whatever their case: filtering on them in the
             // database keeps a listing by permit (how DAAMS builds its timeline) from reading every version, and finds a
-            // version whose submitter spelled the tag key differently. Any other tag, and the name, live only in the stored
+            // version whose submitter spelled the tag key differently. The permit number matches ignoring case, as DAAMS
+            // matches it. Any other tag, and the name, live only in the stored
             // task, so they are applied after reading.
             var query = _db.FederatedStudyVersions.AsNoTracking().Include(v => v.Parts).AsQueryable();
             var columnFilters = tagFilters.Where(f => IsColumnTag(f.Key)).ToList();
@@ -260,7 +261,7 @@ namespace Submission.Api.Controllers
                 var isStudy = key.Equals(FederatedTesProfile.StudyIdTag, StringComparison.OrdinalIgnoreCase);
                 query = string.IsNullOrEmpty(value)
                     ? isStudy ? query : query.Where(v => v.PermitId != null)
-                    : isStudy ? query.Where(v => v.StudyId == value) : query.Where(v => v.PermitId == value);
+                    : isStudy ? query.Where(v => v.StudyId == value) : WithPermit(query, value);
             }
             var versions = await query
                 .OrderByDescending(v => v.SubmittedAt).ThenByDescending(v => v.Id)
@@ -278,6 +279,12 @@ namespace Submission.Api.Controllers
                 ? Microsoft.AspNetCore.Authentication.Base64UrlTextEncoder.Encode(Encoding.UTF8.GetBytes((start + size).ToString(CultureInfo.InvariantCulture)))
                 : null;
             return TesJson(new TesListTasksResponse { Tasks = page, NextPageToken = next }, viewEnum);
+        }
+
+        private static IQueryable<FederatedStudyVersion> WithPermit(IQueryable<FederatedStudyVersion> query, string permitId)
+        {
+            var lowered = permitId.ToLowerInvariant();
+            return query.Where(v => v.PermitId != null && v.PermitId.ToLower() == lowered);
         }
 
         private static bool IsColumnTag(string key) =>
