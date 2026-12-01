@@ -72,7 +72,7 @@ public class InputGateTests
     }
 
     [SkippableTheory]
-    [InlineData("old count task", "invalid_task")]
+    [InlineData("old count task", "image_not_approved")]   // its image is checked first
     [InlineData("foreign image", "image_not_approved")]
     [InlineData("old tag names", "invalid_task")]
     [InlineData("code that does not match its hash", "code_hash_mismatch")]
