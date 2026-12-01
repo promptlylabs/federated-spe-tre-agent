@@ -473,6 +473,8 @@ networks:
     ipam:
       config:
         - subnet: 172.31.250.0/24
+          # Other containers get addresses from .128 up, so none can take Submission's fixed .10.
+          ip_range: 172.31.250.128/25
 
 volumes:
   signing-orchestrator:
