@@ -382,6 +382,8 @@ public class DoFederatedTaskWorkTests
 
         var report = Assert.Single(client.Reports);
         Assert.Equal("code_hash_mismatch", report.ErrorCode);
+        // A refusal, not a failed run: nothing ran.
+        Assert.Equal((TesState.CANCELEDEnum, FederatedRejectedAt.InputChecks), (report.State, report.RejectedAt));
         Assert.Empty(client.ProgressCalls);
     }
 
