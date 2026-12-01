@@ -62,6 +62,23 @@ namespace Submission.Api.Tests
             Assert.Equal(("role", "secret"), ((string?)JObject.Parse(vault.Requests[0].Body)["role_id"], (string?)JObject.Parse(vault.Requests[0].Body)["secret_id"]));
         }
 
+        // Vault restarted or revoked the token: the signer logs in again once instead of failing until the cached lease ends.
+        [Fact]
+        public async Task A_refused_token_is_dropped_and_the_signer_logs_in_again()
+        {
+            const string secondLogin = "{\"auth\":{\"client_token\":\"t2\",\"lease_duration\":3600}}";
+            var vault = new ScriptedVault((200, Login), (200, Signed(1)), (403, "{\"errors\":[\"permission denied\"]}"), (200, secondLogin), (200, Signed(1)));
+            var signer = Signer(vault);
+
+            await signer.SignAsync("task-signing:1", Input, CancellationToken.None);
+            var signature = await signer.SignAsync("task-signing:1", Input, CancellationToken.None);
+
+            Assert.Equal(64, signature!.Length);
+            Assert.Equal(["/v1/auth/approle/login", "/v1/federated-transit/sign/task-signing", "/v1/federated-transit/sign/task-signing",
+                "/v1/auth/approle/login", "/v1/federated-transit/sign/task-signing"], vault.Requests.Select(r => r.Path));
+            Assert.Equal("t2", vault.Requests[4].Token);
+        }
+
         [Fact]
         public async Task Logs_in_with_the_pods_service_account_on_kubernetes()
         {

@@ -34,9 +34,7 @@ namespace Submission.Api.Services.TaskSigning
             if (!Configured()) return null;
             try
             {
-                var token = await TokenAsync(ct);
-                if (token is null) return null;
-                var answer = await SendAsync(HttpMethod.Get, $"/v1/{_settings.Mount}/keys/{_settings.KeyName}", null, token, ct);
+                var answer = await AuthorisedAsync(HttpMethod.Get, $"/v1/{_settings.Mount}/keys/{_settings.KeyName}", null, ct);
                 var version = (int?)answer?["data"]?["latest_version"];
                 if (version is null or < 1)
                 {
@@ -64,15 +62,13 @@ namespace Submission.Api.Services.TaskSigning
 
             try
             {
-                var token = await TokenAsync(ct);
-                if (token is null) return null;
-                var answer = await SendAsync(HttpMethod.Post, $"/v1/{_settings.Mount}/sign/{_settings.KeyName}", new JObject
+                var answer = await AuthorisedAsync(HttpMethod.Post, $"/v1/{_settings.Mount}/sign/{_settings.KeyName}", new JObject
                 {
                     ["input"] = Convert.ToBase64String(signingInput),
                     ["key_version"] = keyVersion,
                     ["hash_algorithm"] = "sha2-256",
                     ["marshaling_algorithm"] = "jws"
-                }, token, ct);
+                }, ct);
                 var signature = (string?)answer?["data"]?["signature"];
                 // vault:v<N>:<base64url r‖s>
                 var parts = signature?.Split(':');
@@ -97,6 +93,31 @@ namespace Submission.Api.Services.TaskSigning
                 return null;
             }
         }
+
+        /// <summary>
+        /// A call with the cached token. If Vault refuses the token (it restarted, or revoked it), the token is dropped and
+        /// the signer logs in once more before giving up, rather than failing until the cached lease ends.
+        /// </summary>
+        private async Task<JObject?> AuthorisedAsync(HttpMethod method, string path, JObject? body, CancellationToken ct)
+        {
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                var token = await TokenAsync(ct);
+                if (token is null) return null;
+                try
+                {
+                    return await SendAsync(method, path, body, token, ct);
+                }
+                catch (TokenRefusedException)
+                {
+                    Log.Warning("Vault refused the signer's token on {Path}; logging in again", path);
+                    Interlocked.CompareExchange(ref _token, null, token);
+                }
+            }
+            return null;
+        }
+
+        private sealed class TokenRefusedException : Exception;
 
         private bool Configured()
         {
@@ -147,6 +168,8 @@ namespace Submission.Api.Services.TaskSigning
                 request.Content = new StringContent(body.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
             if (token is not null) request.Headers.Add("X-Vault-Token", token);
             using var response = await _http.SendAsync(request, timeout.Token);
+            if (token is not null && response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
+                throw new TokenRefusedException();
             if (!response.IsSuccessStatusCode)
             {
                 Log.Error("Vault answered {Status} to {Path}", (int)response.StatusCode, path);
