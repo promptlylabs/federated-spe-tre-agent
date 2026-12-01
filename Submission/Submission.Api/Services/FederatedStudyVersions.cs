@@ -87,7 +87,7 @@ namespace Submission.Api.Services
             Add(metadata, "outcome_message", version.OutcomeMessage);
             Add(metadata, "outcome_at", Utc(version.OutcomeAt)?.ToString("O"));
             Add(metadata, "error_code", version.Outcome == FederatedStudyOutcome.Failed ? version.AggregationErrorCode : null);
-            Add(metadata, "pooled_result_sha256", version.PooledResultSha256);
+            Add(metadata, "result_sha256", version.PooledResultSha256);
             var sites = version.Sites.Split('|').ToList();
             foreach (var part in version.Parts.OrderBy(p => sites.IndexOf(p.TreName)))
             {

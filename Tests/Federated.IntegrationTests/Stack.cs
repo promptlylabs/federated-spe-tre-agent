@@ -241,7 +241,7 @@ public sealed class SubmissionClient
                 .Select(h => new HospitalPart(h!["tre"]!.GetValue<string>(), h["task_id"]!.GetValue<string>(), h["phase"]!.GetValue<string>()))
                 .ToList(),
             view["outcome"]?.GetValue<string>(), view["outcome_reason"]?.GetValue<string>(), view["outcome_message"]?.GetValue<string>(),
-            view["aggregation_error_code"]?.GetValue<string>(), view["pooled_result_sha256"]?.GetValue<string>());
+            view["aggregation_error_code"]?.GetValue<string>(), view["result_sha256"]?.GetValue<string>());
     }
 
     /// <summary>Null for an empty or non-JSON body (a 401, or a server error page), so the status code is still reported.</summary>
