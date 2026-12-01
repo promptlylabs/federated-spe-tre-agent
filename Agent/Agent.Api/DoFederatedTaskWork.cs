@@ -172,8 +172,14 @@ namespace Agent.Api
                 Log.Error("Federated tasks: task {TaskId} refused: {Problem}; it is not run and nothing is released", taskId, problem);
                 if (await _approval.GetAsync(storeKey, CancellationToken.None) is { IsPending: true })
                     await WithdrawPendingReviewAsync(storeKey, SignatureFailedReason);
-                await ReportErrorAsync(Error(taskId, FederatedTaskErrorCodes.InvalidSignature,
-                    "the task's signature is missing or does not match; it did not run"), null);
+                // Cleaned up as any other end, once the refusal is accepted: the run (if one was started) is stopped and
+                // removed, and a saved result is deleted.
+                if (await ReportErrorAsync(Error(taskId, FederatedTaskErrorCodes.InvalidSignature,
+                        "the task's signature is missing or does not match; it did not run"), null))
+                {
+                    await _execution.RemoveRunAsync(storeKey, CancellationToken.None);
+                    await _outputs.DeleteAsync(storeKey, CancellationToken.None);
+                }
                 return Hold.None;
             }
 

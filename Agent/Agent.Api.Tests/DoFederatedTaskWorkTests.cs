@@ -1050,12 +1050,16 @@ public class DoFederatedTaskWorkTests
         client.Sign = false;
         var outputs = Saved();
         var approval = new FakeOutputApproval { AutoApprove = false }.Preset(T1, PendingReview(ShaOf(outputs.Files[T1])), registered: true);
+        var execution = new FakeExecution(ExecutionResult.InProgress()) { HasRun = true };
 
-        await Work(client, new FindingReader(), outputs: outputs, approval: approval).Execute();
+        await Work(client, new FindingReader(), outputs: outputs, approval: approval, execution: execution).Execute();
 
         Assert.Contains(T1, approval.Withdrawn);
         Assert.Equal("invalid_signature", Assert.Single(client.Reports).ErrorCode);
         Assert.Empty(outputs.Released);
+        // Cleaned up as any other end: the run stopped and removed, the saved result deleted.
+        Assert.Contains(T1, execution.Removed);
+        Assert.Empty(outputs.Files);
     }
 
     [Fact]

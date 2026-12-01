@@ -6,8 +6,9 @@ namespace Agent.Api.FederatedTasks
 {
     /// <summary>
     /// The orchestrator's public keys this hospital trusts for task signatures, by key id ("task-signing:&lt;n&gt;"). They come
-    /// only from the hospital's own configuration, never from the orchestrator: TaskSigning:TrustedKeys (id → PEM) and the
-    /// JSON file at TaskSigning:TrustedKeysPath (the same map), read at startup. With none, every task is refused.
+    /// only from the hospital's own configuration, never from the orchestrator: TaskSigning:TrustedKeys, a list of
+    /// {KeyId, Pem} (a key id contains ':', which configuration reads as a section separator, so it can't be a key name), and
+    /// the JSON file at TaskSigning:TrustedKeysPath ({"task-signing:1": "PEM"}), read at startup. With none, every task is refused.
     /// </summary>
     public sealed class TrustedTaskKeys
     {
@@ -33,7 +34,7 @@ namespace Agent.Api.FederatedTasks
             }
             foreach (var entry in section.GetSection("TrustedKeys").GetChildren())
             {
-                if (!string.IsNullOrWhiteSpace(entry.Value)) pems[entry.Key] = entry.Value;
+                if (entry["KeyId"] is { Length: > 0 } kid && entry["Pem"] is { Length: > 0 } pem) pems[kid] = pem;
             }
 
             var keys = new Dictionary<string, ECDsa>(StringComparer.Ordinal);

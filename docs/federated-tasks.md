@@ -596,7 +596,7 @@ Intake signs each hospital's task when it accepts the study, and the hospital's 
 
 Settings, Submission (`TaskSigning`): `VaultAddress` (none: every study is refused with `signing_unavailable`, logged at startup), `Mount` (`federated-transit`), `KeyName` (`task-signing`), `AuthMethod` (`approle`, or `kubernetes` on the SPMS cluster), `RoleId` or `RoleIdPath`, `SecretId` or `SecretIdPath`, `KubernetesRole`, `TimeoutSeconds` (2). The Vault policy needs only `update` on `federated-transit/sign/task-signing` and `read` on `federated-transit/keys/task-signing`.
 
-Settings, Agent (`TaskSigning`): `TrustedKeys` (key id → PEM public key) and `TrustedKeysPath` (a JSON file of the same map), read at startup. With no key, the Agent logs an error and refuses every task. Only the hospital may set these; the orchestrator must never be able to.
+Settings, Agent (`TaskSigning`): `TrustedKeys`, a list of `KeyId` and `Pem` (for example `TaskSigning__TrustedKeys__0__KeyId=task-signing:1` and `TaskSigning__TrustedKeys__0__Pem=<PEM public key>`; a key id contains `:`, which settings can't take as a name), and `TrustedKeysPath`, a JSON file mapping key id to PEM (`{"task-signing:1": "-----BEGIN PUBLIC KEY-----…"}`), read at startup. With no key, the Agent logs an error and refuses every task. Only the hospital may set these; the orchestrator must never be able to.
 
 ### Running a code task
 

@@ -55,6 +55,7 @@ public class TaskSignatureTests
     [InlineData("garbage")]
     [InlineData("alg none")]
     [InlineData("alg HS256")]
+    [InlineData("alg not a string")]
     [InlineData("unknown kid")]
     [InlineData("other key")]
     [InlineData("task id")]
@@ -83,6 +84,7 @@ public class TaskSignatureTests
             case "no tag": tags.Remove(FederatedTesProfile.SignatureTag); break;
             case "garbage": tags[FederatedTesProfile.SignatureTag] = "not.a.jws"; break;
             case "alg none": tags[FederatedTesProfile.SignatureTag] = $"{Header("{\"alg\":\"none\",\"kid\":\"" + Kid + "\"}")}.{parts[1]}."; break;
+            case "alg not a string": tags[FederatedTesProfile.SignatureTag] = $"{Header("{\"alg\":1,\"kid\":{}}")}.{parts[1]}.{parts[2]}"; break;
             case "alg HS256": tags[FederatedTesProfile.SignatureTag] = $"{Header("{\"alg\":\"HS256\",\"kid\":\"" + Kid + "\"}")}.{parts[1]}.{parts[2]}"; break;
             case "task id": task.Id = "task-2"; break;
             case "study": tags[FederatedTesProfile.StudyIdTag] = "study-2"; break;

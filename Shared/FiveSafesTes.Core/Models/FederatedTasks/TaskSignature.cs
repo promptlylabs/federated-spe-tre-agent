@@ -79,14 +79,16 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                 return "the signature cannot be read";
             }
 
-            if (header is not JsonObject h || (string?)h["alg"] != "ES256") return "the signature's algorithm is not ES256";
+            if (header is not JsonObject h || h["alg"]?.GetValueKind() != JsonValueKind.String || (string?)h["alg"] != "ES256")
+                return "the signature's algorithm is not ES256";
             var kid = h["kid"]?.GetValueKind() == JsonValueKind.String ? (string?)h["kid"] : null;
             if (kid is null || !trustedKeys.TryGetValue(kid, out var key)) return $"the signature's key '{kid}' is not trusted";
             if (signature.Length != 64
                 || !key.VerifyData(Encoding.ASCII.GetBytes($"{parts[0]}.{parts[1]}"), signature, HashAlgorithmName.SHA256,
                     DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
                 return "the signature does not verify";
-            if (claims is not JsonObject signed || (string?)signed["iss"] != Issuer) return "the signed claims are not the orchestrator's";
+            if (claims is not JsonObject signed || signed["iss"]?.GetValueKind() != JsonValueKind.String || (string?)signed["iss"] != Issuer)
+                return "the signed claims are not the orchestrator's";
 
             var hospitalsTag = task.Tags?.FirstOrDefault(t => t.Key.Equals(FederatedTesProfile.HospitalsTag, StringComparison.OrdinalIgnoreCase)).Value;
             int.TryParse(hospitalsTag, NumberStyles.None, CultureInfo.InvariantCulture, out var hospitals);

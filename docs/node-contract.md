@@ -98,7 +98,7 @@ Error codes and messages come from the fixed list in `docs/federated-tasks.md` (
 
 ### Where the run happens
 
-15. A node may run the code with any technology (Docker, Kubernetes, SPMS's SPE operator, or its own TES server such as Funnel or TESK) **if** obligations 5 to 7 and 12 hold. With a TES server, the hospital must configure it for isolation and must turn off the keeping of executor logs: TES servers keep them by default.
+15. A node may run the code with any technology (Docker, Kubernetes, SPMS's SPE operator, or its own TES server such as Funnel or TESK) **if** obligations 6 to 8 and 13 hold. With a TES server, the hospital must configure it for isolation and must turn off the keeping of executor logs: TES servers keep them by default.
 16. The hospital is responsible for these obligations on its own infrastructure. The hospital's agreement with SPMS states them.
 
 ## 7. The reference implementation: our Agent
@@ -108,11 +108,12 @@ Our Agent (`Agent/Agent.Api`) does all of the above, except that its record of d
 | Obligation | Where |
 |---|---|
 | Fetch and report (sections 3 and 5) | `FederatedTaskClient` |
-| Profile and hash (1), images (2), code scan (3), dataset (4) | `DoFederatedTaskWork`, `SemgrepCodeScanner`, `FederatedInputChecks` |
-| Isolated run (5), no logs kept (6), result format (7) | `DockerCodeRunner` and the `python-runner:1` image (`runner/README.md`); in production, SPMS's SPE operator starts the same image with the same rules |
-| Review (8, 9) | Registration with the hospital's Egress app; the reviewer's decision bound to the result's SHA-256 |
-| Cancellation and clean-up (11, 12) | `DoFederatedTaskWork`, `CodeExecution` |
-| Evidence (13) | The phase history and result document at the orchestrator; the Agent's log |
+| Signature (1) | `DoFederatedTaskWork` with `TaskSignature` and the keys in `TrustedTaskKeys` |
+| Profile and hash (2), images (3), code scan (4), dataset (5) | `DoFederatedTaskWork`, `SemgrepCodeScanner`, `FederatedInputChecks` |
+| Isolated run (6), no logs kept (7), result format (8) | `DockerCodeRunner` and the `python-runner:1` image (`runner/README.md`); in production, SPMS's SPE operator starts the same image with the same rules |
+| Review (9, 10) | Registration with the hospital's Egress app; the reviewer's decision bound to the result's SHA-256 |
+| Cancellation and clean-up (12, 13) | `DoFederatedTaskWork`, `CodeExecution` |
+| Evidence (14) | The phase history and result document at the orchestrator; the Agent's log |
 
 The Agent runs the code itself (Docker) or through the SPE operator. It cannot yet hand the run to a hospital's own TES server; that would be an adapter added when a node that runs one joins.
 
