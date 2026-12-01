@@ -29,6 +29,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>Optional: the submitter's key that makes a submission idempotent. 1–128 of [A-Za-z0-9._:-].</summary>
         public const string RequestIdTag = "fed.request_id";
 
+        /// <summary>
+        /// The orchestrator's signature on a hospital's task (see <see cref="TaskSignature"/>). Set by the orchestrator when it
+        /// builds the part; a value the submitter sends is replaced. A node must refuse a task without a valid one.
+        /// </summary>
+        public const string SignatureTag = "fed.signature";
+
         private static readonly System.Text.RegularExpressions.Regex RequestIdPattern =
             new(@"^[A-Za-z0-9._:-]{1,128}\z", System.Text.RegularExpressions.RegexOptions.Compiled);
 
