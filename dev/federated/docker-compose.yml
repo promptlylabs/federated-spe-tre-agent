@@ -130,6 +130,12 @@ services:
       # Intake checks each study's data permit with DAAMS; here the fake below stands in for it.
       DaamsSettings__BaseUrl: http://fake-daams:8080
       DaamsSettings__ApiKey: dev-daams-key
+      # Intake signs each hospital's task with Vault Transit, logging in by AppRole (vault-setup writes the role files).
+      TaskSigning__VaultAddress: http://vault:8200
+      TaskSigning__RoleIdPath: /signing/role_id
+      TaskSigning__SecretIdPath: /signing/secret_id
+    volumes:
+      - signing:/signing:ro
     ports:
       - "5034:8080"
     depends_on:
@@ -140,6 +146,31 @@ services:
       rustfs-orchestrator:
         condition: service_started
       fake-daams:
+        condition: service_started
+      vault-setup:
+        condition: service_completed_successfully
+
+  # Signs every hospital's task (Transit key task-signing). Dev mode: in memory, so each start makes a new key; vault-setup
+  # hands the new AppRole to Submission and the new public key to the Agent, which both read them at start.
+  vault:
+    image: hashicorp/vault:1.17.6
+    command: ["server", "-dev", "-dev-root-token-id=dev-root", "-dev-listen-address=0.0.0.0:8200"]
+    cap_add:
+      - IPC_LOCK
+    ports:
+      - "8200:8200"
+
+  vault-setup:
+    image: python:3.12.7-alpine3.20
+    command: ["python3", "/vault/setup.py"]
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: dev-root
+    volumes:
+      - ./vault:/vault:ro
+      - signing:/signing
+    depends_on:
+      vault:
         condition: service_started
 
   # Stands in for DAAMS's permit read API: PERMIT-DEV-ACTIVE, PERMIT-DEV-EXPIRED and PERMIT-DEV-REVOKED (fake-daams/permits.json).
@@ -162,14 +193,17 @@ services:
     user: root
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - signing:/signing:ro
     environment:
       <<: *kc-dare-control
+      # The orchestrator's public signing keys this hospital trusts; it refuses any task without a valid signature.
+      TaskSigning__TrustedKeysPath: /signing/trusted-keys.json
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:8080
       ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DARE-TRE;User Id=postgres;Password=postgres;Include Error Detail=true
       ConnectionStrings__CredentialsConnection: Server=postgres;Port=5432;Database=TRE_Credentials;User Id=postgres;Password=postgres;Include Error Detail=true
       KeycloakDemoMode: "true"
-      Features__SeedDemoData: "false" # must stay false: seeding writes to Vault, which this stack doesn't run
+      Features__SeedDemoData: "false" # must stay false: seeding writes to the 5S-TES credentials Vault, which this stack doesn't set up
       TreName: my-tre
       ApiEndpoints__SubmissionApiUrl: http://submission-api:8080
       # The Agent talks to Submission as the TRE service account (client tre-my-tre, realm role dare-tre-admin).
@@ -222,6 +256,8 @@ services:
         condition: service_started
       submission-api:
         condition: service_started
+      vault-setup:
+        condition: service_completed_successfully
 
   # The orchestrator's aggregator: the same Agent image in the Aggregator role. It polls Submission for study versions
   # ready for aggregation and runs the researcher's aggregate() in a locked-down container (the same runner rules as at a
@@ -426,6 +462,7 @@ services:
     restart: "no"
 
 volumes:
+  signing:
   pgdata:
   rustfsdata:
   rustfsorchdata:
