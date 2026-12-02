@@ -36,9 +36,23 @@ namespace Submission.Api.Tests
         {
             var handler = new ScriptedHandler(script);
 
-            var status = await Client(handler).GetStatusAsync("P-1", CancellationToken.None);
+            var permit = await Client(handler).GetAsync("P-1", CancellationToken.None);
 
-            Assert.Equal((expected, calls), (status, handler.Requests.Count));
+            Assert.Equal((expected, calls), (permit.Status, handler.Requests.Count));
+        }
+
+        // The end date is read only for an active, valid permit. One DAAMS sent but the orchestrator can't read is refused as
+        // unavailable: a study can't run past an end the orchestrator can't enforce.
+        [Theory]
+        [InlineData("200 active-ends", DaamsPermitStatus.Active, "2026-12-31")]
+        [InlineData("200 active", DaamsPermitStatus.Active, null)]
+        [InlineData("200 active-bad-end", DaamsPermitStatus.Unavailable, null)]
+        [InlineData("200 expired-ends", DaamsPermitStatus.Expired, null)]
+        public async Task Reads_the_end_date_of_an_active_permit(string script, DaamsPermitStatus status, string? endDate)
+        {
+            var permit = await Client(new ScriptedHandler(script)).GetAsync("P-1", CancellationToken.None);
+
+            Assert.Equal((status, endDate == null ? (DateOnly?)null : DateOnly.Parse(endDate)), (permit.Status, permit.EndDate));
         }
 
         [Fact]
@@ -46,7 +60,7 @@ namespace Submission.Api.Tests
         {
             var handler = new ScriptedHandler("200 active");
 
-            await Client(handler).GetStatusAsync("P 1", CancellationToken.None);
+            await Client(handler).GetAsync("P 1", CancellationToken.None);
 
             var request = Assert.Single(handler.Requests);
             Assert.Equal("/api/permits/P%201/", request.RequestUri!.AbsolutePath);
@@ -58,9 +72,9 @@ namespace Submission.Api.Tests
         {
             var handler = new ScriptedHandler("200 active");
 
-            var status = await Client(handler, Settings(baseUrl: null)).GetStatusAsync("P-1", CancellationToken.None);
+            var permit = await Client(handler, Settings(baseUrl: null)).GetAsync("P-1", CancellationToken.None);
 
-            Assert.Equal((DaamsPermitStatus.Unavailable, 0), (status, handler.Requests.Count));
+            Assert.Equal((DaamsPermitStatus.Unavailable, 0), (permit.Status, handler.Requests.Count));
         }
 
         [Fact]
@@ -69,9 +83,9 @@ namespace Submission.Api.Tests
             var handler = new ScriptedHandler("hang,hang,hang");
             var clock = Stopwatch.StartNew();
 
-            var status = await Client(handler, realDelays: true).GetStatusAsync("P-1", CancellationToken.None);
+            var permit = await Client(handler, realDelays: true).GetAsync("P-1", CancellationToken.None);
 
-            Assert.Equal(DaamsPermitStatus.Unavailable, status);
+            Assert.Equal(DaamsPermitStatus.Unavailable, permit.Status);
             Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"took {clock.Elapsed}");
         }
 
@@ -106,6 +120,9 @@ namespace Submission.Api.Tests
                         "not-json" => "<html>",
                         "not-started" => "{\"number\":\"P-1\",\"state\":\"active\",\"valid\":false,\"startDate\":\"2099-01-01\",\"endDate\":null}",
                         "no-valid" => "{\"number\":\"P-1\",\"state\":\"active\",\"startDate\":null,\"endDate\":null}",
+                        "active-ends" => "{\"number\":\"P-1\",\"state\":\"active\",\"valid\":true,\"startDate\":\"2026-01-01\",\"endDate\":\"2026-12-31\"}",
+                        "active-bad-end" => "{\"number\":\"P-1\",\"state\":\"active\",\"valid\":true,\"startDate\":null,\"endDate\":\"31/12/2026\"}",
+                        "expired-ends" => "{\"number\":\"P-1\",\"state\":\"expired\",\"valid\":false,\"startDate\":null,\"endDate\":\"2025-12-31\"}",
                         var state => $"{{\"number\":\"P-1\",\"state\":\"{state}\",\"valid\":{(state == "active" ? "true" : "false")},\"startDate\":null,\"endDate\":null}}"
                     };
                     response.Content = new StringContent(body, Encoding.UTF8, "application/json");

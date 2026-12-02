@@ -20,9 +20,12 @@ namespace Submission.Api.Services
         Unavailable
     }
 
+    /// <summary>DAAMS's answer for a permit: its status and, for an active permit, its last day (inclusive) when it has one.</summary>
+    public sealed record DaamsPermit(DaamsPermitStatus Status, DateOnly? EndDate = null);
+
     public interface IDaamsPermits
     {
-        Task<DaamsPermitStatus> GetStatusAsync(string permitId, CancellationToken ct);
+        Task<DaamsPermit> GetAsync(string permitId, CancellationToken ct);
     }
 
     /// <summary>
@@ -46,12 +49,12 @@ namespace Submission.Api.Services
             _delay = delay ?? Task.Delay;
         }
 
-        public async Task<DaamsPermitStatus> GetStatusAsync(string permitId, CancellationToken ct)
+        public async Task<DaamsPermit> GetAsync(string permitId, CancellationToken ct)
         {
             if (string.IsNullOrWhiteSpace(_settings.BaseUrl))
             {
                 Log.Error("DaamsSettings:BaseUrl is not set: data permit {PermitId} could not be checked", permitId);
-                return DaamsPermitStatus.Unavailable;
+                return new DaamsPermit(DaamsPermitStatus.Unavailable);
             }
 
             var url = $"{_settings.BaseUrl.TrimEnd('/')}/permits/{Uri.EscapeDataString(permitId)}/";
@@ -72,16 +75,16 @@ namespace Submission.Api.Services
                 }
 
                 var outcome = await AttemptAsync(url, permitId, budget.Token, ct);
-                if (outcome is { } status) return status;
+                if (outcome is { } permit) return permit;
                 if (attempt == Backoff.Length || budget.IsCancellationRequested) break;
             }
 
             Log.Warning("Data permit {PermitId} could not be checked with DAAMS: no usable answer after the retries", permitId);
-            return DaamsPermitStatus.Unavailable;
+            return new DaamsPermit(DaamsPermitStatus.Unavailable);
         }
 
-        /// <summary>The permit's status, or null when the attempt may be tried again (timeout, connection error, 5xx).</summary>
-        private async Task<DaamsPermitStatus?> AttemptAsync(string url, string permitId, CancellationToken budget, CancellationToken caller)
+        /// <summary>DAAMS's answer, or null when the attempt may be tried again (timeout, connection error, 5xx).</summary>
+        private async Task<DaamsPermit?> AttemptAsync(string url, string permitId, CancellationToken budget, CancellationToken caller)
         {
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(budget);
             attempt.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, _settings.TimeoutSeconds)));
@@ -91,17 +94,17 @@ namespace Submission.Api.Services
                 request.Headers.Add("X-API-Key", _settings.ApiKey ?? string.Empty);
                 using var response = await _http.SendAsync(request, attempt.Token);
                 if ((int)response.StatusCode >= 500) return null;
-                if (response.StatusCode == HttpStatusCode.NotFound) return DaamsPermitStatus.NotFound;
+                if (response.StatusCode == HttpStatusCode.NotFound) return new DaamsPermit(DaamsPermitStatus.NotFound);
                 if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 {
                     Log.Error("DAAMS refused the orchestrator's key ({Status}) when checking data permit {PermitId}: check DaamsSettings:ApiKey",
                         (int)response.StatusCode, permitId);
-                    return DaamsPermitStatus.Unavailable;
+                    return new DaamsPermit(DaamsPermitStatus.Unavailable);
                 }
                 if (!response.IsSuccessStatusCode)
                 {
                     Log.Error("DAAMS answered {Status} when checking data permit {PermitId}", (int)response.StatusCode, permitId);
-                    return DaamsPermitStatus.Unavailable;
+                    return new DaamsPermit(DaamsPermitStatus.Unavailable);
                 }
 
                 return await ReadStatusAsync(response, permitId, attempt.Token);
@@ -118,14 +121,15 @@ namespace Submission.Api.Services
             }
         }
 
-        private static async Task<DaamsPermitStatus> ReadStatusAsync(HttpResponseMessage response, string permitId, CancellationToken ct)
+        private static async Task<DaamsPermit> ReadStatusAsync(HttpResponseMessage response, string permitId, CancellationToken ct)
         {
             try
             {
                 await using var body = await response.Content.ReadAsStreamAsync(ct);
                 using var json = await JsonDocument.ParseAsync(body, cancellationToken: ct);
                 // DAAMS's PermitValidity: state (active, revoked, expired) and valid (active and started). DAAMS answers an
-                // active permit past its end date as expired itself; its dates are not read.
+                // active permit past its end date as expired itself. Of its dates, only endDate is read, for an active permit:
+                // a study version can't run past it.
                 var root = json.RootElement;
                 var state = root.ValueKind == JsonValueKind.Object
                             && root.TryGetProperty("state", out var s) && s.ValueKind == JsonValueKind.String
@@ -137,21 +141,43 @@ namespace Submission.Api.Services
                     : null;
                 switch (state?.ToLowerInvariant(), valid)
                 {
-                    case ("active", true): return DaamsPermitStatus.Active;
-                    case ("active", false): return DaamsPermitStatus.NotStarted;
-                    case ("expired", not null): return DaamsPermitStatus.Expired;
-                    case ("revoked", not null): return DaamsPermitStatus.Revoked;
+                    case ("active", true): return ReadEndDate(root, permitId);
+                    case ("active", false): return new DaamsPermit(DaamsPermitStatus.NotStarted);
+                    case ("expired", not null): return new DaamsPermit(DaamsPermitStatus.Expired);
+                    case ("revoked", not null): return new DaamsPermit(DaamsPermitStatus.Revoked);
                 }
 
                 Log.Error("DAAMS's answer for data permit {PermitId} has a state or validity the orchestrator doesn't know: {State}, {Valid}",
                     permitId, state, valid);
-                return DaamsPermitStatus.Unavailable;
+                return new DaamsPermit(DaamsPermitStatus.Unavailable);
             }
             catch (JsonException)
             {
                 Log.Error("DAAMS's answer for data permit {PermitId} is not readable JSON", permitId);
-                return DaamsPermitStatus.Unavailable;
+                return new DaamsPermit(DaamsPermitStatus.Unavailable);
             }
+        }
+
+        /// <summary>
+        /// An active permit with its last day (YYYY-MM-DD, inclusive), or with none when DAAMS gives none. An end date that
+        /// can't be read makes the permit unavailable: the orchestrator can't enforce an end it can't read.
+        /// </summary>
+        private static DaamsPermit ReadEndDate(JsonElement root, string permitId)
+        {
+            if (!root.TryGetProperty("endDate", out var end) || end.ValueKind == JsonValueKind.Null)
+            {
+                return new DaamsPermit(DaamsPermitStatus.Active);
+            }
+
+            if (end.ValueKind == JsonValueKind.String
+                && DateOnly.TryParseExact(end.GetString(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var lastDay))
+            {
+                return new DaamsPermit(DaamsPermitStatus.Active, lastDay);
+            }
+
+            Log.Error("DAAMS's answer for data permit {PermitId} has an endDate the orchestrator can't read", permitId);
+            return new DaamsPermit(DaamsPermitStatus.Unavailable);
         }
     }
 }

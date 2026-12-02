@@ -99,7 +99,7 @@ namespace Submission.Api.Services
             FederatedStudyFanOut.ClearServerOwnedFields(task);
             var tesTaskJson = JsonConvert.SerializeObject(task);
 
-            DaamsPermitStatus? permitStatus = null;
+            DaamsPermit? permit = null;
             for (var attempt = 0; attempt < MaxEnqueueAttempts; attempt++)
             {
                 // A repeated fed.request_id: the version it created, or a conflict if the content differs. Before the
@@ -127,8 +127,8 @@ namespace Submission.Api.Services
 
                 // The permit is checked once per call, after the replay check: a retry of an accepted submission gets its study
                 // back even if the permit has ended since. DAAMS's status is the only judge; no dates are compared.
-                permitStatus ??= await _permits.GetStatusAsync(spec.PermitId, cancellationToken);
-                if (PermitRefusal(permitStatus.Value) is { } refusal)
+                permit ??= await _permits.GetAsync(spec.PermitId, cancellationToken);
+                if (PermitRefusal(permit.Status) is { } refusal)
                 {
                     return refusal;
                 }
