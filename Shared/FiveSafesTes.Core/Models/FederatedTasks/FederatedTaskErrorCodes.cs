@@ -37,7 +37,8 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>Codes that mean the task was rejected by the input checks; every other code is a failure.</summary>
         public static readonly IReadOnlySet<string> InputCheckCodes = new HashSet<string>
         {
-            InvalidTask, InvalidDatasetName, DatasetNotFound, AmbiguousDataset, SchemaNotFound, ImageNotApproved, UnsafeCode
+            InvalidTask, InvalidDatasetName, DatasetNotFound, AmbiguousDataset, SchemaNotFound, ImageNotApproved, UnsafeCode,
+            CodeHashMismatch, CodeTooLarge
         };
 
         // Returned only in API error bodies, never in task metadata.
@@ -61,6 +62,18 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         /// <summary>No version of the study exists.</summary>
         public const string StudyNotFound = "study_not_found";
+
+        /// <summary>Intake: a hospital the study names is not registered in the federation.</summary>
+        public const string UnknownHospital = "unknown_hospital";
+
+        /// <summary>The code does not match fed.code_sha256: the file changed after its hash was taken.</summary>
+        public const string CodeHashMismatch = "code_hash_mismatch";
+
+        /// <summary>The code is larger than 256 KiB.</summary>
+        public const string CodeTooLarge = "code_too_large";
+
+        /// <summary>Intake: a study with more than one hospital has no top-level aggregate(results) to pool their results.</summary>
+        public const string AggregateMissing = "aggregate_missing";
 
         /// <summary>DAAMS doesn't know the study's data permit.</summary>
         public const string PermitMissing = "permit_missing";

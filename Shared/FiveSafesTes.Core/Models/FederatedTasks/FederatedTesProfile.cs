@@ -92,8 +92,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                 if (intake.ApprovedRunnerImages.Count == 0)
                     return Fail(FederatedTaskErrorCodes.InvalidTask, "no runner image is approved");
                 if (!intake.ApprovedRunnerImages.Contains(executor.Image, StringComparer.Ordinal))
-                    return Fail(FederatedTaskErrorCodes.InvalidTask,
-                        "executor image must be an approved runner image");
+                    return Fail(FederatedTaskErrorCodes.ImageNotApproved, "the analysis must run in an approved runner image");
             }
 
             // Nothing that could change how the code runs.
@@ -123,7 +122,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                 return Fail(FederatedTaskErrorCodes.InvalidTask, "the code input must have content and no url");
             var codeBytes = Encoding.UTF8.GetBytes(code.Content);
             if (codeBytes.Length > MaxCodeBytes)
-                return Fail(FederatedTaskErrorCodes.InvalidTask, $"code must be at most {MaxCodeBytes} bytes");
+                return Fail(FederatedTaskErrorCodes.CodeTooLarge, "the analysis file is larger than 256 KiB");
 
             var dataset = data.Url!.Substring(DatasetUrlScheme.Length);
             if (!FederatedTaskNames.IsValidDatasetName(dataset))
@@ -169,7 +168,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             if (!tags.TryGetValue(CodeSha256Tag, out var codeSha) || codeSha is null || !Sha256Pattern.IsMatch(codeSha))
                 return Fail(FederatedTaskErrorCodes.InvalidTask, $"tag '{CodeSha256Tag}' must be a lowercase hex SHA-256");
             if (codeSha != Convert.ToHexStringLower(SHA256.HashData(codeBytes)))
-                return Fail(FederatedTaskErrorCodes.InvalidTask, $"tag '{CodeSha256Tag}' does not match the code");
+                return Fail(FederatedTaskErrorCodes.CodeHashMismatch, "the analysis file changed after its hash was taken; submit it again");
 
             // A study version runs one round of analysis; later rounds (federated learning) come after the PoC.
             if (tags.TryGetValue(RoundTag, out var round) && round != "1")

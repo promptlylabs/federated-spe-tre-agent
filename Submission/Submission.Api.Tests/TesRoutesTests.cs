@@ -234,7 +234,7 @@ public class TesRoutesTests
         var unknownSite = Study();
         unknownSite.Tags!["fed.sites"] = "tre-a|tre-unknown";
 
-        AssertError(await Tes(db).CreateTaskAsync(unknownSite, default), 400, FederatedTaskErrorCodes.InvalidTask);
+        AssertError(await Tes(db).CreateTaskAsync(unknownSite, default), 400, FederatedTaskErrorCodes.UnknownHospital);
         var id = await Submit(db);
 
         Assert.Equal(id, db.FederatedStudyVersions.Single().VersionId);

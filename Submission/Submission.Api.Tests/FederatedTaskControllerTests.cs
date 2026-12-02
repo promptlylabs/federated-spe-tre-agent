@@ -216,7 +216,7 @@ namespace Submission.Api.Tests
         {
             using var db = NewDb();
 
-            var error = AssertError(await ControllerFor(db, "dare-admin").Enqueue(CodeTask(code: code)), 400, FederatedTaskErrorCodes.InvalidTask);
+            var error = AssertError(await ControllerFor(db, "dare-admin").Enqueue(CodeTask(code: code)), 400, FederatedTaskErrorCodes.AggregateMissing);
 
             Assert.Contains("aggregate(results)", error.ErrorMessage);
             Assert.Contains("more than one hospital", error.ErrorMessage);
@@ -259,9 +259,8 @@ namespace Submission.Api.Tests
 
             var result = await ControllerFor(db, "dare-admin").Enqueue(task);
 
-            var error = AssertError(result, 400, FederatedTaskErrorCodes.InvalidTask);
-            Assert.Contains("'nope'", error.ErrorMessage);
-            Assert.DoesNotContain("'tre-a'", error.ErrorMessage);
+            var error = AssertError(result, 400, FederatedTaskErrorCodes.UnknownHospital);
+            Assert.Equal("a hospital in this study is not part of the federation", error.ErrorMessage);
             Assert.Empty(db.FederatedStudyVersions);
             Assert.Empty(db.FederatedTasks);
         }
@@ -491,12 +490,13 @@ namespace Submission.Api.Tests
         [InlineData(DaamsPermitStatus.Unavailable, 503, "permit_unavailable")]
         public async Task Enqueue_refuses_a_permit_DAAMS_does_not_allow(DaamsPermitStatus status, int httpStatus, string code)
         {
+            // The message is for the researcher and repeats nothing submitted.
             using var db = NewDb();
             var dispatch = new RecordingDispatch();
 
             var result = await ControllerFor(db, "dare-admin", dispatch: dispatch, permits: new FakeDaamsPermits(status)).Enqueue(CodeTask());
 
-            AssertError(result, httpStatus, code);
+            Assert.DoesNotContain("PERMIT-1", AssertError(result, httpStatus, code).ErrorMessage);
             Assert.Empty(db.FederatedStudyVersions);
             Assert.Empty(db.FederatedTasks);
             Assert.Empty(dispatch.Sent);
@@ -653,7 +653,7 @@ namespace Submission.Api.Tests
 
             var result = await ControllerFor(db, "dare-admin", settings: settings).Enqueue(CodeTask());
 
-            AssertError(result, StatusCodes.Status400BadRequest, "invalid_task");
+            AssertError(result, StatusCodes.Status400BadRequest, "image_not_approved");
             Assert.Empty(db.FederatedTasks);
         }
 
@@ -869,25 +869,25 @@ namespace Submission.Api.Tests
         {
             var image = AnalysisTask();
             image.Executors[0].Image = "ubuntu:22.04";
-            yield return [image];
+            yield return [image, FederatedTaskErrorCodes.ImageNotApproved];
 
             var unknown = AnalysisTask();
             unknown.Tags!["fed.sites"] = "tre-zzz";
-            yield return [unknown];
+            yield return [unknown, FederatedTaskErrorCodes.UnknownHospital];
 
             var output = AnalysisTask();
             output.Outputs = [new TesOutput { Url = "s3://x/y", Path = "/out" }];
-            yield return [output];
+            yield return [output, FederatedTaskErrorCodes.InvalidTask];
         }
 
         [Theory]
         [MemberData(nameof(OutsideProfile))]
-        public async Task Enqueue_RejectsOutsideProfile(TesTask task)
+        public async Task Enqueue_RejectsOutsideProfile(TesTask task, string code)
         {
             using var db = NewDb();
             var result = await ControllerFor(db, "dare-admin").Enqueue(task);
 
-            AssertError(result, 400, FederatedTaskErrorCodes.InvalidTask);
+            AssertError(result, 400, code);
             Assert.Equal(0, db.FederatedTasks.Count());
         }
 

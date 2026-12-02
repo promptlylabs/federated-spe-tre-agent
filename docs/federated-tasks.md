@@ -509,14 +509,19 @@ Besides the profile's own refusals, intake can answer:
 
 | Status | Code | When | What DAAMS shows |
 |---|---|---|---|
-| 400 | `invalid_task` | `fed.permit_id` or `fed.requested_by` missing or malformed | DAAMS built the task wrong |
+| 400 | `invalid_task` | Anything DAAMS itself built wrong: `fed.permit_id` or `fed.requested_by` missing or malformed, a wrong command, output or resource field | The orchestrator's message; DAAMS's own fault |
+| 400 | `image_not_approved` | The image is not an approved runner image | "Approved image required" |
+| 400 | `unknown_hospital` | A hospital the study names is not registered | "A hospital in this study is not part of the federation" |
+| 400 | `code_hash_mismatch` | The file doesn't match `fed.code_sha256` | "The analysis file changed; submit it again" |
+| 400 | `code_too_large` | The file is over 256 KiB | "The analysis file is too large" |
+| 400 | `aggregate_missing` | Several hospitals, no `aggregate(results)` | "A study with more than one hospital needs aggregate()" |
 | 400 | `permit_missing` | DAAMS doesn't know the permit | "This data permit was not found" |
 | 400 | `permit_expired` | DAAMS reports the permit as expired | "This data permit has expired" |
 | 400 | `permit_revoked` | DAAMS reports the permit as revoked | "This data permit was revoked" |
 | 400 | `permit_not_started` | DAAMS reports the permit as active but not valid yet (its start date is in the future) | "This data permit has not started yet" |
 | 503 | `permit_unavailable` | The permit could not be checked with DAAMS | "Try again later"; nothing was submitted |
 
-Nothing is stored for a refused task, and no hospital receives anything.
+Nothing is stored for a refused task, and no hospital receives anything. Every message is written for the researcher and repeats nothing submitted (no hospital names, permit IDs or code); DAAMS knows what it sent. A code DAAMS doesn't know: show a generic reason and the `error_message`.
 
 #### The data permit check
 
@@ -668,7 +673,11 @@ TODO: researcher access scoped by study once study_id → project mapping exists
 | Code | Meaning |
 |---|---|
 | `invalid_task` | The task does not follow the profile. The message says which rule failed. |
-| `image_not_approved` | The executor image is not in this TRE's `ApprovedImages`. The message names the image. |
+| `image_not_approved` | At intake: the executor image is not one of `ApprovedRunnerImages` (message "the analysis must run in an approved runner image"). At a hospital: the image is not in this TRE's `ApprovedImages`; the message names the image. |
+| `unknown_hospital` | Intake only. A hospital in `fed.sites` is not registered in the federation. The message names none ("a hospital in this study is not part of the federation"); Submission's log says which. |
+| `code_hash_mismatch` | The code does not match `fed.code_sha256`: the file changed after its hash was taken (message "the analysis file changed after its hash was taken; submit it again"). At intake, or at a hospital if the code changed on the way. |
+| `code_too_large` | The code is larger than 262,144 bytes (256 KiB) in UTF-8. |
+| `aggregate_missing` | Intake only. A study with more than one hospital has no top-level `aggregate(results)` to pool their results. |
 | `unsafe_code` | The hospital's code scan refused the code (phase `rejected_by_input_checks`, state `CANCELED`). The message lists each finding as `<rule-id> line <n>: <message>`, sorted by line and separated by `; `, for example `import-not-allowed line 1: 'socket' is not on this hospital's list of allowed imports`. It is cut to 512 characters and then ends with `; … and <k> more`. Code that does not parse gives `parse-error line <n>: the code could not be parsed`, and code that declares an encoding other than UTF-8 on line 1 or 2 gives `encoding-not-utf8 line <n>: ...` (Python would run different code from the code the scan reads). The message never repeats code beyond the name a rule quotes. |
 | `invalid_dataset_name` | The name does not match `^[a-z0-9][a-z0-9_-]{0,62}$`. |
 | `dataset_not_found` | No `.csv` file under `dataset/<name>/`. From a code run, the runner found no dataset file (the input checks normally catch this first); the message is "the runner found no dataset file". |
