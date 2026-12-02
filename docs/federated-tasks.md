@@ -498,8 +498,8 @@ A code task runs the researcher's Python file with `run-analysis` in an approved
 | TES field | Rule |
 |---|---|
 | `executors` | Exactly 1. `image` must be in Submission's `FederatedTaskSettings:ApprovedRunnerImages`. `env`, `workdir`, `stdin`, `stdout` and `stderr` must not be set (empty values are allowed). |
-| `executors[0].command` | Exactly `["run-analysis", "/code/analysis.py", "/data/<dataset>", "/outputs/result.json"]`. No other arguments, so `--debug` is refused: its traceback can contain data values. |
-| `inputs` | Exactly 2, in either order. The **code input**: `path` `/code/analysis.py`, `type` `FILE`, the code in `content`, no `url`, at most 262,144 bytes (256 KiB) in UTF-8. The **dataset input**: `url` `dataset://<name>`, `path` `/data/<name>`, `type` `DIRECTORY`, no `content` (in TES, `content` would replace the hospital's data). |
+| `executors[0].command` | Exactly `["run-analysis", "/code/analysis.py", "/data/<dataset>", "/outputs/result.json"]`, or, when the study lists each hospital's own dataset, `["run-analysis", "/code/analysis.py", "/data", "/outputs/result.json"]` (see "A dataset per hospital" below). No other arguments, so `--debug` is refused: its traceback can contain data values. |
+| `inputs` | The code input and one dataset input (two in all), in any order; or, for a dataset per hospital, the code input and one dataset input per hospital. The **code input**: `path` `/code/analysis.py`, `type` `FILE`, the code in `content`, no `url`, at most 262,144 bytes (256 KiB) in UTF-8. The **dataset input**: `url` `dataset://<name>`, `path` `/data/<name>`, `type` `DIRECTORY`, no `content` (in TES, `content` would replace the hospital's data). A `name` on the single dataset input is valid TES and is ignored. |
 | `outputs` | Exactly 1: `path` `/outputs/result.json`, `type` `FILE`, `url` `result://`. TES requires a `url`; any real address is refused, so no runtime can upload the result past output approval. The result goes through output approval at the hospital and back to Submission, as for every task. |
 | `volumes` | Must be null or empty. |
 | `resources` | May be left out. If given, `cpu_cores`, `ram_gb` and `disk_gb` must each be more than 0 and at most `MaxCpuCores`, `MaxRamGb` and `MaxDiskGb`. `zones`, `preemptible` and `backend_parameters` must not be set. |
@@ -559,6 +559,24 @@ DAAMS (Lake Admin) builds one TES task per study version and sends it to `POST /
 - `fed.permit_id`: the data permit's reference;
 - `fed.requested_by`: the researcher who asked to submit;
 - `fed.request_id` (recommended): DAAMS's key for this submission, so a retry after a timeout never creates a second study.
+
+**A dataset per hospital.** A data request names one dataset per hospital, each with its own id in the Data Holder Portal. DAAMS lists each as its own TES input, with the hospital (as in `fed.sites`) in the input's `name`, and the command names `/data`, the folder that holds them all:
+
+```json
+"inputs": [
+  { "path": "/code/analysis.py", "type": "FILE", "content": "<analysis.py>" },
+  { "name": "500123456", "url": "dataset://5b1d2c3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e", "path": "/data/5b1d2c3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e", "type": "DIRECTORY" },
+  { "name": "500654321", "url": "dataset://9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d", "path": "/data/9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d", "type": "DIRECTORY" }
+],
+"executors": [{ "image": "<runner image>", "command": ["run-analysis", "/code/analysis.py", "/data", "/outputs/result.json"] }],
+"tags": { "fed.sites": "500123456|500654321", "...": "..." }
+```
+
+- Exactly one dataset input per hospital in `fed.sites` (the `name` compared ignoring case), none for another hospital, and every dataset input named; each as the dataset input above. Otherwise `invalid_task` (an invalid id: `invalid_dataset_name`), and nothing is stored.
+- Each hospital receives an ordinary task: the code input, only its own dataset input (without the `name`), and the command naming its dataset, `/data/<id>`. Its signature is over that task. The stored study keeps every dataset input.
+- One dataset per hospital: a hospital can't have two datasets in one study.
+- The single-dataset form (one dataset for every hospital) still works; a study with one hospital may use either.
+- TES describes one job run in one place, so a study-level task across hospitals is our extension of TES 1.1; each hospital's task is an ordinary TES task. Full TES would be one task per hospital, grouped by study, which moves versions and idempotency out of the orchestrator: later work.
 
 Besides the profile's own refusals, intake can answer:
 
