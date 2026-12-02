@@ -33,6 +33,16 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         /// <summary>The researcher (<c>fed.requested_by</c>), when given. Intake requires it; at a hospital it is informational.</summary>
         public string? RequestedBy { get; init; }
+
+        /// <summary>
+        /// Each hospital's own dataset (hospital, lowercase, to dataset id) when the study lists one per hospital; null when
+        /// every hospital uses <see cref="Dataset"/>. In that form <see cref="Dataset"/> is empty: use <see cref="DatasetFor"/>.
+        /// </summary>
+        public IReadOnlyDictionary<string, string>? HospitalDatasets { get; init; }
+
+        /// <summary>The dataset hospital <paramref name="site"/> runs on.</summary>
+        public string DatasetFor(string site) =>
+            HospitalDatasets is { } each ? each[site.ToLowerInvariant()] : Dataset;
     }
 
     /// <summary>

@@ -302,4 +302,71 @@ public class FederatedCodeTaskProfileTests
 
         Assert.Equal(("P-1", "ana"), (spec.PermitId, spec.RequestedBy));
     }
+
+    // A study can list each hospital's own dataset: one input per hospital, named by the hospital, and the command naming
+    // /data, the folder that holds them all. Every rule of the form refuses with invalid_task.
+    private static TesTask PerHospital() =>
+        FederatedTesProfile.BuildPerHospitalCodeTask(Code, "study-1", [("tre-a", "ds-a"), ("tre-b", "ds-b")]);
+
+    [Fact]
+    public void Per_hospital_form_gives_each_hospital_its_dataset()
+    {
+        var task = FederatedTesProfile.BuildPerHospitalCodeTask(Code, "study-1", [("Tre-A", "ds-a"), ("tre-b", "ds-b")]);
+        task.Tags!["fed.sites"] = "tre-a|TRE-B";
+
+        var spec = FederatedTesProfile.Parse(task).Spec!;
+
+        Assert.Equal(("ds-a", "ds-b"), (spec.DatasetFor("tre-a"), spec.DatasetFor("tre-b")));
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("extra")]
+    [InlineData("twice")]
+    [InlineData("unnamed")]
+    [InlineData("shared command")]
+    [InlineData("wrong path")]
+    [InlineData("content")]
+    public void Per_hospital_form_is_refused_when_broken(string how)
+    {
+        var task = PerHospital();
+        var datasets = task.Inputs!.Where(i => i.Url != null).ToList();
+        switch (how)
+        {
+            case "missing": task.Inputs!.Remove(datasets[1]); break;
+            case "extra": task.Inputs!.Add(new TesInput { Name = "tre-c", Url = "dataset://ds-c", Path = "/data/ds-c", Type = TesFileType.DIRECTORYEnum }); break;
+            case "twice": datasets[1].Name = "tre-a"; break;
+            case "unnamed": datasets[1].Name = null; break;
+            case "shared command": task.Executors![0].Command = ["run-analysis", "/code/analysis.py", "/data/ds-a", "/outputs/result.json"]; break;
+            case "wrong path": datasets[1].Path = "/data/other"; break;
+            case "content": datasets[1].Content = "age\n1"; break;
+        }
+
+        var parsed = FederatedTesProfile.Parse(task);
+
+        Assert.False(parsed.IsSuccess);
+        Assert.Equal("invalid_task", parsed.ErrorCode);
+    }
+
+    [Fact]
+    public void Per_hospital_form_refuses_an_invalid_dataset_id()
+    {
+        var task = PerHospital();
+        var b = task.Inputs!.Single(i => i.Name == "tre-b");
+        b.Url = "dataset://Bad Name";
+        b.Path = "/data/Bad Name";
+
+        Assert.Equal("invalid_dataset_name", FederatedTesProfile.Parse(task).ErrorCode);
+    }
+
+    [Fact]
+    public void A_name_on_the_shared_dataset_input_is_ignored()
+    {
+        var task = ValidCodeTask();
+        task.Inputs![1].Name = "anything";
+
+        var spec = FederatedTesProfile.Parse(task).Spec!;
+
+        Assert.Equal(("cohort_2024", (IReadOnlyDictionary<string, string>?)null), (spec.Dataset, spec.HospitalDatasets));
+    }
 }
