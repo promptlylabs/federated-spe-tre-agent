@@ -107,6 +107,9 @@ namespace Submission.Api.Migrations
                     b.Property<string>("OutcomeReason")
                         .HasColumnType("text");
 
+                    b.Property<DateTime?>("PermitEndsAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("PermitId")
                         .HasColumnType("text");
 

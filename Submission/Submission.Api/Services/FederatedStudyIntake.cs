@@ -133,6 +133,18 @@ namespace Submission.Api.Services
                     return refusal;
                 }
 
+                // The version can't outlive its permit: its deadline is the end of the permit's last day when that comes first.
+                DateTime? permitEndsAt = null;
+                if (permit.EndDate is { } lastDay)
+                {
+                    permitEndsAt = PermitEnd.EndUtc(lastDay);
+                    if (permitEndsAt is null)
+                    {
+                        return Error(StatusCodes.Status503ServiceUnavailable, FederatedTaskErrorCodes.PermitUnavailable,
+                            "the data permit could not be checked; try again later");
+                    }
+                }
+
                 // A submitter adds versions only to its own studies. Before the open-version rule, so a 409 never reveals another
                 // submitter's study.
                 if (!FederatedCallers.IsAdmin(user))
@@ -176,7 +188,10 @@ namespace Submission.Api.Services
                     PermitId = spec.PermitId,
                     RequestedBy = spec.RequestedBy,
                     RequestId = spec.RequestId,
-                    DeadlineAt = submittedAt.AddMinutes(_settings.StudyTimeoutMinutes)
+                    PermitEndsAt = permitEndsAt,
+                    DeadlineAt = permitEndsAt is { } end && end < submittedAt.AddMinutes(_settings.StudyTimeoutMinutes)
+                        ? end
+                        : submittedAt.AddMinutes(_settings.StudyTimeoutMinutes)
                 };
                 // Each hospital's task is signed for that hospital before anything is stored: its Agent refuses a task without
                 // a valid signature. If the signer (Vault) can't sign, the study is refused and nothing is stored.
