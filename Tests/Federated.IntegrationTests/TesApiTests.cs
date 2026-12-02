@@ -66,6 +66,29 @@ public class TesApiTests
         await stack.Submission.TesAsync(HttpMethod.Post, $"/v1/tasks/{first["id"]!.GetValue<string>()}:cancel");
     }
 
+    /// <summary>DAAMS's timeline: a study's versions under its permit, read from Postgres, newest first.</summary>
+    [SkippableFact]
+    public async Task Versions_are_listed_by_permit_and_study()
+    {
+        stack.EnsureReady();
+        var studyId = $"study-{Guid.NewGuid():N}";
+        var task = SubmissionClient.CodeTask("cohort_2024", Code.CountRows, studyId: studyId);
+        var (_, v1) = await stack.Submission.TesAsync(HttpMethod.Post, "/v1/tasks", task);
+        var first = v1!["id"]!.GetValue<string>();
+        await stack.Submission.TesAsync(HttpMethod.Post, $"/v1/tasks/{first}:cancel");
+        var (_, v2) = await stack.Submission.TesAsync(HttpMethod.Post, "/v1/tasks", JsonNode.Parse(task.ToJsonString())!.AsObject());
+        var second = v2!["id"]!.GetValue<string>();
+
+        var (status, listed) = await stack.Submission.TesAsync(HttpMethod.Get,
+            $"/v1/tasks?view=BASIC&tag_key=fed.permit_id&tag_value={StackSettings.ActivePermit}&tag_key=fed.study_id&tag_value={studyId}");
+        await stack.Submission.TesAsync(HttpMethod.Post, $"/v1/tasks/{second}:cancel");
+
+        Assert.Equal(200, status);
+        var tasks = listed!["tasks"]!.AsArray();
+        Assert.Equal([second, first], tasks.Select(t => t!["id"]!.GetValue<string>()));
+        Assert.Equal(["2", "1"], tasks.Select(t => t!["logs"]![0]!["metadata"]!["version"]!.GetValue<string>()));
+    }
+
     [SkippableFact]
     public async Task Anonymous_callers_are_refused()
     {

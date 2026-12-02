@@ -461,6 +461,8 @@ For a study summary, DAAMS reads the version's `outcome` first. Once a version h
 
 **By study**: `GET /v1/tasks?tag_key=fed.study_id&tag_value=<studyId>&view=BASIC` lists the study's versions, newest first, each with its metadata; the first is the current one.
 
+**By permit**: `GET /v1/tasks?tag_key=fed.permit_id&tag_value=<permitId>&view=BASIC` lists every version of every study under the permit, newest first. The permit number matches ignoring case, as in DAAMS. The first version of each `fed.study_id` in the list is that study's current one. The `page_token` is a position in the list, so a version submitted between two page reads shifts the list by one: DAAMS sees one version twice and misses the new one until its next listing. A listing that must not miss a new version reads with a `page_size` large enough for one page (up to 2,047), or starts again from the first page. For a timeline, each version gives its `version`, `fed.code_sha256` (in its tags), `creation_time` (when it was submitted), `deadline_at` and, once it ended, `outcome` and `outcome_at`; each hospital's times (`queued_at`, `running_at`, …) are on its own task, `GET /v1/tasks/{hospital.<tre>.task_id}`. Both pairs can be combined (`tag_key=fed.permit_id&tag_value=…&tag_key=fed.study_id&tag_value=…`). The study and permit filters run on stored columns, so they match a version whatever case its submitter used for the tag keys; `page_size` (up to 2047) and `page_token` page through a long list.
+
 **A hospital's task**, `GET /v1/tasks/{taskId}` (the `hospital.<tre>.task_id` above), in `logs[0].metadata`:
 
 | Field | When |

@@ -61,11 +61,12 @@ public class TesRoutesTests
             }
         };
 
-    private static TesTask Study(string studyId = "study-1", string name = "cohort study")
+    private static TesTask Study(string studyId = "study-1", string name = "cohort study", string permit = "PERMIT-1",
+        string permitKey = "fed.permit_id")
     {
         var task = FederatedTesProfile.BuildCodeTask("cohort_2024", Code, studyId, "tre-a|tre-b");
         task.Name = name;
-        task.Tags!["fed.permit_id"] = "PERMIT-1";
+        task.Tags![permitKey] = permit;
         task.Tags!["fed.requested_by"] = "ana.silva";
         return task;
     }
@@ -195,6 +196,33 @@ public class TesRoutesTests
 
         AssertError(result, 400, "permit_revoked");
         Assert.Empty(db.FederatedStudyVersions);
+    }
+
+    // DAAMS lists every study and version under a permit for its timeline: newest first, so the first version of each study is
+    // its current one. The permit and study are read from the stored columns, so a tag key sent with other case still matches,
+    // and the permit number matches ignoring case, as DAAMS matches it.
+    [Fact]
+    public async Task List_by_permit_gives_each_study_and_version_newest_first()
+    {
+        using var db = NewDb();
+        async Task<Guid> SubmitUnder(string study, string permit, string permitKey = "fed.permit_id") =>
+            Guid.Parse(Assert.IsType<TesCreateTaskResponse>(Assert.IsType<OkObjectResult>(
+                await Tes(db).CreateTaskAsync(Study(study, permit: permit, permitKey: permitKey), default)).Value).Id);
+        var first = await SubmitUnder("study-1", "PERMIT-P");
+        await Tes(db).CancelTask(first.ToString(), default);
+        var second = await SubmitUnder("study-1", "PERMIT-P");
+        var other = await SubmitUnder("study-2", "permit-p", permitKey: "Fed.Permit_Id");
+        await SubmitUnder("study-3", "PERMIT-Q");
+
+        var tasks = Json(await Tes(db).ListTasks(null, null, null, "BASIC", default, null, ["fed.permit_id"], ["Permit-P"]))["tasks"]!;
+
+        Assert.Equal([other.ToString(), second.ToString(), first.ToString()], tasks.Select(t => (string)t["id"]!));
+        Assert.Equal(["study-2", "study-1", "study-1"], tasks.Select(t => (string)t["logs"]![0]!["metadata"]!["study_id"]!));
+        Assert.Equal(["1", "2", "1"], tasks.Select(t => (string)t["logs"]![0]!["metadata"]!["version"]!));
+        Assert.All(tasks, t => Assert.False(string.IsNullOrEmpty((string?)t["tags"]!["fed.code_sha256"])));
+        Assert.All(tasks, t => Assert.NotNull(t["creation_time"]));
+        var byStudy = Json(await Tes(db).ListTasks(null, null, null, "MINIMAL", default, null, ["fed.study_id", "fed.permit_id"], ["study-1", "PERMIT-P"]))["tasks"]!;
+        Assert.Equal([second.ToString(), first.ToString()], byStudy.Select(t => (string)t["id"]!));
     }
 
     [Fact]
