@@ -28,7 +28,7 @@ Outcome. Every version ends with one outcome:
 | `result_ready` | (the ready reason) | The study's result is stored: the aggregator ran the researcher's `aggregate()`, or released a single hospital's result as it is (see "Pooling the results"). Called `aggregated` before single-hospital studies; stored under that name. |
 | `failed` | (the ready reason) | Pooling failed; `aggregation_error_code` says why. No pooled result. |
 
-A version is `ready_for_aggregation` first, then `aggregated` or `failed`. The only change back is an admin's `RetryAggregation` (see "Pooling the results").
+A version is `ready_for_aggregation` first, then `result_ready` or `failed`. The only change back is an admin's `RetryAggregation` (see "Pooling the results").
 
 `aggregate` for several hospitals. For a study with more than one hospital, intake refuses code with no top-level `def aggregate(` line (extra spaces and a byte-order mark are fine; 400 `invalid_task`): the orchestrator pools the hospitals' results with it, so without it every hospital would run and review the study for nothing. Code that defines it some other way still fails `code_error` at the aggregator. A study with one hospital may leave `aggregate` out: the aggregator then releases that hospital's result as it is.
 
@@ -259,7 +259,7 @@ Each hospital returns a partial result; the researcher's `aggregate(results)`, i
 2. The aggregator polls `GET /api/FederatedAggregation/GetPendingAggregations` (role `dare-federated-aggregator`), oldest first. Each job has the version's ID, study, number, the task as submitted, `code_sha256`, and `resultsJson`: a JSON array of each released hospital's `result.value`, in `fed.sites` order. Submission reads each stored file back and checks its SHA-256 first. A file that is missing or fails its check fails the version with `internal_error`; if storage is unreachable, the version waits for the next poll. The array holds no hospital names, task IDs or anything else: `aggregate()` sees the values only. `evidenceJson` is a second array in the same order: each hospital's `result.acro` (its ACRO evidence; see "Result document"), or `null` for a hospital without. The aggregator pools it itself (step 5); `aggregate()` never sees it.
 3. The aggregator recomputes the code's SHA-256 and compares it with `code_sha256` and the task's `fed.code_sha256` (a mismatch fails with `invalid_task`, and nothing runs). It adds up the hospitals' `n` (from `resultsJson`, not from `aggregate()`): below `SmallNumberMinimum` (see "Aggregator"; default 10) the version fails with `small_numbers` and nothing runs. A study that names one hospital (`fed.sites`), one released result and code with no top-level `def aggregate(`: nothing runs. The aggregator builds the pooled document from that result (`value` is the hospital's `result.value`, `n` its `n`), pools its ACRO tables and reports `aggregated` as in step 4. The image check and the scan below guard running code here, so they don't apply. It checks the task's image against its own `ApprovedImages` (`image_not_approved`), and scans the code with its own rule file (`ScanRulesPath`, default `ScanRules/default.yaml`; see "Code scan"). It doesn't rely on the hospitals' scans: each hospital sets its own rules, and one hospital's looser rules must not decide what runs at the orchestrator. Code the scan refuses fails with `unsafe_code` and nothing runs (the findings are in the aggregator's log only); a scan that can't run fails with `internal_error`; an unusable rule file leaves the version waiting until it is fixed. It reports `running`, stages only the code and `results.json`, and runs `run-analysis --aggregate /code/analysis.py /data/results.json /outputs/result.json` (see `runner/README.md`) under the same container rules and limits as at a hospital (see "Running a code task"): no network, read-only root, no logs kept, `MaxRunMinutes`.
 4. On exit it reads `result.json` and reports with `POST /api/FederatedAggregation/ReportAggregation` (`multipart/form-data`: `VersionId`, `Phase`, `ErrorCode`, and the pooled document as file part `result`):
-   - `aggregated` (the aggregator's report; the version's outcome becomes `result_ready`): before it reports, the aggregator pools the ACRO tables (see "Small numbers in the pooled result" below) and builds the pooled document. Evidence that does not match across hospitals fails with `invalid_result`; a pooled document over 65,536 bytes with `result_too_large`. Submission checks the pooled document (below) against the version, stores it under `studies/<versionId>/<sha256>.json` in `federated-results`, apart from the site results, and the outcome becomes `aggregated` with `pooled_result_sha256`.
+   - `aggregated` (the aggregator's report; the version's outcome becomes `result_ready`): before it reports, the aggregator pools the ACRO tables (see "Small numbers in the pooled result" below) and builds the pooled document. Evidence that does not match across hospitals fails with `invalid_result`; a pooled document over 65,536 bytes with `result_too_large`. Submission checks the pooled document (below) against the version, stores it under `studies/<versionId>/<sha256>.json` in `federated-results`, apart from the site results, and the outcome becomes `result_ready` with `result_sha256`.
    - `failed`: one of `invalid_task`, `image_not_approved`, `unsafe_code`, `code_error`, `invalid_result`, `result_too_large`, `timeout`, `out_of_memory`, `run_failed`, `internal_error`, `small_numbers`. Submission stores the code and a fixed message; it takes no text from the aggregator. For `code_error` only, the aggregator may send `ErrorLine`, the line of the researcher's file that failed, which is added to the message ("… (analysis.py line 7)") so the researcher can find the fault. It is a number: the exception's type, which the code can name, is not passed on. To see the full traceback, run `aggregate` in the SPE with `run-analysis --debug --aggregate` (see `runner/README.md`). A `results.json` the runner can't read is reported as `internal_error`, since the aggregator wrote it.
    - A report for a version that is no longer `ready_for_aggregation` gets 409 `task_already_finished`, except the same final report sent again (200).
 5. The aggregator removes a run once its report is accepted. Its sweep also removes runs whose version is no longer pending, but only once they are older than twice `MaxRunMinutes`, as a hospital Agent does: Submission leaves a version out of a poll while its storage is briefly unreachable, and that run must survive. A report sent again is the same bytes (`completedAt` is when the run finished), so it is stored under the same key.
@@ -310,7 +310,7 @@ Stuck or broken pooling. A version that waits longer than `AggregationTimeoutMin
 {
   "study_id": "study-001", "version": 2, "version_id": "5f0c9a52-…",
   "submitted_by": "control-admin", "submitted_at": "…", "code_sha256": "<hex>", "deadline_at": "…",
-  "outcome": "aggregated", "outcome_reason": "all_final", "outcome_message": "…", "outcome_at": "…",
+  "outcome": "result_ready", "outcome_reason": "all_final", "outcome_message": "…", "outcome_at": "…",
   "ready_at": "…", "aggregation_started_at": "…", "aggregation_error_code": null, "result_sha256": "<hex>",
   "hospitals": [
     { "tre": "hosp-a", "task_id": "…", "result_sha256": "<hex>",
@@ -446,16 +446,16 @@ This is the contract DAAMS builds against; tests fail when a field or code chang
 | `error_code` | when aggregation failed |
 | `result_sha256` | once the study's result is stored (pooled, or one hospital's released as it is); DAAMS checks the file `GetStudyResult` returns against it |
 
-For a study summary, DAAMS reads the version's state and outcome like this:
+For a study summary, DAAMS reads the version's `outcome` first. Once a version has an outcome, its `version_state` is `canceling` while a hospital is still stopping its part, then `ended`, and its TES `state` is `CANCELING` until then, whatever the outcome. This happens with any outcome: parts are cancelled when the deadline passes, when too few results can still be released, and when an admin cancels. So `canceling` (and TES `CANCELING`) only says that hospitals are still stopping; it does not mean an admin cancelled the version.
 
-| DAAMS shows | `version_state` | `outcome` | TES `state` |
+| DAAMS shows | `outcome` | `version_state` | TES `state` once `ended` |
 |---|---|---|---|
-| Running | `open` | (none) | `RUNNING` |
-| Running (being pooled) | `ended` | `ready_for_aggregation` | `RUNNING` |
-| Result ready | `ended` | `result_ready`, with `result_sha256` | `COMPLETE` |
-| Incomplete: no result | `ended` | `incomplete` (`outcome_reason` says why, for example `minimum_unreachable` or `timeout_below_minimum`) | `CANCELED` |
-| Failed | `ended` | `failed`, with `error_code` | `EXECUTOR_ERROR` or `SYSTEM_ERROR` |
-| Stopping, then stopped | `canceling`, then `ended` | `canceled` | `CANCELING`, then `CANCELED` |
+| Running | (none) | `open` | `RUNNING` (while `open`) |
+| Running (being pooled) | `ready_for_aggregation` | `canceling` or `ended` | `RUNNING` |
+| Result ready | `result_ready`, with `result_sha256` | `canceling` or `ended` | `COMPLETE` |
+| Incomplete: no result | `incomplete` (`outcome_reason` says why, for example `minimum_unreachable` or `timeout_below_minimum`) | `canceling` or `ended` | `CANCELED` |
+| Failed | `failed`, with `error_code` | `canceling` or `ended` | `EXECUTOR_ERROR` or `SYSTEM_ERROR` |
+| Stopping, then stopped | `canceled` | `canceling`, then `ended` | `CANCELED` |
 
 `outcome_message` is a sentence for people saying why the version ended. An outcome DAAMS doesn't know is shown with that message.
 
