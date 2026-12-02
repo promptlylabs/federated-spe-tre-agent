@@ -115,12 +115,9 @@ public class TesRoutesTests
             }
             else
             {
-                Assert.Equal(action.Name switch
-                {
-                    _ when reads.Contains(action.Name) => "dare-control-admin,dare-tre-admin",
-                    nameof(TaskServiceApiController.CreateTaskAsync) => "dare-control-admin,dare-federated-submitter",
-                    _ => "dare-control-admin"
-                }, roles);
+                Assert.Equal(reads.Contains(action.Name)
+                    ? "dare-control-admin,dare-federated-submitter,dare-tre-admin"
+                    : "dare-control-admin,dare-federated-submitter", roles);
             }
         }
     }
@@ -170,6 +167,63 @@ public class TesRoutesTests
 
         Assert.IsType<ForbidResult>(await Tes(db, user: Submitter(null)).CreateTaskAsync(Study("study-1"), default));
         Assert.Empty(db.FederatedStudyVersions);
+    }
+
+    [Fact]
+    public async Task A_submitter_reads_its_own_version_and_its_parts_only()
+    {
+        using var db = NewDb();
+        var mine = await SubmitAs(db, Submitter("sub-a"), "study-a");
+        var theirs = await SubmitAs(db, Submitter("sub-b"), "study-b");
+        var myPart = db.FederatedTasks.First(t => t.StudyVersion.VersionId == mine).TaskId;
+        var theirPart = db.FederatedTasks.First(t => t.StudyVersion.VersionId == theirs).TaskId;
+        var a = Tes(db, user: Submitter("sub-a"));
+
+        Assert.Equal(mine.ToString(), (string)Json(await a.GetTaskAsync(mine.ToString(), "MINIMAL", default))["id"]!);
+        Assert.Equal(myPart.ToString(), (string)Json(await a.GetTaskAsync(myPart.ToString(), "MINIMAL", default))["id"]!);
+        AssertError(await a.GetTaskAsync(theirs.ToString(), "MINIMAL", default), 404, "task_not_found");
+        AssertError(await a.GetTaskAsync(theirPart.ToString(), "MINIMAL", default), 404, "task_not_found");
+    }
+
+    [Fact]
+    public async Task A_submitter_lists_only_its_own_versions_and_pages_over_them()
+    {
+        using var db = NewDb();
+        foreach (var s in new[] { "a1", "a2", "a3" }) await SubmitAs(db, Submitter("sub-a"), s);
+        foreach (var s in new[] { "b1", "b2" }) await SubmitAs(db, Submitter("sub-b"), s);
+        await SubmitAs(db, Admin(), "admin-1");
+        var legacy = await SubmitAs(db, Admin(), "legacy-1");
+        db.FederatedStudyVersions.Single(v => v.VersionId == legacy).SubmitterId = null;
+        db.SaveChanges();
+        var a = Tes(db, user: Submitter("sub-a"));
+
+        var first = Json(await a.ListTasks(null, 2, null, "MINIMAL", default));
+        var second = Json(await a.ListTasks(null, 2, (string)first["next_page_token"]!, "MINIMAL", default));
+
+        Assert.Equal(2, first["tasks"]!.Count());
+        Assert.Single(second["tasks"]!);
+        Assert.Null((string?)second["next_page_token"]);
+        var mine = db.FederatedStudyVersions.Where(v => v.SubmitterId == "sub-a").Select(v => v.VersionId.ToString()).ToHashSet();
+        Assert.All(first["tasks"]!.Concat(second["tasks"]!), t => Assert.Contains((string)t["id"]!, mine));
+        Assert.Equal(7, Json(await Tes(db).ListTasks(null, null, null, "MINIMAL", default))["tasks"]!.Count());
+        Assert.Equal(7, Json(await Tes(db, user: Admin(alsoSubmitter: true)).ListTasks(null, null, null, "MINIMAL", default))["tasks"]!.Count());
+    }
+
+    [Fact]
+    public async Task A_submitter_cancels_its_own_version_but_not_anothers()
+    {
+        using var db = NewDb();
+        var mine = await SubmitAs(db, Submitter("sub-a"), "study-a");
+        var theirs = await SubmitAs(db, Submitter("sub-b"), "study-b");
+        var theirPart = db.FederatedTasks.First(t => t.StudyVersion.VersionId == theirs).TaskId;
+        var a = Tes(db, user: Submitter("sub-a"));
+
+        AssertError(await a.CancelTask(theirs.ToString(), default), 404, "task_not_found");
+        AssertError(await a.CancelTask(theirPart.ToString(), default), 404, "task_not_found");
+        Assert.Null(db.FederatedStudyVersions.AsNoTracking().Single(v => v.VersionId == theirs).Outcome);
+
+        Assert.IsType<OkObjectResult>(await a.CancelTask(mine.ToString(), default));
+        Assert.Equal(FederatedStudyOutcome.Canceled, db.FederatedStudyVersions.AsNoTracking().Single(v => v.VersionId == mine).Outcome);
     }
 
     [Fact]
