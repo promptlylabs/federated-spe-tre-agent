@@ -74,8 +74,8 @@ namespace Submission.Api.Tests
             Assert.Equal("study-1", metadata["study_id"]);
             Assert.Equal("3", metadata["version"]);
             Assert.Equal("ended", metadata["version_state"]);
-            Assert.Equal("aggregated", metadata["outcome"]);
-            Assert.Equal(new string('p', 64), metadata["pooled_result_sha256"]);
+            Assert.Equal("result_ready", metadata["outcome"]);
+            Assert.Equal(new string('p', 64), metadata["result_sha256"]);
             Assert.Equal(a.TaskId.ToString(), metadata["hospital.tre-a.task_id"]);
             Assert.Equal("released", metadata["hospital.tre-a.phase"]);
             Assert.Equal("rejected_at_output_approval", metadata["hospital.tre-b.phase"]);

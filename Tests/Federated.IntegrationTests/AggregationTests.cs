@@ -37,7 +37,7 @@ public class AggregationTests
         var released = await Await.UntilAsync(stack, version.Id!, t => t.Phase != "waiting_for_output_approval", Await.PhaseWait);
         Assert.Equal("released", released.Phase);
 
-        var ended = await Await.UntilStudyAsync(stack, version.VersionId!, s => s.Outcome is "aggregated" or "failed", PoolWait);
+        var ended = await Await.UntilStudyAsync(stack, version.VersionId!, s => s.Outcome is "result_ready" or "failed", PoolWait);
         return (version, ended);
     }
 
@@ -48,7 +48,7 @@ public class AggregationTests
 
         var (version, ended) = await PoolAsync(Code.MeanAge, new JsonObject { ["n"] = 20, ["mean_age"] = 30.0 });
 
-        Assert.Equal("aggregated", ended.Outcome);
+        Assert.Equal("result_ready", ended.Outcome);
         var mine = JsonDocument.Parse((await stack.Submission.GetResultAsync(version.Id!))!.Bytes).RootElement.GetProperty("result").GetProperty("value");
         var (myN, myMean) = (mine.GetProperty("n").GetInt32(), mine.GetProperty("mean_age").GetDouble());
         var pooledBytes = await stack.Results.GetPooledAsync(version.VersionId!);
@@ -66,7 +66,7 @@ public class AggregationTests
         Assert.Equal(pooledBytes, served);
         var audit = await stack.Submission.GetStudyAuditAsync(version.VersionId!);
         Assert.Equal("control-admin", audit["submitted_by"]!.GetValue<string>());
-        Assert.Equal(ended.PooledResultSha256, audit["pooled_result_sha256"]!.GetValue<string>());
+        Assert.Equal(ended.PooledResultSha256, audit["result_sha256"]!.GetValue<string>());
         Assert.NotNull(audit["aggregation_started_at"]?.GetValue<string>());
         // Written by the real stack: the submitter and the aggregator's service account, from their tokens.
         var log = audit["audit_log"]!.AsArray();
@@ -129,8 +129,8 @@ public class AggregationTests
             Assert.Equal(1, (await stack.Egress.GetStudyAsync(version.Id!))["hospitals"]!.GetValue<int>());
             await stack.Egress.DecideAsync(version.Id!, approve: true, reason: null);
 
-            var ended = await Await.UntilStudyAsync(stack, version.VersionId!, s => s.Outcome is "aggregated" or "failed", PoolWait);
-            Assert.Equal("aggregated", ended.Outcome);
+            var ended = await Await.UntilStudyAsync(stack, version.VersionId!, s => s.Outcome is "result_ready" or "failed", PoolWait);
+            Assert.Equal("result_ready", ended.Outcome);
             var mine = JsonDocument.Parse((await stack.Submission.GetResultAsync(version.Id!))!.Bytes).RootElement.GetProperty("result").GetProperty("value");
             var pooled = JsonDocument.Parse((await stack.Results.GetPooledAsync(version.VersionId!))!).RootElement;
             Assert.Equal(1, pooled.GetProperty("sites").GetInt32());
@@ -155,7 +155,7 @@ public class AggregationTests
 
         var (version, ended) = await PoolAsync(Code.AcroCountBySex, new JsonObject { ["n"] = 12 }, otherAcro);
 
-        Assert.Equal("aggregated", ended.Outcome);
+        Assert.Equal("result_ready", ended.Outcome);
         var result = JsonDocument.Parse((await stack.Results.GetPooledAsync(version.VersionId!))!).RootElement.GetProperty("result");
         var table = result.GetProperty("tables")[0];
         Assert.Equal("""["F","M"]""", table.GetProperty("rows").GetRawText());

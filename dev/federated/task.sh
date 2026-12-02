@@ -54,7 +54,7 @@ case "${1:-}" in
   part) shift; part "$@" ;;
   study) shift; study "$1" ;;
   pooled) shift
-    study "$1" | python3 -c 'import json,sys; v=json.load(sys.stdin); print(json.dumps({k: v.get(k) for k in ("state","outcome","aggregation_error_code","pooled_result_sha256","outcome_message")}, indent=2))'
+    study "$1" | python3 -c 'import json,sys; v=json.load(sys.stdin); print(json.dumps({k: v.get(k) for k in ("state","outcome","aggregation_error_code","result_sha256","outcome_message")}, indent=2))'
     curl -s "$SUBMISSION/api/FederatedTask/GetStudyResult?id=$1" -H "Authorization: Bearer $(token)" | python3 -m json.tool ;;
   audit) shift; curl -sf "$SUBMISSION/api/FederatedTask/GetStudyAudit?id=$1" -H "Authorization: Bearer $(token)" | python3 -m json.tool ;;
   get) shift; get "$1" ;;

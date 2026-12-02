@@ -18,7 +18,10 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>An orchestrator admin cancelled the version.</summary>
         Canceled,
 
-        /// <summary>The researcher's aggregate() pooled the released results; the pooled result is stored.</summary>
+        /// <summary>
+        /// The study's result is stored: aggregate() pooled the released results, or, with one hospital, its result was
+        /// released as it is. On the wire "result_ready" (stored as "Aggregated", the name from before single-hospital studies).
+        /// </summary>
         Aggregated,
 
         /// <summary>Aggregation failed; <see cref="FederatedStudyVersion.AggregationErrorCode"/> says why. No pooled result.</summary>
@@ -59,7 +62,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             FederatedStudyOutcome.ReadyForAggregation => "ready_for_aggregation",
             FederatedStudyOutcome.Incomplete => "incomplete",
             FederatedStudyOutcome.Canceled => "canceled",
-            FederatedStudyOutcome.Aggregated => "aggregated",
+            FederatedStudyOutcome.Aggregated => "result_ready",
             FederatedStudyOutcome.Failed => "failed",
             _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, null)
         };

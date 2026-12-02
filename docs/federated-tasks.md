@@ -25,10 +25,10 @@ Outcome. Every version ends with one outcome:
 | `incomplete` | `minimum_unreachable` | Too few parts are `released` or can still be. This is decided at once, not at the deadline: for example, in a study for A, B and C where A and B are rejected, C is cancelled. |
 | `incomplete` | `timeout_below_minimum` | The deadline passed with too few `released`. The parts still working are cancelled. |
 | `canceled` | `canceled` | An orchestrator admin cancelled the version (see "Cancelling a study version"). |
-| `aggregated` | (the ready reason) | The aggregator ran the researcher's `aggregate()`, or released a single hospital's result as it is, and the pooled result is stored (see "Pooling the results"). |
+| `result_ready` | (the ready reason) | The study's result is stored: the aggregator ran the researcher's `aggregate()`, or released a single hospital's result as it is (see "Pooling the results"). Called `aggregated` before single-hospital studies; stored under that name. |
 | `failed` | (the ready reason) | Pooling failed; `aggregation_error_code` says why. No pooled result. |
 
-A version is `ready_for_aggregation` first, then `aggregated` or `failed`. The only change back is an admin's `RetryAggregation` (see "Pooling the results").
+A version is `ready_for_aggregation` first, then `result_ready` or `failed`. The only change back is an admin's `RetryAggregation` (see "Pooling the results").
 
 `aggregate` for several hospitals. For a study with more than one hospital, intake refuses code with no top-level `def aggregate(` line (extra spaces and a byte-order mark are fine; 400 `invalid_task`): the orchestrator pools the hospitals' results with it, so without it every hospital would run and review the study for nothing. Code that defines it some other way still fails `code_error` at the aggregator. A study with one hospital may leave `aggregate` out: the aggregator then releases that hospital's result as it is.
 
@@ -213,7 +213,7 @@ The Agent sends `running` when it picks a `queued` task up, `waiting_for_output_
   "ready_at": null,
   "aggregation_started_at": null,
   "aggregation_error_code": null,
-  "pooled_result_sha256": null,
+  "result_sha256": null,
   "canceled_at": null,
   "versions": [1, 2],
   "hospitals": [
@@ -226,8 +226,8 @@ The Agent sends `running` when it picks a `queued` task up, `waiting_for_output_
 }
 ```
 
-- `state` is `open`, `canceling` or `ended`, and `outcome`, `outcome_reason`, `outcome_message` and `outcome_at` are set once the version is decided (see "Studies and versions"). `deadline_at` is fixed at intake. `canceled_at` is `outcome_at` when an admin cancelled the version. `ready_at`, `aggregation_started_at`, `aggregation_error_code` and `pooled_result_sha256` follow the pooling (see "Pooling the results").
-- None of this is a TES state. Each hospital's `state` is. When the TES API for studies comes (ANZE-6134), a version maps to the standard states without new ones: `open` → `RUNNING`, `canceling` → `CANCELING` (whatever the outcome, until every hospital has confirmed its cleanup; a hospital that never comes back leaves the version there, which blocks nothing), then by the outcome: `ready_for_aggregation` → `RUNNING`, `aggregated` → `COMPLETE`, `failed` → `EXECUTOR_ERROR` for a failure of the researcher's code or `SYSTEM_ERROR` (`invalid_task`, `image_not_approved`, `run_failed`, `internal_error`, `aggregation_timeout`), and `incomplete` or `canceled` → `CANCELED`, each with the reason or error code in metadata, as a rejected part is `CANCELED` with its `error_code` today.
+- `state` is `open`, `canceling` or `ended`, and `outcome`, `outcome_reason`, `outcome_message` and `outcome_at` are set once the version is decided (see "Studies and versions"). `deadline_at` is fixed at intake. `canceled_at` is `outcome_at` when an admin cancelled the version. `ready_at`, `aggregation_started_at`, `aggregation_error_code` and `result_sha256` follow the pooling (see "Pooling the results").
+- None of this is a TES state. Each hospital's `state` is. When the TES API for studies comes (ANZE-6134), a version maps to the standard states without new ones: `open` → `RUNNING`, `canceling` → `CANCELING` (whatever the outcome, until every hospital has confirmed its cleanup; a hospital that never comes back leaves the version there, which blocks nothing), then by the outcome: `ready_for_aggregation` → `RUNNING`, `result_ready` → `COMPLETE`, `failed` → `EXECUTOR_ERROR` for a failure of the researcher's code or `SYSTEM_ERROR` (`invalid_task`, `image_not_approved`, `run_failed`, `internal_error`, `aggregation_timeout`), and `incomplete` or `canceled` → `CANCELED`, each with the reason or error code in metadata, as a rejected part is `CANCELED` with its `error_code` today.
 - `versions` lists every version number of the study; only `GetStudy` sends it.
 - `hospitals` is in `fed.sites` order. `phase`, `state` and `times` are each hospital's task phase, TES state and `<phase>_at` times, as in "Task phases and state". `error_code` is there for a rejected or failed part, `result_sha256` for a released one, and `scan_rules_version` and `scan_rules_sha256` for a part whose code was scanned (see "Code scan"). Result content never is; read it with `GetTaskResult` and the part's `task_id`.
 
@@ -259,7 +259,7 @@ Each hospital returns a partial result; the researcher's `aggregate(results)`, i
 2. The aggregator polls `GET /api/FederatedAggregation/GetPendingAggregations` (role `dare-federated-aggregator`), oldest first. Each job has the version's ID, study, number, the task as submitted, `code_sha256`, and `resultsJson`: a JSON array of each released hospital's `result.value`, in `fed.sites` order. Submission reads each stored file back and checks its SHA-256 first. A file that is missing or fails its check fails the version with `internal_error`; if storage is unreachable, the version waits for the next poll. The array holds no hospital names, task IDs or anything else: `aggregate()` sees the values only. `evidenceJson` is a second array in the same order: each hospital's `result.acro` (its ACRO evidence; see "Result document"), or `null` for a hospital without. The aggregator pools it itself (step 5); `aggregate()` never sees it.
 3. The aggregator recomputes the code's SHA-256 and compares it with `code_sha256` and the task's `fed.code_sha256` (a mismatch fails with `invalid_task`, and nothing runs). It adds up the hospitals' `n` (from `resultsJson`, not from `aggregate()`): below `SmallNumberMinimum` (see "Aggregator"; default 10) the version fails with `small_numbers` and nothing runs. A study that names one hospital (`fed.sites`), one released result and code with no top-level `def aggregate(`: nothing runs. The aggregator builds the pooled document from that result (`value` is the hospital's `result.value`, `n` its `n`), pools its ACRO tables and reports `aggregated` as in step 4. The image check and the scan below guard running code here, so they don't apply. It checks the task's image against its own `ApprovedImages` (`image_not_approved`), and scans the code with its own rule file (`ScanRulesPath`, default `ScanRules/default.yaml`; see "Code scan"). It doesn't rely on the hospitals' scans: each hospital sets its own rules, and one hospital's looser rules must not decide what runs at the orchestrator. Code the scan refuses fails with `unsafe_code` and nothing runs (the findings are in the aggregator's log only); a scan that can't run fails with `internal_error`; an unusable rule file leaves the version waiting until it is fixed. It reports `running`, stages only the code and `results.json`, and runs `run-analysis --aggregate /code/analysis.py /data/results.json /outputs/result.json` (see `runner/README.md`) under the same container rules and limits as at a hospital (see "Running a code task"): no network, read-only root, no logs kept, `MaxRunMinutes`.
 4. On exit it reads `result.json` and reports with `POST /api/FederatedAggregation/ReportAggregation` (`multipart/form-data`: `VersionId`, `Phase`, `ErrorCode`, and the pooled document as file part `result`):
-   - `aggregated`: before it reports, the aggregator pools the ACRO tables (see "Small numbers in the pooled result" below) and builds the pooled document. Evidence that does not match across hospitals fails with `invalid_result`; a pooled document over 65,536 bytes with `result_too_large`. Submission checks the pooled document (below) against the version, stores it under `studies/<versionId>/<sha256>.json` in `federated-results`, apart from the site results, and the outcome becomes `aggregated` with `pooled_result_sha256`.
+   - `aggregated` (the aggregator's report; the version's outcome becomes `result_ready`): before it reports, the aggregator pools the ACRO tables (see "Small numbers in the pooled result" below) and builds the pooled document. Evidence that does not match across hospitals fails with `invalid_result`; a pooled document over 65,536 bytes with `result_too_large`. Submission checks the pooled document (below) against the version, stores it under `studies/<versionId>/<sha256>.json` in `federated-results`, apart from the site results, and the outcome becomes `result_ready` with `result_sha256`.
    - `failed`: one of `invalid_task`, `image_not_approved`, `unsafe_code`, `code_error`, `invalid_result`, `result_too_large`, `timeout`, `out_of_memory`, `run_failed`, `internal_error`, `small_numbers`. Submission stores the code and a fixed message; it takes no text from the aggregator. For `code_error` only, the aggregator may send `ErrorLine`, the line of the researcher's file that failed, which is added to the message ("… (analysis.py line 7)") so the researcher can find the fault. It is a number: the exception's type, which the code can name, is not passed on. To see the full traceback, run `aggregate` in the SPE with `run-analysis --debug --aggregate` (see `runner/README.md`). A `results.json` the runner can't read is reported as `internal_error`, since the aggregator wrote it.
    - A report for a version that is no longer `ready_for_aggregation` gets 409 `task_already_finished`, except the same final report sent again (200).
 5. The aggregator removes a run once its report is accepted. Its sweep also removes runs whose version is no longer pending, but only once they are older than twice `MaxRunMinutes`, as a hospital Agent does: Submission leaves a version out of a poll while its storage is briefly unreachable, and that run must survive. A report sent again is the same bytes (`completedAt` is when the run finished), so it is stored under the same key.
@@ -300,7 +300,7 @@ Stuck or broken pooling. A version that waits longer than `AggregationTimeoutMin
 
 ### Reading a pooled result
 
-`GET /api/FederatedTask/GetStudyResult?id=<versionId>` (`dare-control-admin`) returns the pooled document as the attachment `<versionId>.json`, with `X-Content-Type-Options: nosniff`, after checking its SHA-256 against `pooled_result_sha256`, as `GetTaskResult` does for a hospital's result. It serves only a key under `studies/<versionId>/`, checked on every read, so a hospital's own result is never served from here. Errors: 404 `study_not_found`; 404 `result_not_found` for a version with no pooled result (any outcome but `aggregated`) or a file missing from storage; 503 `storage_unavailable`; 500 `internal_error` when the stored file does not match its hash. Delivering the pooled result to researchers is 4.2.
+`GET /api/FederatedTask/GetStudyResult?id=<versionId>` (`dare-control-admin`) returns the pooled document as the attachment `<versionId>.json`, with `X-Content-Type-Options: nosniff`, after checking its SHA-256 against `result_sha256`, as `GetTaskResult` does for a hospital's result. It serves only a key under `studies/<versionId>/`, checked on every read, so a hospital's own result is never served from here. Errors: 404 `study_not_found`; 404 `result_not_found` for a version with no pooled result (any outcome but `result_ready`) or a file missing from storage; 503 `storage_unavailable`; 500 `internal_error` when the stored file does not match its hash. Delivering the pooled result to researchers is 4.2.
 
 ### Audit trail
 
@@ -310,8 +310,8 @@ Stuck or broken pooling. A version that waits longer than `AggregationTimeoutMin
 {
   "study_id": "study-001", "version": 2, "version_id": "5f0c9a52-…",
   "submitted_by": "control-admin", "submitted_at": "…", "code_sha256": "<hex>", "deadline_at": "…",
-  "outcome": "aggregated", "outcome_reason": "all_final", "outcome_message": "…", "outcome_at": "…",
-  "ready_at": "…", "aggregation_started_at": "…", "aggregation_error_code": null, "pooled_result_sha256": "<hex>",
+  "outcome": "result_ready", "outcome_reason": "all_final", "outcome_message": "…", "outcome_at": "…",
+  "ready_at": "…", "aggregation_started_at": "…", "aggregation_error_code": null, "result_sha256": "<hex>",
   "hospitals": [
     { "tre": "hosp-a", "task_id": "…", "result_sha256": "<hex>",
       "phases": [ { "phase": "queued", "at": "…" }, { "phase": "running", "at": "…" },
@@ -329,7 +329,7 @@ Stuck or broken pooling. A version that waits longer than `AggregationTimeoutMin
 
 `audit_log` is the version's entries from the audit log below, oldest first. It keeps a retried aggregation visible (which failure it followed, and who retried) after the version's own fields have moved on, and shows who cancelled.
 
-Without a pooled result, `pooled_result_sha256` is null and `outcome`, `outcome_reason` and `aggregation_error_code` say why. Reviewer names are not included: they stay in each hospital's review record (`federated-outputs/<taskId>.review.json`); the orchestrator records the decision and its time. `submitted_by` is the submitter's `preferred_username`, recorded from versions submitted after this change.
+Without a stored result, `result_sha256` is null and `outcome`, `outcome_reason` and `aggregation_error_code` say why. Reviewer names are not included: they stay in each hospital's review record (`federated-outputs/<taskId>.review.json`); the orchestrator records the decision and its time. `submitted_by` is the submitter's `preferred_username`, recorded from versions submitted after this change.
 
 Audit log. Submission also writes an entry to its audit log (`AuditLogs`) in the same save as each change: `FederatedStudySubmitted` (Enqueue), `FederatedStudyCanceled` (Cancel), `FederatedPooledResultStored` (with the pooled hash) and `FederatedAggregationRetried`. Each has the user from the token (the aggregator's service account for a stored pooled result), the caller's IP, and the version ID, study and version number as JSON in `HistoricFormData`.
 
@@ -426,11 +426,53 @@ DAAMS, or any GA4GH TES 1.1 client, submits, follows, lists and cancels studies 
 
 `view` (`MINIMAL`, the default; `BASIC`; `FULL`) works as TES defines it: MINIMAL is `id` and `state` only; BASIC leaves out `inputs[].content` (the code); FULL has everything. Another value: 400. Errors use the federated error body (`error_code`, `error_message`; see "API errors"), except a request ASP.NET cannot read at all (a body that is not a TES task, or a `page_size` that is not a number), which gets ASP.NET's own 400 problem details.
 
-A study version as a TES task: the task as submitted (name, tags, executors, inputs, resources), `id` the version ID, `creation_time` the submission time, and `state` from the version's state and outcome: `open` → `RUNNING`; `canceling` → `CANCELING`; then `ready_for_aggregation` → `RUNNING`, `aggregated` → `COMPLETE`, `failed` → `EXECUTOR_ERROR` when the researcher's code failed (`code_error`, `invalid_result`, `result_too_large`, `timeout`, `out_of_memory`, `unsafe_code`, `small_numbers`) or `SYSTEM_ERROR` otherwise (`invalid_task`, `image_not_approved`, `run_failed`, `internal_error`, `aggregation_timeout`), and `incomplete` or `canceled` → `CANCELED`. `logs[0].metadata` holds `study_id`, `version`, `version_state`, `deadline_at`, and when set `outcome`, `outcome_reason`, `outcome_message`, `outcome_at`, `error_code` (the aggregation's, when it failed) and `pooled_result_sha256`, then for each hospital in `fed.sites` order `hospital.<tre>.task_id` and `hospital.<tre>.phase`.
+A study version as a TES task: the task as submitted (name, tags, executors, inputs, resources), `id` the version ID, `creation_time` the submission time, and `state` from the version's state and outcome: `open` → `RUNNING`; `canceling` → `CANCELING`; then `ready_for_aggregation` → `RUNNING`, `result_ready` → `COMPLETE`, `failed` → `EXECUTOR_ERROR` when the researcher's code failed (`code_error`, `invalid_result`, `result_too_large`, `timeout`, `out_of_memory`, `unsafe_code`, `small_numbers`) or `SYSTEM_ERROR` otherwise (`invalid_task`, `image_not_approved`, `run_failed`, `internal_error`, `aggregation_timeout`), and `incomplete` or `canceled` → `CANCELED`. `logs[0].metadata` holds `study_id`, `version`, `version_state`, `deadline_at`, and when set `outcome`, `outcome_reason`, `outcome_message`, `outcome_at`, `error_code` (the aggregation's, when it failed) and `result_sha256`, then for each hospital in `fed.sites` order `hospital.<tre>.task_id` and `hospital.<tre>.phase`.
 
 Conformance. GA4GH's TES compliance suite, run against the dev stack (`dev/federated/tes-conformance/`): with each submitted task replaced by a valid federated study, 145 checks pass and 2 fail by design (a test that expects exactly its own tags, while a federated task also carries the `fed.*` tags; and one whose body the harness replaces). As published, every failure is the suite submitting a generic task, which this service refuses. So the claim is: GA4GH TES 1.1 for submission, status, listing and cancellation, restricted to a federated task profile. The service-info `id`, `organization` and `version` are `FederatedTaskSettings:ServiceId`, `OrganizationName`, `OrganizationUrl` and `ServiceVersion`; set them per deployment. `ListTasks` also takes TES 1.1's `state`, `tag_key` and `tag_value` filters (a key without a value matches any value; every pair must match). The TES 1.1 task fields `ignore_error`, `streamable` and `path_prefix` are refused by the profile.
 
 Idempotent submission. A submission may carry `fed.request_id`, its submitter's key (1 to 128 letters, digits or `. _ : -`), on both routes. A later submission with the same key and the same task (byte for byte as stored, after Submission clears the fields it sets itself: the same code, dataset, image, resources and tags, with `fed.sites` in the same order) gets the same version ID back and stores nothing, even while that version is still open, so a client that retries after a timeout never creates a second study. The same key with anything different gets 409 `request_id_conflict`. Each key is stored with its version.
+
+### What DAAMS reads
+
+This is the contract DAAMS builds against; tests fail when a field or code changes. DAAMS keeps the version ID that `POST /v1/tasks` returns.
+
+**A study version**, `GET /v1/tasks/{versionId}`: the task as submitted, so its `tags` always hold `fed.study_id`, `fed.permit_id` and `fed.requested_by`; `state`, mapped as above; and in `logs[0].metadata`:
+
+| Field | When |
+|---|---|
+| `study_id`, `version`, `version_state` (`open`, `canceling`, `ended`), `deadline_at` | always |
+| `hospital.<tre>.task_id`, `hospital.<tre>.phase` | always, one pair per hospital in `fed.sites` |
+| `outcome`, `outcome_reason`, `outcome_message`, `outcome_at` | once the version has an outcome |
+| `error_code` | when aggregation failed |
+| `result_sha256` | once the study's result is stored (pooled, or one hospital's released as it is); DAAMS checks the file `GetStudyResult` returns against it |
+
+For a study summary, DAAMS reads the version's `outcome` first. Once a version has an outcome, its `version_state` is `canceling` while a hospital is still stopping its part, then `ended`, and its TES `state` is `CANCELING` until then, whatever the outcome. This happens with any outcome: parts are cancelled when the deadline passes, when too few results can still be released, and when an admin cancels. So `canceling` (and TES `CANCELING`) only says that hospitals are still stopping; it does not mean an admin cancelled the version.
+
+| DAAMS shows | `outcome` | `version_state` | TES `state` once `ended` |
+|---|---|---|---|
+| Running | (none) | `open` | `RUNNING` (while `open`) |
+| Running (being pooled) | `ready_for_aggregation` | `canceling` or `ended` | `RUNNING` |
+| Result ready | `result_ready`, with `result_sha256` | `canceling` or `ended` | `COMPLETE` |
+| Incomplete: no result | `incomplete` (`outcome_reason` says why, for example `minimum_unreachable` or `timeout_below_minimum`) | `canceling` or `ended` | `CANCELED` |
+| Failed | `failed`, with `error_code` | `canceling` or `ended` | `EXECUTOR_ERROR` or `SYSTEM_ERROR` |
+| Stopping, then stopped | `canceled` | `canceling`, then `ended` | `CANCELED` |
+
+`outcome_message` is a sentence for people saying why the version ended. An outcome DAAMS doesn't know is shown with that message.
+
+**By study**: `GET /v1/tasks?tag_key=fed.study_id&tag_value=<studyId>&view=BASIC` lists the study's versions, newest first, each with its metadata; the first is the current one.
+
+**A hospital's task**, `GET /v1/tasks/{taskId}` (the `hospital.<tre>.task_id` above), in `logs[0].metadata`:
+
+| Field | When |
+|---|---|
+| `phase`, `round` | always (see "Task phases and state") |
+| `<phase>_at` | for each phase reached, the time it was first reached |
+| `error_code`, `error_message` | on a refusal or a failure (see "Error codes") |
+| `dataset_sha256`, `scan_rules_version`, `scan_rules_sha256` | once the hospital has recorded them |
+
+No hospital result's hash or location is ever returned to a TES client: a small result could be guessed from its hash. DAAMS gets the pooled result's hash on the version instead.
+
+Unknown values: a `phase` or `error_code` DAAMS doesn't know is shown as a generic reason ("the study could not run at this hospital") with the `error_message`. A field DAAMS doesn't know is ignored.
 
 ## The federated TES profile
 
@@ -700,6 +742,15 @@ TODO: researcher access scoped by study once study_id → project mapping exists
 | `invalid_result` | Submission refused the result file, and the Agent sends it as the code of a follow-up `EXECUTOR_ERROR`; the message names the field. For a code run, the Agent also uses it when `result.json` is not acceptable (message "the run produced a result file the TRE cannot accept"), or when `site_analysis` returned no valid result (message "site_analysis did not return a valid result"). |
 | `result_too_large` | The result file is over 65536 bytes. Set by the Agent's follow-up report after a 400 from Submission. For a code run it is also set when `result.json` is over 65,536 bytes (message "the run produced a result file the TRE cannot accept"), or when the runner reports that the value from `site_analysis` is over 61,440 bytes (message "the result returned by site_analysis is larger than 61,440 bytes"). |
 | `result_not_found` | API only (`GetTaskResult`). The task has no result file. |
+| `task_not_found` | API only, 404. No such task (see "API errors"). |
+| `study_not_found` | API only, 404. No such study, version or version ID. |
+| `task_already_reported` | API only, 409. A report for a task that is already final. |
+| `study_version_open` | Intake only, 409. The study's latest version is still open; the body has its `version_id`. |
+| `request_id_conflict` | Intake only, 409. `fed.request_id` was already used for a different submission. |
+| `task_canceling` | API only, 409. A report for a task the orchestrator is cancelling. |
+| `task_already_finished` | API only, 409. `Cancel` for a version that already has an outcome other than `canceled`. |
+| `aggregation_timeout` | A study's outcome: it was ready for aggregation but not pooled within `AggregationTimeoutMinutes` (see "Pooling the results"). |
+| `small_numbers` | A study's outcome: the pooled `n` is below `SmallNumberMinimum`, so nothing is pooled (see "Small numbers in the pooled result"). |
 | `permit_missing` | Intake only. DAAMS doesn't know the study's data permit (see "The data permit check"). |
 | `permit_expired` | Intake only. DAAMS reports the study's data permit as expired. |
 | `permit_revoked` | Intake only. DAAMS reports the study's data permit as revoked. |

@@ -60,7 +60,8 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         [JsonProperty("aggregation_error_code")]
         public string? AggregationErrorCode { get; set; }
 
-        [JsonProperty("pooled_result_sha256")]
+        /// <summary>The SHA-256 of the study's stored result (pooled, or one hospital's released as it is).</summary>
+        [JsonProperty("result_sha256")]
         public string? PooledResultSha256 { get; set; }
 
         /// <summary>The outcome's time when an admin cancelled the version.</summary>

@@ -28,7 +28,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         [JsonProperty("aggregation_error_code")] public string? AggregationErrorCode { get; set; }
 
         /// <summary>Null when there is no pooled result; outcome and outcome_reason say why.</summary>
-        [JsonProperty("pooled_result_sha256")] public string? PooledResultSha256 { get; set; }
+        [JsonProperty("result_sha256")] public string? PooledResultSha256 { get; set; }
 
         [JsonProperty("hospitals")] public List<FederatedHospitalAudit> Hospitals { get; set; } = [];
 

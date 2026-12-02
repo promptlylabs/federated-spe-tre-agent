@@ -5,6 +5,25 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
     /// </summary>
     public static class FederatedTaskErrorCodes
     {
+        /// <summary>
+        /// Every code the orchestrator and the hospitals can return: the one list DAAMS builds against (docs/federated-tasks.md,
+        /// "Error codes"). A new code is a contract change: add it here, to the docs table and to the contract test.
+        /// </summary>
+        public static IReadOnlyList<string> All { get; } = typeof(FederatedTaskErrorCodes)
+            .GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+            .Where(f => f.IsLiteral && f.FieldType == typeof(string))
+            .Select(f => (string)f.GetRawConstantValue()!)
+            .ToList();
+
+        /// <summary>Runner: the dataset is larger than the runner's 256 MiB limit.</summary>
+        public const string DatasetTooLarge = "dataset_too_large";
+
+        /// <summary>Runner: the dataset's schema.json is not valid.</summary>
+        public const string InvalidSchema = "invalid_schema";
+
+        /// <summary>Runner: the dataset does not match its schema.json.</summary>
+        public const string SchemaMismatch = "schema_mismatch";
+
         public const string InvalidTask = "invalid_task";
         public const string InvalidDatasetName = "invalid_dataset_name";
         public const string DatasetNotFound = "dataset_not_found";

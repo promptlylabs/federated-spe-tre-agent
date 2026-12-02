@@ -226,7 +226,8 @@ namespace Submission.Api.Tests
             var audit = Assert.IsType<FederatedStudyAuditView>(Assert.IsType<OkObjectResult>(await Studies().GetStudyAudit(version.VersionId.ToString())).Value);
 
             Assert.Equal(("study-1", 1, version.VersionId, "control-admin", version.CodeSha256), (audit.StudyId, audit.Version, audit.VersionId, audit.SubmittedBy, audit.CodeSha256));
-            Assert.Equal(("aggregated", version.PooledResultSha256), (audit.Outcome, audit.PooledResultSha256));
+            Assert.Equal(("result_ready", version.PooledResultSha256), (audit.Outcome, audit.PooledResultSha256));
+            Assert.Contains("\"result_sha256\":", Newtonsoft.Json.JsonConvert.SerializeObject(audit));
             Assert.Equal(At.AddMinutes(4), audit.AggregationStartedAt);
             Assert.Equal(new[] { "tre-a", "tre-b" }, audit.Hospitals.Select(h => h.Tre));
             Assert.Equal(new[] { "queued", "running", "released" }, audit.Hospitals[0].Phases.Select(p => p.Phase));
