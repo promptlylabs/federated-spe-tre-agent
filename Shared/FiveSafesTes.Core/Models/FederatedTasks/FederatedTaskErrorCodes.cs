@@ -57,7 +57,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         public static readonly IReadOnlySet<string> InputCheckCodes = new HashSet<string>
         {
             InvalidTask, InvalidDatasetName, DatasetNotFound, AmbiguousDataset, SchemaNotFound, ImageNotApproved, UnsafeCode,
-            CodeHashMismatch, CodeTooLarge
+            CodeHashMismatch, CodeTooLarge, InvalidSignature
         };
 
         // Returned only in API error bodies, never in task metadata.
@@ -93,6 +93,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         /// <summary>Intake: a study with more than one hospital has no top-level aggregate(results) to pool their results.</summary>
         public const string AggregateMissing = "aggregate_missing";
+
+        /// <summary>A hospital refused a task whose signature is missing, not trusted, or doesn't match the task (TaskSignature).</summary>
+        public const string InvalidSignature = "invalid_signature";
+
+        /// <summary>Intake, 503: the orchestrator could not sign the study's tasks (Vault unreachable or refused); try again later.</summary>
+        public const string SigningUnavailable = "signing_unavailable";
 
         /// <summary>DAAMS doesn't know the study's data permit.</summary>
         public const string PermitMissing = "permit_missing";

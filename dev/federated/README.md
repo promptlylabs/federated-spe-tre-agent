@@ -16,6 +16,8 @@ docker compose -f dev/federated/docker-compose.yml down            # stop (keeps
 docker compose -f dev/federated/docker-compose.yml down -v         # stop and delete all data
 ```
 
+Vault runs in dev mode: everything is in memory, so each start makes a new signing key. The one-shot `vault-setup` turns on Vault's audit log (to Vault's own output: `docker compose logs vault`) and Transit, creates the key `task-signing`, a policy that may only sign with it, and the AppRole `orchestrator`, usable only from Submission's fixed address (172.31.250.10 on the stack's network, 172.31.250.0/24). It writes the AppRole to the `signing-orchestrator` volume, which only Submission mounts, and the public key to `signing-public`, which the Agent mounts; both read them when they start, so restart them together (`up -d` does). Every hospital task is signed at intake and checked by the Agent before it runs (see "Task signing" in `docs/federated-tasks.md`).
+
 On start, three one-shot steps prepare the test data:
 - `seed-tre` registers the TREs `my-tre` and `other-tre` in Submission. `other-tre` has no Agent on this stack, so its part of a study version stays `queued` until the version ends: it shows a study sent to two hospitals, one of which has not answered yet. A study with several hospitals needs at least 2 to release, and most studies here name both; a study that names only `my-tre` is released from its result alone (ANZE-6205). With one Agent, a study that names both hospitals is never ready for aggregation: one `my-tre` rejects ends `incomplete` at the next sweep (every 15 s here), and one it releases stays `open` until its deadline (30 minutes here), then ends `incomplete`;
 - `seed-dataset` uploads `data/cohort.csv` as `dataset/cohort_2024/cohort.csv`, and `data/schema.json` next to it (every task needs it);
@@ -45,6 +47,7 @@ Keycloak keeps no data: recreating its container (for example after a realm file
 | Keycloak | http://localhost:8180/admin | `admin` / `admin` |
 | Postgres | localhost:55432 | `postgres` / `postgres` |
 | Fake DAAMS permit API (stands in for DAAMS) | http://localhost:5040/api/permits/PERMIT-DEV-ACTIVE/ | header `X-API-Key: dev-daams-key` |
+| Vault (signs every hospital's task; dev mode) | http://localhost:8200 | root token `dev-root` |
 
 Keycloak users:
 

@@ -585,7 +585,27 @@ The whole check, retries included, stays under 5 seconds, so DAAMS's own call to
 
 The endpoint is DAAMS's existing permit validity API (Lake Admin `getPermitValidity`). It answers a `PermitValidity`: `number`, `state` (`active`, `revoked` or `expired`), `valid` (true only when the permit is active and inside its dates), `startDate` and `endDate`. The orchestrator reads only `state` and `valid`. DAAMS answers 404 for a permit that isn't a Portal Inovar Saúde permit; federated studies use the same kind of permit, so this is the same as an unknown permit. The orchestrator needs an API key of its own for this endpoint, not the Portal's. Later checks (that the permit covers the study's hospitals and datasets, and that the researcher is on its team) will also need `datasets` (each with its id and owning hospital) and `team` (usernames). No dates are needed.
 
-What the hash check catches: code changed on the way or in storage without its tag. What it does not catch: someone who can write to Submission's database could change both the code and its tag, because they are stored together. The orchestrator's database is trusted for the PoC. Closing that gap needs a signature made at intake that the Agent can verify, which is not built yet.
+What the hash check catches: code changed on the way or in storage without its tag. Someone who can write to Submission's database could change both the code and its tag, because they are stored together; the task's signature (below) catches that, since only Vault holds the signing key.
+
+#### Task signing
+
+Intake signs each hospital's task when it accepts the study, and the hospital's Agent refuses a task without a valid signature before it reads any data (spec §4.4, §6.9; node contract, obligation 1).
+
+- **What is signed:** a fixed set of claims built from the task, carried as the payload of a compact JWS: `iss` (`federated-orchestrator`), `iat`, `exp` (the study version's deadline), `task_id`, `tre`, `study_id`, `round`, `dataset`, `image`, `command`, `code_sha256`, `resources`, `permit_id`, `requested_by` and `hospitals`. The header is `{"alg":"ES256","typ":"JWT","kid":"task-signing:<version>"}`. The JWS is the tag `fed.signature`, set when the hospital's task is built and stored with it; a `fed.signature` the submitter sends is replaced. The study version's own TES task is not signed (it never runs).
+- **Signing:** Vault's Transit engine (mount `federated-transit`, key `task-signing`, `ecdsa-p256`, not exportable) signs; the key never leaves Vault and Vault's audit log records each signature. Submission asks Vault for the key's current version (the `kid`), then signs with that exact version. If Vault can't sign, the study is refused with 503 `signing_unavailable` and nothing is stored.
+- **Checking:** on every poll that acts on a task (running it, registering its result for review, acting on a decision; not cancelling it), the Agent checks the signature against the public keys its hospital configured, then that the signature has not expired (`exp` plus 5 minutes for clocks that differ), then compares every claim with the task it received. A task with no signature, a key it doesn't trust, or a claim that doesn't match is refused at the input checks with `invalid_signature`; a waiting review is withdrawn and nothing is released. A task the Agent can't read (outside the profile, for example a tag repeated in another case) is refused the same way with its own code, at any poll, because its signature can't be checked. The reason is in the Agent's log only.
+- **Expiry:** `exp` is the study version's deadline (`StudyTimeoutMinutes` after submission, fixed at intake). After it the version has ended and the part can't contribute, so a hospital refuses a replay of it (a restored backup, or whoever can answer the hospital's poll) once `exp` plus 5 minutes has passed. Within the deadline, the orchestrator's cancel and permit checks still apply.
+- **Not covered:** whoever controls the orchestrator's server can use its Vault login, so can get any task signed; the hospital's own checks, isolation and its reviewer still stand between such a task and any data leaving. The HDAB approver does not sign by hand (spec §5.5): the orchestrator signs once DAAMS has approved the study (Dev 15 decision 20).
+
+Settings, Submission (`TaskSigning`): `VaultAddress` (none: every study is refused with `signing_unavailable`, logged at startup), `Mount` (`federated-transit`), `KeyName` (`task-signing`), `AuthMethod` (`approle`, or `kubernetes` on the SPMS cluster), `RoleId` or `RoleIdPath`, `SecretId` or `SecretIdPath`, `KubernetesRole`, `TimeoutSeconds` (2). The Vault policy needs only `update` on `federated-transit/sign/task-signing` and `read` on `federated-transit/keys/task-signing`.
+
+Vault requirements for a deployment:
+
+- **The login works only from Submission.** With AppRole, set `secret_id_bound_cidrs` and `token_bound_cidrs` to Submission's address, so a copied secret is useless elsewhere; with Kubernetes auth, bind the role to Submission's service account and namespace. The dev stack binds the AppRole to Submission's fixed address (`dev/federated/README.md`).
+- **Vault's audit log is on** (an audit device), shipped to SPMS's log store, with an alert when the number of signatures is unusual (far above the number of studies DAAMS submits, or at hours it doesn't). A compromised orchestrator signing tasks then gets noticed. The dev stack writes the audit log to Vault's own output.
+- **Only Submission can read the AppRole secret;** hospitals get only the public keys.
+
+Settings, Agent (`TaskSigning`): `TrustedKeys`, a list of `KeyId` and `Pem` (for example `TaskSigning__TrustedKeys__0__KeyId=task-signing:1` and `TaskSigning__TrustedKeys__0__Pem=<PEM public key>`; a key id contains `:`, which settings can't take as a name), and `TrustedKeysPath`, a JSON file mapping key id to PEM (`{"task-signing:1": "-----BEGIN PUBLIC KEY-----…"}`), read at startup. With no key, the Agent logs an error and refuses every task. Only the hospital may set these; the orchestrator must never be able to.
 
 ### Running a code task
 
@@ -753,6 +773,8 @@ TODO: researcher access scoped by study once study_id → project mapping exists
 | `task_already_finished` | API only, 409. `Cancel` for a version that already has an outcome other than `canceled`. |
 | `aggregation_timeout` | A study's outcome: it was ready for aggregation but not pooled within `AggregationTimeoutMinutes` (see "Pooling the results"). |
 | `small_numbers` | A study's outcome: the pooled `n` is below `SmallNumberMinimum`, so nothing is pooled (see "Small numbers in the pooled result"). |
+| `invalid_signature` | A hospital refused the task before running it: its signature (`fed.signature`) is missing, from a key the hospital doesn't trust, or doesn't match the task (phase `rejected_by_input_checks`; see "Task signing"). The details are in the Agent's log. |
+| `signing_unavailable` | Intake only, status 503. The orchestrator could not sign the study's tasks (Vault unreachable or refused); try again later. Nothing is stored. |
 | `permit_missing` | Intake only. DAAMS doesn't know the study's data permit (see "The data permit check"). |
 | `permit_expired` | Intake only. DAAMS reports the study's data permit as expired. |
 | `permit_revoked` | Intake only. DAAMS reports the study's data permit as revoked. |

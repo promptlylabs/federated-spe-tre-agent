@@ -35,7 +35,7 @@ public class TesRoutesTests
     }
 
     private static TaskServiceApiController Tes(ApplicationDbContext db, FakeDaamsPermits? permits = null) =>
-        new(db, new FederatedTaskSettings(), new AgentPollDispatch(), permits ?? new FakeDaamsPermits())
+        new(db, new FederatedTaskSettings(), new AgentPollDispatch(), permits ?? new FakeDaamsPermits(), new FakeTaskSigner())
         {
             ControllerContext = new ControllerContext
             {
@@ -49,7 +49,7 @@ public class TesRoutesTests
 
     /// <summary>The TES controller as a hospital's Agent calls it: its Keycloak client, as GetAgentTre reads it.</summary>
     private static TaskServiceApiController Hospital(ApplicationDbContext db, string tre) =>
-        new(db, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits())
+        new(db, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
         {
             ControllerContext = new ControllerContext
             {
@@ -131,7 +131,7 @@ public class TesRoutesTests
     {
         using var db = NewDb();
         var version = await Submit(db);
-        var human = new TaskServiceApiController(db, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits())
+        var human = new TaskServiceApiController(db, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
         {
             ControllerContext = new ControllerContext
             {

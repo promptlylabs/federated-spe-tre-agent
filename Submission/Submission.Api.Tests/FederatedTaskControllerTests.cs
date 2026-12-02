@@ -50,11 +50,12 @@ namespace Submission.Api.Tests
         };
 
         private static FederatedTaskController ControllerFor(ApplicationDbContext db, string username, FakeResultStore? store = null,
-            FederatedTaskSettings? settings = null, IFederatedTaskDispatch? dispatch = null, FakeDaamsPermits? permits = null)
+            FederatedTaskSettings? settings = null, IFederatedTaskDispatch? dispatch = null, FakeDaamsPermits? permits = null,
+            FakeTaskSigner? signer = null)
         {
             var identity = new ClaimsIdentity([new Claim("preferred_username", username)], "test");
             return new FederatedTaskController(db, store ?? new FakeResultStore(), settings ?? new FederatedTaskSettings(),
-                dispatch ?? new AgentPollDispatch(), permits ?? new FakeDaamsPermits())
+                dispatch ?? new AgentPollDispatch(), permits ?? new FakeDaamsPermits(), signer ?? new FakeTaskSigner())
             {
                 ControllerContext = new ControllerContext
                 {
@@ -70,7 +71,7 @@ namespace Submission.Api.Tests
             ControllerWithClaims(db, null, claims);
 
         private static FederatedTaskController ControllerWithClaims(ApplicationDbContext db, FakeResultStore? store, params Claim[] claims) =>
-            new(db, store ?? new FakeResultStore(), new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits())
+            new(db, store ?? new FakeResultStore(), new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
             {
                 ControllerContext = new ControllerContext
                 {
@@ -161,9 +162,10 @@ namespace Submission.Api.Tests
             {
                 Assert.Equal(part.TreName == "tre-a" ? 1 : 2, part.TreId);
                 Assert.Equal(FederatedTaskPhase.Queued, part.Phase);
-                // The orchestrator's fed.hospitals is the only other difference (Enqueue_tells_each_part_how_many_hospitals_the_study_has).
+                // The orchestrator's fed.hospitals and fed.signature are the only other differences
+                // (Enqueue_tells_each_part_how_many_hospitals_the_study_has, Enqueue_signs_each_hospitals_task).
                 Assert.Equal(version.TesTaskJson.Replace($"\"{sitesKey}\":\"tre-a|tre-b\"", $"\"fed.sites\":\"{part.TreName}\""),
-                    part.TesTaskJson.Replace(",\"fed.hospitals\":\"2\"", ""));
+                    System.Text.RegularExpressions.Regex.Replace(part.TesTaskJson.Replace(",\"fed.hospitals\":\"2\"", ""), ",\"fed.signature\":\"[^\"]*\"", ""));
                 var sitesKeys = JsonConvert.DeserializeObject<TesTask>(part.TesTaskJson)!.Tags!
                     .Where(t => t.Key.Equals("fed.sites", StringComparison.OrdinalIgnoreCase)).ToList();
                 Assert.Equal(new[] { new KeyValuePair<string, string>("fed.sites", part.TreName) }, sitesKeys);
@@ -463,6 +465,43 @@ namespace Submission.Api.Tests
                 Assert.Contains("fed.request_id", AssertError(result, 400, FederatedTaskErrorCodes.InvalidTask).ErrorMessage);
                 Assert.Empty(db.FederatedStudyVersions);
             }
+        }
+
+        // Each hospital's task is signed for that hospital, so its Agent can check it before running anything; a signature the
+        // submitter sent is replaced, never trusted.
+        [Fact]
+        public async Task Enqueue_signs_each_hospitals_task()
+        {
+            using var db = NewDb();
+            var signer = new FakeTaskSigner();
+            var task = CodeTask();
+            task.Tags!["FED.SIGNATURE"] = "forged";
+
+            Assert.IsType<OkObjectResult>(await ControllerFor(db, "dare-admin", signer: signer).Enqueue(task));
+
+            Assert.Equal(2, db.FederatedTasks.Count());
+            foreach (var part in db.FederatedTasks.ToList())
+            {
+                var served = part.ToTesTask();
+                Assert.Equal([FederatedTesProfile.SignatureTag], served.Tags!.Keys.Where(k => k.Contains("signature", StringComparison.OrdinalIgnoreCase)));
+                Assert.Null(TaskSignature.Verify(served, FederatedTesProfile.Parse(served).Spec!, part.TreName, signer.Trusted, DateTimeOffset.UtcNow));
+                // Valid until the version's deadline (plus the 5 minutes for clocks), not after.
+                var deadline = new DateTimeOffset(DateTime.SpecifyKind(part.StudyVersion!.DeadlineAt, DateTimeKind.Utc));
+                Assert.Null(TaskSignature.Verify(served, FederatedTesProfile.Parse(served).Spec!, part.TreName, signer.Trusted, deadline.AddMinutes(4)));
+                Assert.NotNull(TaskSignature.Verify(served, FederatedTesProfile.Parse(served).Spec!, part.TreName, signer.Trusted, deadline.AddMinutes(6)));
+            }
+        }
+
+        [Fact]
+        public async Task Enqueue_refuses_a_study_that_cannot_be_signed()
+        {
+            using var db = NewDb();
+
+            var result = await ControllerFor(db, "dare-admin", signer: new FakeTaskSigner { Fail = true }).Enqueue(CodeTask());
+
+            AssertError(result, 503, FederatedTaskErrorCodes.SigningUnavailable);
+            Assert.Empty(db.FederatedStudyVersions);
+            Assert.Empty(db.FederatedTasks);
         }
 
         [Theory]

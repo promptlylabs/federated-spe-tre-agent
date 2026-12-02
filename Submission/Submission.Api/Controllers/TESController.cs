@@ -44,10 +44,12 @@ namespace Submission.Api.Controllers
         private readonly FederatedTaskSettings _settings;
         private readonly IFederatedTaskDispatch _dispatch;
         private readonly IDaamsPermits _permits;
+        private readonly Services.TaskSigning.ITaskSigner _signer;
 
         public TaskServiceApiController(ApplicationDbContext db, FederatedTaskSettings settings, IFederatedTaskDispatch dispatch,
-            IDaamsPermits permits)
+            IDaamsPermits permits, Services.TaskSigning.ITaskSigner signer)
         {
+            _signer = signer;
             _permits = permits;
             _db = db;
             _settings = settings;
@@ -107,7 +109,7 @@ namespace Submission.Api.Controllers
                     $"this TES service accepts federated studies only (tags {FederatedTesProfile.SitesTag}, {FederatedTesProfile.StudyIdTag}, {FederatedTesProfile.CodeSha256Tag})");
             }
 
-            return await new FederatedStudyIntake(_db, _settings, _dispatch, _permits).SubmitAsync(tesTask, User, HttpContext, cancellationToken);
+            return await new FederatedStudyIntake(_db, _settings, _dispatch, _permits, _signer).SubmitAsync(tesTask, User, HttpContext, cancellationToken);
         }
 
         /// <summary>The service and the federated profile it accepts: what a TES client reads first.</summary>

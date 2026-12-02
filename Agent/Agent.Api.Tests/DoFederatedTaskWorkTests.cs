@@ -36,9 +36,20 @@ public class DoFederatedTaskWorkTests
 
         public List<FederatedTaskResultReport> Reports => Calls.Select(c => c.Report).ToList();
 
+        /// <summary>Signs each task as it is handed out, as the orchestrator does; off to hand out unsigned tasks.</summary>
+        public bool Sign { get; set; } = true;
+
+        /// <summary>Runs on each task after it is signed: a change here is a change the signature doesn't cover.</summary>
+        public Action<TesTask>? AfterSign { get; set; }
+
         public Task<List<TesTask>> GetPendingAsync()
         {
             GetPendingCalls++;
+            foreach (var task in Pending)
+            {
+                if (Sign) TestTaskSigning.Sign(task);
+                AfterSign?.Invoke(task);
+            }
             return Task.FromResult(Pending);
         }
 
@@ -260,7 +271,7 @@ public class DoFederatedTaskWorkTests
     private static DoFederatedTaskWork Work(FakeClient client, IDatasetReader reader, string? treName = "tre-a",
         FakeResultOutputStore? outputs = null, FederatedTaskSettings? settings = null, DateTimeOffset? startedAt = null,
         IFederatedTaskExecution? execution = null, FakeOutputApproval? approval = null, FakeEgressClient? egress = null,
-        FakeCodeScanner? scanner = null, DockerFaultTimes? dockerFaults = null)
+        FakeCodeScanner? scanner = null, DockerFaultTimes? dockerFaults = null, TrustedTaskKeys? keys = null)
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["TreName"] = treName })
@@ -272,7 +283,7 @@ public class DoFederatedTaskWorkTests
             outputs ?? new FakeResultOutputStore(),
             approval ?? new FakeOutputApproval(), egress ?? new FakeEgressClient(), config, clock,
             settings ?? Approving(RunnerImage), new AgentStartTime(startedAt ?? Now.AddDays(-1)),
-            scanner ?? new FakeCodeScanner(), dockerFaults);
+            scanner ?? new FakeCodeScanner(), keys ?? new TrustedTaskKeys(TestTaskSigning.Trusted), dockerFaults);
     }
 
     private static DoFederatedTaskWork Work(FakeClient client, FakeExecution execution, IDatasetReader? reader = null,
@@ -1005,6 +1016,54 @@ public class DoFederatedTaskWorkTests
 
         var r = approval.Registered[T1];
         Assert.Equal(tagged ? ("PERMIT-1", "ana.silva") : (null, null), (r.PermitId, r.Researcher));
+    }
+
+    // The orchestrator signs every task; a task without a valid signature is refused before anything is read or run, and
+    // the reason stays in the Agent's log.
+    [Theory]
+    [InlineData("unsigned")]
+    [InlineData("altered after signing")]
+    [InlineData("no trusted key")]
+    public async Task Unsigned_or_altered_task_is_refused_before_any_data(string what)
+    {
+        var client = OneTask();
+        if (what == "unsigned") client.Sign = false;
+        if (what == "altered after signing") client.AfterSign = t => t.Tags![FederatedTesProfile.PermitIdTag] = "PERMIT-OTHER";
+        var keys = what == "no trusted key" ? new TrustedTaskKeys(new Dictionary<string, System.Security.Cryptography.ECDsa>()) : null;
+
+        await Work(client, new FailingResolveReader(), settings: Approving(RunnerImage), keys: keys).Execute();
+
+        var report = Assert.Single(client.Reports);
+        Assert.Equal(("invalid_signature", TesState.CANCELEDEnum, FederatedRejectedAt.InputChecks),
+            (report.ErrorCode, report.State, report.RejectedAt));
+        Assert.Equal("the task's signature is missing or does not match; it did not run", report.ErrorMessage);
+        Assert.Empty(client.ProgressCalls);
+    }
+
+    // Every poll that acts on a task checks it, not only the run: a result waiting for review is not released for a task
+    // whose signature fails, or that can't be read well enough to check its signature (a tag repeated in another case),
+    // and its review is withdrawn.
+    [Theory]
+    [InlineData("unsigned", "invalid_signature")]
+    [InlineData("a tag repeated in another case", "invalid_task")]
+    public async Task A_result_is_not_released_for_a_task_whose_signature_fails(string what, string code)
+    {
+        var client = OneTask(TesState.RUNNINGEnum);
+        Waiting(client.Pending[0]);
+        if (what == "unsigned") client.Sign = false;
+        else client.AfterSign = t => t.Tags!["FED.SITES"] = t.Tags[FederatedTesProfile.SitesTag];
+        var outputs = Saved();
+        var approval = new FakeOutputApproval { AutoApprove = false }.Preset(T1, PendingReview(ShaOf(outputs.Files[T1])), registered: true);
+        var execution = new FakeExecution(ExecutionResult.InProgress()) { HasRun = true };
+
+        await Work(client, new FindingReader(), outputs: outputs, approval: approval, execution: execution).Execute();
+
+        Assert.Contains(T1, approval.Withdrawn);
+        Assert.Equal(code, Assert.Single(client.Reports).ErrorCode);
+        Assert.Empty(outputs.Released);
+        // Cleaned up as any other end: the run stopped and removed, the saved result deleted.
+        Assert.Contains(T1, execution.Removed);
+        Assert.Empty(outputs.Files);
     }
 
     [Fact]
@@ -2458,21 +2517,6 @@ public class DoFederatedTaskWorkTests
 
             var events = await Logged("no longer approved", () =>
                 Work(client, new FindingReader(), outputs: SavedResult()).Execute());
-
-            Assert.Equal(TesState.COMPLETEEnum, Assert.Single(client.Reports).State);
-            Assert.Empty(events);
-        }
-
-        [Fact]
-        public async Task Execute_saved_result_of_a_task_without_an_image_is_released_without_a_warning()
-        {
-            var client = new FakeClient();
-            var task = PendingTask(T1);
-            task.Executors = null;
-            client.Pending.Add(task);
-
-            var events = await Logged("no longer approved", () =>
-                Work(client, new FindingReader(), outputs: SavedResult(), settings: Approving("other:1")).Execute());
 
             Assert.Equal(TesState.COMPLETEEnum, Assert.Single(client.Reports).State);
             Assert.Empty(events);

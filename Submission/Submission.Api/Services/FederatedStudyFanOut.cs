@@ -26,23 +26,27 @@ namespace Submission.Api.Services
         /// submitted. This is the single place that will split the inputs per hospital later.
         /// The caller sets <see cref="FederatedTask.Operation"/> and <see cref="FederatedTask.Dataset"/> from the parsed spec.
         /// </summary>
-        public static FederatedTask BuildPart(TesTask submitted, FederatedStudyVersion version, Tre tre, string site, int hospitals)
+        public static FederatedTask BuildPart(TesTask submitted, FederatedStudyVersion version, Tre tre, string site, int hospitals,
+            Guid taskId, string signature)
         {
             var copy = JsonConvert.DeserializeObject<TesTask>(JsonConvert.SerializeObject(submitted))!;
             ClearServerOwnedFields(copy);
             // Parse reads the tag case-insensitively but Tags is case-sensitive: drop every spelling, then set the canonical key.
             // fed.hospitals is the orchestrator's: what the submitter sent never reaches a hospital.
             foreach (var key in copy.Tags!.Keys.Where(k => k.Equals(FederatedTesProfile.SitesTag, StringComparison.OrdinalIgnoreCase)
-                         || k.Equals(FederatedTesProfile.HospitalsTag, StringComparison.OrdinalIgnoreCase)).ToList())
+                         || k.Equals(FederatedTesProfile.HospitalsTag, StringComparison.OrdinalIgnoreCase)
+                         || k.Equals(FederatedTesProfile.SignatureTag, StringComparison.OrdinalIgnoreCase)).ToList())
             {
                 copy.Tags.Remove(key);
             }
             copy.Tags[FederatedTesProfile.SitesTag] = site;
             copy.Tags[FederatedTesProfile.HospitalsTag] = hospitals.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            // The orchestrator's signature for this hospital (TaskSignature); one the submitter sent was removed above.
+            copy.Tags[FederatedTesProfile.SignatureTag] = signature;
 
             var part = new FederatedTask
             {
-                TaskId = Guid.NewGuid(),
+                TaskId = taskId,
                 TreId = tre.Id,
                 TreName = site,
                 StudyId = version.StudyId,

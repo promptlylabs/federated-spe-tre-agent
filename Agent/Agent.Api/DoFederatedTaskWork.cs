@@ -37,12 +37,14 @@ namespace Agent.Api
         private readonly FederatedInputChecks _checks;
         private readonly AgentStartTime _startedAt;
         private readonly DockerFaultTimes _dockerFaults;
+        private readonly TrustedTaskKeys _trustedKeys;
 
         public DoFederatedTaskWork(IFederatedTaskClient client, IDatasetReader reader, IFederatedTaskExecution execution,
             IResultOutputStore outputs, IOutputApproval approval, IEgressReviewClient egress, IConfiguration config,
             TimeProvider clock, FederatedTaskSettings settings, AgentStartTime startedAt, ICodeScanner scanner,
-            DockerFaultTimes? dockerFaults = null)
+            TrustedTaskKeys trustedKeys, DockerFaultTimes? dockerFaults = null)
         {
+            _trustedKeys = trustedKeys;
             _dockerFaults = dockerFaults ?? new DockerFaultTimes();
             _client = client;
             _execution = execution;
@@ -162,6 +164,32 @@ namespace Agent.Api
                 return Hold.None;
             }
 
+            // Every poll that acts on a task reads it and checks the orchestrator's signature first: before running it,
+            // registering its result for review or acting on a decision. Only cancelling (above) is exempt, so clean-up is
+            // never blocked. A task for another TRE is not touched. A task that can't be read, or whose signature fails, is
+            // refused: its signature can't be trusted, so nothing it carries is acted on.
+            var prepared = Prepare(task, taskId, treName);
+            if (prepared.Skip) return Hold.None;
+            var refusal = prepared.ErrorReport;
+            if (refusal == null && SignatureProblem(task, prepared.Spec!, treName) is { } problem)
+            {
+                Log.Error("Federated tasks: task {TaskId} refused: {Problem}; it is not run and nothing is released", taskId, problem);
+                refusal = Error(taskId, FederatedTaskErrorCodes.InvalidSignature, "the task's signature is missing or does not match; it did not run");
+            }
+            if (refusal != null)
+            {
+                if (await _approval.GetAsync(storeKey, CancellationToken.None) is { IsPending: true })
+                    await WithdrawPendingReviewAsync(storeKey, SignatureFailedReason);
+                // Cleaned up as any other end, once the refusal is accepted: the run (if one was started) is stopped and
+                // removed, and a saved result is deleted.
+                if (await ReportErrorAsync(refusal, null))
+                {
+                    await _execution.RemoveRunAsync(storeKey, CancellationToken.None);
+                    await _outputs.DeleteAsync(storeKey, CancellationToken.None);
+                }
+                return Hold.None;
+            }
+
             // The rules the task's code was scanned with, for every final report. This poll's checks set them;
             // otherwise they are read from the store once, when a report needs them. A store error throws.
             ScanRecord? scan = null;
@@ -207,14 +235,6 @@ namespace Agent.Api
 
             if (bytes == null)
             {
-                var prepared = Prepare(task, taskId, treName);
-                if (prepared.Skip) return Hold.None;
-                if (prepared.ErrorReport != null)
-                {
-                    await ReportErrorAsync(prepared.ErrorReport, null);
-                    return Hold.None;
-                }
-
                 // A run of researcher code started by an earlier poll passed the input checks and was marked running
                 // then; it is only checked now. Without a run, the task is checked and started.
                 string? fileKey = null;
@@ -571,6 +591,15 @@ namespace Agent.Api
         /// </summary>
         private Task WithdrawPendingReviewAsync(string storeKey, string reason) =>
             _approval.WithdrawAsync(storeKey, reason, CancellationToken.None);
+
+        private const string SignatureFailedReason =
+            "The task from the orchestrator can't be read, or its signature is missing or does not match, so its result is not released. It cannot be decided.";
+
+        /// <summary>Null when the task, read for this TRE, carries the orchestrator's valid signature; otherwise why not, for the log.</summary>
+        private string? SignatureProblem(TesTask task, FederatedTaskSpec spec, string treName) =>
+            _trustedKeys.Keys.Count == 0
+                ? "this Agent trusts no signing key (TaskSigning:TrustedKeys)"
+                : TaskSignature.Verify(task, spec, treName, _trustedKeys.Keys, _clock.GetUtcNow());
 
         private const string ResultChangedReason =
             "The result changed before it was reviewed, so the task has failed. It cannot be decided.";

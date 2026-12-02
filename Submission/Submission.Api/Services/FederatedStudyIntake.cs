@@ -1,3 +1,4 @@
+using System.Text;
 using System.Security.Claims;
 using System.Text.RegularExpressions;
 using FiveSafesTes.Core.Models.FederatedTasks;
@@ -9,6 +10,8 @@ using Newtonsoft.Json;
 using Serilog;
 using Submission.Api.Models;
 using Submission.Api.Repositories.DbContexts;
+
+using Submission.Api.Services.TaskSigning;
 
 namespace Submission.Api.Services
 {
@@ -26,10 +29,12 @@ namespace Submission.Api.Services
         private readonly FederatedTaskSettings _settings;
         private readonly IFederatedTaskDispatch _dispatch;
         private readonly IDaamsPermits _permits;
+        private readonly ITaskSigner _signer;
 
         public FederatedStudyIntake(ApplicationDbContext db, FederatedTaskSettings settings, IFederatedTaskDispatch dispatch,
-            IDaamsPermits permits)
+            IDaamsPermits permits, ITaskSigner signer)
         {
+            _signer = signer;
             _db = db;
             _settings = settings;
             _dispatch = dispatch;
@@ -146,9 +151,30 @@ namespace Submission.Api.Services
                     RequestId = spec.RequestId,
                     DeadlineAt = submittedAt.AddMinutes(_settings.StudyTimeoutMinutes)
                 };
+                // Each hospital's task is signed for that hospital before anything is stored: its Agent refuses a task without
+                // a valid signature. If the signer (Vault) can't sign, the study is refused and nothing is stored.
+                var keyId = await _signer.CurrentKeyIdAsync(cancellationToken);
+                var issuedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                var signatures = new Dictionary<string, (Guid TaskId, string Jws)>();
                 foreach (var site in spec.Sites)
                 {
-                    var part = FederatedStudyFanOut.BuildPart(task, version, tresBySite[site], site, spec.Sites.Count);
+                    var taskId = Guid.NewGuid();
+                    var input = keyId is null ? null
+                        : TaskSignature.SigningInput(keyId, TaskSignature.Claims(task, taskId.ToString(), site, spec, spec.Sites.Count, issuedAt,
+                            new DateTimeOffset(DateTime.SpecifyKind(version.DeadlineAt, DateTimeKind.Utc)).ToUnixTimeSeconds()));
+                    var signature = input is null ? null : await _signer.SignAsync(keyId!, Encoding.ASCII.GetBytes(input), cancellationToken);
+                    if (signature is null)
+                    {
+                        return Error(StatusCodes.Status503ServiceUnavailable, FederatedTaskErrorCodes.SigningUnavailable,
+                            "the study could not be signed; try again later");
+                    }
+                    signatures[site] = (taskId, TaskSignature.Compact(input!, signature));
+                }
+
+                foreach (var site in spec.Sites)
+                {
+                    var part = FederatedStudyFanOut.BuildPart(task, version, tresBySite[site], site, spec.Sites.Count,
+                        signatures[site].TaskId, signatures[site].Jws);
                     part.Operation = spec.Operation;
                     part.Dataset = spec.Dataset;
                     part.Round = spec.Round;

@@ -135,6 +135,11 @@ var federatedTaskSettings = FederatedTaskSettings.FromConfiguration(configuratio
 builder.Services.AddSingleton(federatedTaskSettings);
 builder.Services.AddSingleton(new AgentStartTime(TimeProvider.System.GetUtcNow()));
 builder.Services.AddSingleton<DockerFaultTimes>();
+// The orchestrator's public keys this hospital trusts for task signatures; without one, every task is refused.
+var trustedTaskKeys = TrustedTaskKeys.FromConfiguration(configuration);
+if (trustedTaskKeys.Keys.Count == 0 && !federatedTaskSettings.IsAggregator)
+    Log.Error("Federated tasks: no trusted signing key (TaskSigning:TrustedKeys or TaskSigning:TrustedKeysPath): every task is refused with invalid_signature");
+builder.Services.AddSingleton(trustedTaskKeys);
 // A wrong role would silently run the wrong job: refuse to start.
 if (federatedTaskSettings.RoleProblem() is { } roleProblem && !Microsoft.EntityFrameworkCore.EF.IsDesignTime)
     throw new InvalidOperationException("Federated tasks: " + roleProblem);
