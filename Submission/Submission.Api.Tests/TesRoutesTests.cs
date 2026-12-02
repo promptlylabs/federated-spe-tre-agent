@@ -280,6 +280,22 @@ public class TesRoutesTests
         Assert.Equal("/data", stored.Executors![0].Command[2]);
     }
 
+    // The fan-out matches each hospital's dataset input by the same rule as the profile (trimmed, lowercased), so a name the
+    // profile accepts never fails the fan-out. U+212A (Kelvin sign) lowercases to "k" but differs from it under ordinal
+    // case-insensitive comparison.
+    [Theory]
+    [InlineData(" TRE-K ")]
+    [InlineData("tre-\u212A")]
+    public async Task A_hospital_name_the_profile_accepts_is_matched_by_the_fan_out(string name)
+    {
+        using var db = NewDb();
+        db.Tres.Add(new Tre { Id = 3, Name = "tre-k", AdminUsername = "tre-k-admin", KeycloakClientId = "tre-k-client", About = "", FormData = "" });
+        db.SaveChanges();
+
+        Assert.IsType<OkObjectResult>(await Tes(db).CreateTaskAsync(PerHospitalStudy((name, "ds-k"), ("tre-a", "ds-a")), default));
+        Assert.Equal("/data/ds-k", PartOf(db, "tre-k").Executors![0].Command[2]);
+    }
+
     [Fact]
     public async Task A_one_hospital_study_with_its_own_dataset_is_accepted()
     {

@@ -44,7 +44,8 @@ namespace Submission.Api.Services
             if (datasetId != null)
             {
                 var code = copy.Inputs!.Single(i => i.Path == FederatedTesProfile.CodePath);
-                var own = copy.Inputs!.Single(i => i != code && string.Equals(i.Name?.Trim(), site, StringComparison.OrdinalIgnoreCase));
+                // The same rule the profile matched it by (trimmed, lowercased), so a name it accepted always matches here.
+                var own = copy.Inputs!.Single(i => i != code && i.Name?.Trim().ToLowerInvariant() == site);
                 own.Name = null;
                 copy.Inputs = [code, own];
                 var command = copy.Executors![0].Command;
