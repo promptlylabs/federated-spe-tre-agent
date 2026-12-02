@@ -226,6 +226,18 @@ public class TesRoutesTests
         Assert.Equal(FederatedStudyOutcome.Canceled, db.FederatedStudyVersions.AsNoTracking().Single(v => v.VersionId == mine).Outcome);
     }
 
+    // Intake itself never stores a version without an owner for a non-admin, whichever route calls it.
+    [Fact]
+    public async Task Intake_refuses_a_submitter_without_a_subject_on_any_route()
+    {
+        using var db = NewDb();
+        var intake = new FederatedStudyIntake(db, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            intake.SubmitAsync(Study("study-1"), Submitter(null), new DefaultHttpContext(), default));
+        Assert.Empty(db.FederatedStudyVersions);
+    }
+
     [Fact]
     public async Task The_admin_can_add_a_version_to_a_submitters_study()
     {

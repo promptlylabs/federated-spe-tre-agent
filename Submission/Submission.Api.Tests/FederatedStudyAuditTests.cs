@@ -31,13 +31,13 @@ namespace Submission.Api.Tests
             _db.SaveChanges();
         }
 
-        // "control-admin" is the orchestrator admin, as the study routes' [Authorize] guarantees in production.
-        private static ControllerContext As(string user) => new()
+        // The study routes' callers are orchestrator admins, as their [Authorize] guarantees in production.
+        private static ControllerContext As(string user, bool admin = false) => new()
         {
             HttpContext = new DefaultHttpContext
             {
-                User = new ClaimsPrincipal(new ClaimsIdentity(user == "control-admin"
-                    ? [new Claim("preferred_username", user), new Claim(ClaimTypes.Role, "dare-control-admin")]
+                User = new ClaimsPrincipal(new ClaimsIdentity(admin
+                    ? [new Claim("preferred_username", user), new Claim("sub", user + "-sub"), new Claim(ClaimTypes.Role, "dare-control-admin")]
                     : [new Claim("preferred_username", user)], "test", "preferred_username", ClaimTypes.Role))
             }
         };
@@ -54,7 +54,7 @@ namespace Submission.Api.Tests
         };
 
         private FederatedTaskController Studies(string user = "control-admin") =>
-            new(_db, _store, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner()) { ControllerContext = As(user) };
+            new(_db, _store, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner()) { ControllerContext = As(user, admin: true) };
 
         private FederatedTaskController StudiesAsSubmitter(string sub) =>
             new(_db, _store, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner()) { ControllerContext = AsSubmitter(sub) };

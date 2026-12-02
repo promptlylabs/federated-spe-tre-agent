@@ -44,6 +44,13 @@ namespace Submission.Api.Services
         /// <summary>200 with the version's id (<see cref="TesCreateTaskResponse"/>), or the refusal as a <see cref="FederatedApiError"/>.</summary>
         public async Task<ObjectResult> SubmitAsync(TesTask task, ClaimsPrincipal user, HttpContext http, CancellationToken cancellationToken)
         {
+            // A version is owned by its submitter's Keycloak subject. The routes refuse a non-admin without one first; this keeps
+            // any other caller from storing a version nobody owns.
+            if (!FederatedCallers.IsAdmin(user) && FederatedCallers.SubjectOf(user) == null)
+            {
+                throw new InvalidOperationException("intake was called for a non-admin caller without a subject (sub)");
+            }
+
             var parsed = FederatedTesProfile.Parse(task, _settings.ToIntakeLimits());
             if (!parsed.IsSuccess)
             {

@@ -1002,7 +1002,7 @@ On the dev stack, a fake DAAMS answers for four permits (see `dev/federated/READ
 
 ### DAAMS's client
 
-A confidential client in the Dare-Control realm (on the dev stack, `daams`), with only the service account enabled (no standard flow, no direct grants), whose service account has the realm role `dare-federated-submitter` and nothing else, and an audience mapper (type "Audience", included client audience `Dare-Control-API`, added to the access token). DAAMS keeps the client secret and gets its token with the client-credentials grant from `<keycloak>/realms/Dare-Control/protocol/openid-connect/token`. See "Who can call" under "The TES API".
+A confidential client in the Dare-Control realm (on the dev stack, `daams`), with only the service account enabled (no standard flow, no direct grants), whose service account has the realm role `dare-federated-submitter` and nothing else, and an audience mapper (type "Audience", included client audience `Dare-Control-API`, added to the access token). DAAMS keeps the client secret and gets its token with the client-credentials grant from `<keycloak>/realms/Dare-Control/protocol/openid-connect/token`. Its access token must carry `sub`, which Keycloak adds through the default client scope `basic` (Keycloak 25 and later): if that scope is removed from the client, or lightweight access tokens are turned on, the token has no `sub`, and DAAMS gets 403 on submit and sees no studies. See "Who can call" under "The TES API".
 
 ### Aggregator
 
