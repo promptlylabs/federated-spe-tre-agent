@@ -359,6 +359,20 @@ public class FederatedCodeTaskProfileTests
         Assert.Equal("invalid_dataset_name", FederatedTesProfile.Parse(task).ErrorCode);
     }
 
+    // A task with one dataset and no hospital names is the single-dataset form, whatever its command: a command naming /data
+    // gets the command message, as it always did.
+    [Fact]
+    public void A_single_unnamed_dataset_with_the_data_folder_command_gets_the_command_message()
+    {
+        var task = ValidCodeTask();
+        task.Executors![0].Command = ["run-analysis", "/code/analysis.py", "/data", "/outputs/result.json"];
+
+        var parsed = FederatedTesProfile.Parse(task);
+
+        Assert.Equal(("invalid_task", "executor command must be run-analysis /code/analysis.py /data/<dataset> /outputs/result.json"),
+            (parsed.ErrorCode, parsed.ErrorMessage));
+    }
+
     [Fact]
     public void A_name_on_the_shared_dataset_input_is_ignored()
     {

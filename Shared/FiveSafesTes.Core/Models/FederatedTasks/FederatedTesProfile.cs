@@ -121,7 +121,10 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             var codeInputs = inputs.Where(i => i.Path == CodePath).ToList();
             var code = codeInputs.Count == 1 ? codeInputs[0] : null;
             var dataInputs = inputs.Where(i => i != code).ToList();
-            var perHospital = executor.Command is { Count: 4 } && executor.Command[2] == DataRoot;
+            // The per-hospital form: the command names DataRoot and the dataset inputs name hospitals. One unnamed dataset is the
+            // single-dataset form whatever the command says, so a wrong command there gets the usual command message.
+            var perHospital = executor.Command is { Count: 4 } && executor.Command[2] == DataRoot
+                && (dataInputs.Count > 1 || dataInputs.Any(i => !string.IsNullOrWhiteSpace(i.Name)));
             if (code == null || dataInputs.Count == 0
                 || dataInputs.Any(i => i.Url == null || !i.Url.StartsWith(DatasetUrlScheme, StringComparison.Ordinal))
                 || (!perHospital && dataInputs.Count != 1))

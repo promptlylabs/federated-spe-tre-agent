@@ -26,7 +26,7 @@ namespace Submission.Api.Services
         /// hospital's dataset input, without the name that said whose it is, and its command names that dataset: the hospital
         /// receives an ordinary task with one dataset. Every other byte is as submitted. No signature yet: it is made over this.
         /// </summary>
-        public static TesTask PartTask(TesTask submitted, string site, int hospitals, string? datasetId)
+        public static TesTask HospitalTask(TesTask submitted, string site, int hospitals, string? datasetId)
         {
             var copy = JsonConvert.DeserializeObject<TesTask>(JsonConvert.SerializeObject(submitted))!;
             ClearServerOwnedFields(copy);
@@ -55,20 +55,20 @@ namespace Submission.Api.Services
         }
 
         /// <summary>
-        /// Hospital <paramref name="site"/>'s part of <paramref name="version"/>: its task (<see cref="PartTask"/>) with the
+        /// Hospital <paramref name="site"/>'s part of <paramref name="version"/>: its task (<see cref="HospitalTask"/>) with the
         /// orchestrator's signature for it, queued at the version's submission time. The caller sets
         /// <see cref="FederatedTask.Operation"/>, <see cref="FederatedTask.Dataset"/> and the round.
         /// </summary>
-        public static FederatedTask BuildPart(TesTask partTask, FederatedStudyVersion version, Tre tre, string site, Guid taskId, string signature)
+        public static FederatedTask BuildPart(TesTask hospitalTask, FederatedStudyVersion version, Tre tre, string site, Guid taskId, string signature)
         {
-            partTask.Tags![FederatedTesProfile.SignatureTag] = signature;
+            hospitalTask.Tags![FederatedTesProfile.SignatureTag] = signature;
             var part = new FederatedTask
             {
                 TaskId = taskId,
                 TreId = tre.Id,
                 TreName = site,
                 StudyId = version.StudyId,
-                TesTaskJson = JsonConvert.SerializeObject(partTask),
+                TesTaskJson = JsonConvert.SerializeObject(hospitalTask),
                 SubmittedAt = version.SubmittedAt,
                 StudyVersion = version
             };
