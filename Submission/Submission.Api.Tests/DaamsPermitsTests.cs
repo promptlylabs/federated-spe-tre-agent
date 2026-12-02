@@ -24,6 +24,7 @@ namespace Submission.Api.Tests
         [InlineData("401", DaamsPermitStatus.Unavailable, 1)]
         [InlineData("403", DaamsPermitStatus.Unavailable, 1)]
         [InlineData("400", DaamsPermitStatus.Unavailable, 1)]
+        [InlineData("302", DaamsPermitStatus.Unavailable, 1)]
         [InlineData("500,500,200 active", DaamsPermitStatus.Active, 3)]
         [InlineData("503,503,503", DaamsPermitStatus.Unavailable, 3)]
         [InlineData("timeout,200 active", DaamsPermitStatus.Active, 2)]
