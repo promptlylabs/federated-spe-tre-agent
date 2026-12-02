@@ -6,7 +6,8 @@
     "realm": [
       { "name": "dare-control-admin" },
       { "name": "dare-tre-admin" },
-      { "name": "dare-federated-aggregator" }
+      { "name": "dare-federated-aggregator" },
+      { "name": "dare-federated-submitter" }
     ]
   },
   "clients": [
@@ -94,6 +95,48 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "daams",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "dev-daams-secret",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "aud-dare-control-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "Dare-Control-API",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "daams-b",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "dev-daams-b-secret",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "aud-dare-control-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "Dare-Control-API",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
     }
   ],
   "users": [
@@ -134,6 +177,18 @@
       "enabled": true,
       "serviceAccountClientId": "federated-aggregator",
       "realmRoles": ["dare-federated-aggregator"]
+    },
+    {
+      "username": "service-account-daams",
+      "enabled": true,
+      "serviceAccountClientId": "daams",
+      "realmRoles": ["dare-federated-submitter"]
+    },
+    {
+      "username": "service-account-daams-b",
+      "enabled": true,
+      "serviceAccountClientId": "daams-b",
+      "realmRoles": ["dare-federated-submitter"]
     }
   ]
 }
