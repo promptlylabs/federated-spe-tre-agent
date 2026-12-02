@@ -101,6 +101,12 @@ namespace Submission.Api.Services
                 {
                     var earlier = await _db.FederatedStudyVersions.AsNoTracking()
                         .FirstOrDefaultAsync(x => x.RequestId == requestId, cancellationToken);
+                    if (earlier != null && !FederatedCallers.CanSee(earlier, user))
+                    {
+                        // Another submitter's request id: a conflict, without its version.
+                        return Error(StatusCodes.Status409Conflict, FederatedTaskErrorCodes.RequestIdConflict,
+                            "fed.request_id was already used for a different submission");
+                    }
                     if (earlier != null)
                     {
                         // The whole task as stored (after the server's own fields are cleared): a different dataset, image or
@@ -118,6 +124,17 @@ namespace Submission.Api.Services
                 if (PermitRefusal(permitStatus.Value) is { } refusal)
                 {
                     return refusal;
+                }
+
+                // A submitter adds versions only to its own studies. Before the open-version rule, so a 409 never reveals another
+                // submitter's study.
+                if (!FederatedCallers.IsAdmin(user))
+                {
+                    var subject = FederatedCallers.SubjectOf(user);
+                    if (await _db.FederatedStudyVersions.AnyAsync(x => x.StudyId == spec.StudyId && (x.SubmitterId == null || x.SubmitterId != subject), cancellationToken))
+                    {
+                        return Error(StatusCodes.Status404NotFound, FederatedTaskErrorCodes.StudyNotFound, $"study '{spec.StudyId}' was not found");
+                    }
                 }
 
                 // Only the latest version can block: an older one is either ended or was followed by a newer submission.
@@ -146,6 +163,7 @@ namespace Submission.Api.Services
                     TesTaskJson = tesTaskJson,
                     SubmittedAt = submittedAt,
                     SubmittedBy = user.FindFirst("preferred_username")?.Value,
+                    SubmitterId = FederatedCallers.SubjectOf(user),
                     PermitId = spec.PermitId,
                     RequestedBy = spec.RequestedBy,
                     RequestId = spec.RequestId,

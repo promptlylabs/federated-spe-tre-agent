@@ -94,7 +94,7 @@ namespace Submission.Api.Controllers
 
         /// <summary>Submits a study version. Only federated studies (with fed.* tags) are accepted.</summary>
         [HttpPost]
-        [Authorize(Roles = AdminRole)]
+        [Authorize(Roles = AdminRole + "," + FederatedCallers.SubmitterRole)]
         [Route("/v1/tasks")]
         [ValidateModelState]
         [SwaggerOperation("CreateTask")]
@@ -107,6 +107,12 @@ namespace Submission.Api.Controllers
             {
                 return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask,
                     $"this TES service accepts federated studies only (tags {FederatedTesProfile.SitesTag}, {FederatedTesProfile.StudyIdTag}, {FederatedTesProfile.CodeSha256Tag})");
+            }
+
+            // A submitter is known by its Keycloak subject; a token without one can own nothing.
+            if (!FederatedCallers.IsAdmin(User) && FederatedCallers.SubjectOf(User) == null)
+            {
+                return Forbid();
             }
 
             return await new FederatedStudyIntake(_db, _settings, _dispatch, _permits, _signer).SubmitAsync(tesTask, User, HttpContext, cancellationToken);
