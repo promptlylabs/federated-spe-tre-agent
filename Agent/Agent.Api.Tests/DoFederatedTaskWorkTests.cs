@@ -1041,13 +1041,17 @@ public class DoFederatedTaskWorkTests
     }
 
     // Every poll that acts on a task checks it, not only the run: a result waiting for review is not released for a task
-    // whose signature fails, and its review is withdrawn.
-    [Fact]
-    public async Task A_result_is_not_released_for_a_task_whose_signature_fails()
+    // whose signature fails, or that can't be read well enough to check its signature (a tag repeated in another case),
+    // and its review is withdrawn.
+    [Theory]
+    [InlineData("unsigned", "invalid_signature")]
+    [InlineData("a tag repeated in another case", "invalid_task")]
+    public async Task A_result_is_not_released_for_a_task_whose_signature_fails(string what, string code)
     {
         var client = OneTask(TesState.RUNNINGEnum);
         Waiting(client.Pending[0]);
-        client.Sign = false;
+        if (what == "unsigned") client.Sign = false;
+        else client.AfterSign = t => t.Tags!["FED.SITES"] = t.Tags[FederatedTesProfile.SitesTag];
         var outputs = Saved();
         var approval = new FakeOutputApproval { AutoApprove = false }.Preset(T1, PendingReview(ShaOf(outputs.Files[T1])), registered: true);
         var execution = new FakeExecution(ExecutionResult.InProgress()) { HasRun = true };
@@ -1055,7 +1059,7 @@ public class DoFederatedTaskWorkTests
         await Work(client, new FindingReader(), outputs: outputs, approval: approval, execution: execution).Execute();
 
         Assert.Contains(T1, approval.Withdrawn);
-        Assert.Equal("invalid_signature", Assert.Single(client.Reports).ErrorCode);
+        Assert.Equal(code, Assert.Single(client.Reports).ErrorCode);
         Assert.Empty(outputs.Released);
         // Cleaned up as any other end: the run stopped and removed, the saved result deleted.
         Assert.Contains(T1, execution.Removed);
@@ -2513,21 +2517,6 @@ public class DoFederatedTaskWorkTests
 
             var events = await Logged("no longer approved", () =>
                 Work(client, new FindingReader(), outputs: SavedResult()).Execute());
-
-            Assert.Equal(TesState.COMPLETEEnum, Assert.Single(client.Reports).State);
-            Assert.Empty(events);
-        }
-
-        [Fact]
-        public async Task Execute_saved_result_of_a_task_without_an_image_is_released_without_a_warning()
-        {
-            var client = new FakeClient();
-            var task = PendingTask(T1);
-            task.Executors = null;
-            client.Pending.Add(task);
-
-            var events = await Logged("no longer approved", () =>
-                Work(client, new FindingReader(), outputs: SavedResult(), settings: Approving("other:1")).Execute());
 
             Assert.Equal(TesState.COMPLETEEnum, Assert.Single(client.Reports).State);
             Assert.Empty(events);

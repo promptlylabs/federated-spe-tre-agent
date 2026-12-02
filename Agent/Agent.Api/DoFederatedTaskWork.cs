@@ -164,18 +164,25 @@ namespace Agent.Api
                 return Hold.None;
             }
 
-            // Every poll that acts on a task checks the orchestrator's signature first: before running it, registering its
-            // result for review or acting on a decision. Only cancelling (above) is exempt, so clean-up is never blocked. A
-            // task outside the profile or for another TRE is left to the checks below, as before.
-            if (SignatureProblem(task, treName) is { } problem)
+            // Every poll that acts on a task reads it and checks the orchestrator's signature first: before running it,
+            // registering its result for review or acting on a decision. Only cancelling (above) is exempt, so clean-up is
+            // never blocked. A task for another TRE is not touched. A task that can't be read, or whose signature fails, is
+            // refused: its signature can't be trusted, so nothing it carries is acted on.
+            var prepared = Prepare(task, taskId, treName);
+            if (prepared.Skip) return Hold.None;
+            var refusal = prepared.ErrorReport;
+            if (refusal == null && SignatureProblem(task, prepared.Spec!, treName) is { } problem)
             {
                 Log.Error("Federated tasks: task {TaskId} refused: {Problem}; it is not run and nothing is released", taskId, problem);
+                refusal = Error(taskId, FederatedTaskErrorCodes.InvalidSignature, "the task's signature is missing or does not match; it did not run");
+            }
+            if (refusal != null)
+            {
                 if (await _approval.GetAsync(storeKey, CancellationToken.None) is { IsPending: true })
                     await WithdrawPendingReviewAsync(storeKey, SignatureFailedReason);
                 // Cleaned up as any other end, once the refusal is accepted: the run (if one was started) is stopped and
                 // removed, and a saved result is deleted.
-                if (await ReportErrorAsync(Error(taskId, FederatedTaskErrorCodes.InvalidSignature,
-                        "the task's signature is missing or does not match; it did not run"), null))
+                if (await ReportErrorAsync(refusal, null))
                 {
                     await _execution.RemoveRunAsync(storeKey, CancellationToken.None);
                     await _outputs.DeleteAsync(storeKey, CancellationToken.None);
@@ -228,14 +235,6 @@ namespace Agent.Api
 
             if (bytes == null)
             {
-                var prepared = Prepare(task, taskId, treName);
-                if (prepared.Skip) return Hold.None;
-                if (prepared.ErrorReport != null)
-                {
-                    await ReportErrorAsync(prepared.ErrorReport, null);
-                    return Hold.None;
-                }
-
                 // A run of researcher code started by an earlier poll passed the input checks and was marked running
                 // then; it is only checked now. Without a run, the task is checked and started.
                 string? fileKey = null;
@@ -594,22 +593,13 @@ namespace Agent.Api
             _approval.WithdrawAsync(storeKey, reason, CancellationToken.None);
 
         private const string SignatureFailedReason =
-            "The task's signature from the orchestrator is missing or does not match, so its result is not released. It cannot be decided.";
+            "The task from the orchestrator can't be read, or its signature is missing or does not match, so its result is not released. It cannot be decided.";
 
-        /// <summary>
-        /// Null when the task carries the orchestrator's valid signature for this TRE, or when the task is outside the profile
-        /// or for another TRE (the later checks handle those); otherwise why it fails, for the log.
-        /// </summary>
-        private string? SignatureProblem(TesTask task, string treName)
-        {
-            var parsed = FederatedTesProfile.Parse(task);
-            if (!parsed.IsSuccess || parsed.Spec!.Sites.Count != 1
-                || !string.Equals(parsed.Spec.Sites[0], treName, StringComparison.OrdinalIgnoreCase))
-                return null;
-            return _trustedKeys.Keys.Count == 0
+        /// <summary>Null when the task, read for this TRE, carries the orchestrator's valid signature; otherwise why not, for the log.</summary>
+        private string? SignatureProblem(TesTask task, FederatedTaskSpec spec, string treName) =>
+            _trustedKeys.Keys.Count == 0
                 ? "this Agent trusts no signing key (TaskSigning:TrustedKeys)"
-                : TaskSignature.Verify(task, parsed.Spec, treName, _trustedKeys.Keys, _clock.GetUtcNow());
-        }
+                : TaskSignature.Verify(task, spec, treName, _trustedKeys.Keys, _clock.GetUtcNow());
 
         private const string ResultChangedReason =
             "The result changed before it was reviewed, so the task has failed. It cannot be decided.";

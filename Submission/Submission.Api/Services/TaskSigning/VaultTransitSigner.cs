@@ -43,9 +43,11 @@ namespace Submission.Api.Services.TaskSigning
                 }
                 return $"{_settings.KeyName}:{version}";
             }
-            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException && !ct.IsCancellationRequested)
+            // A login file (service-account token, role or secret id) that can't be read leaves Vault unusable, as an unreachable Vault does.
+            catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException
+                                       || ex is OperationCanceledException && !ct.IsCancellationRequested)
             {
-                Log.Warning("Vault could not be reached to sign a task: {Error}", ex.Message);
+                Log.Warning("Vault could not be reached or logged in to, to sign a task: {Error}", ex.Message);
                 return null;
             }
         }
@@ -87,9 +89,11 @@ namespace Submission.Api.Services.TaskSigning
                 }
                 return bytes;
             }
-            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException && !ct.IsCancellationRequested)
+            // A login file (service-account token, role or secret id) that can't be read leaves Vault unusable, as an unreachable Vault does.
+            catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException
+                                       || ex is OperationCanceledException && !ct.IsCancellationRequested)
             {
-                Log.Warning("Vault could not be reached to sign a task: {Error}", ex.Message);
+                Log.Warning("Vault could not be reached or logged in to, to sign a task: {Error}", ex.Message);
                 return null;
             }
         }

@@ -99,6 +99,7 @@ namespace Submission.Api.Tests
         [InlineData("wrong length")]
         [InlineData("unreachable")]
         [InlineData("not this signer's key")]
+        [InlineData("service-account token unreadable")]
         public async Task A_failure_gives_no_signature(string what)
         {
             var vault = what switch
@@ -113,7 +114,10 @@ namespace Submission.Api.Tests
             };
 
             var keyId = what == "not this signer's key" ? "other-key:1" : "task-signing:1";
-            Assert.Null(await Signer(vault).SignAsync(keyId, Input, CancellationToken.None));
+            var signer = what == "service-account token unreadable"
+                ? new VaultTransitSigner(new HttpClient(vault), Settings(auth: "kubernetes"), () => throw new FileNotFoundException("no token"))
+                : Signer(vault);
+            Assert.Null(await signer.SignAsync(keyId, Input, CancellationToken.None));
         }
 
         [Fact]

@@ -69,7 +69,7 @@ Error codes and messages come from the fixed list in `docs/federated-tasks.md` (
 
 ### Before anything runs
 
-1. The node must check the orchestrator's signature (`fed.signature`, section 4) on every poll that acts on a part, before it reads data, runs code, registers a result for review or acts on a decision, and refuse a part whose signature is missing, from a key it doesn't trust, expired, or doesn't match the part: report `CANCELED` at `input_checks` with `invalid_signature`, and release nothing. Only a part to cancel is handled without the check, so clean-up is never blocked. The node trusts only the public keys its own hospital configured: the orchestrator must never be able to change them.
+1. The node must check the orchestrator's signature (`fed.signature`, section 4) on every poll that acts on a part, before it reads data, runs code, registers a result for review or acts on a decision, and refuse a part whose signature is missing, from a key it doesn't trust, expired, or doesn't match the part: report `CANCELED` at `input_checks` with `invalid_signature`, and release nothing. A part the node can't read well enough to check its signature is refused in the same way, with the reason it can't be read, even when its result is already saved. Only a part to cancel is handled without the check, so clean-up is never blocked. The node trusts only the public keys its own hospital configured: the orchestrator must never be able to change them.
 2. The node must check the part against the profile (section 4), and that the SHA-256 of the code equals `fed.code_sha256`.
 3. The node must run only images on its own allow-list (`image_not_approved` otherwise).
 4. The node must scan the code with its own rules, and refuse code they flag (`unsafe_code`).
