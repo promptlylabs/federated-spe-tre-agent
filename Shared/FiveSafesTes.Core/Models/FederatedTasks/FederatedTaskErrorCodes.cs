@@ -61,5 +61,20 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         /// <summary>No version of the study exists.</summary>
         public const string StudyNotFound = "study_not_found";
+
+        /// <summary>DAAMS doesn't know the study's data permit.</summary>
+        public const string PermitMissing = "permit_missing";
+
+        /// <summary>DAAMS reports the study's data permit as expired.</summary>
+        public const string PermitExpired = "permit_expired";
+
+        /// <summary>DAAMS reports the study's data permit as revoked.</summary>
+        public const string PermitRevoked = "permit_revoked";
+
+        /// <summary>DAAMS reports the study's data permit as active but not started yet (its first day is still to come).</summary>
+        public const string PermitNotStarted = "permit_not_started";
+
+        /// <summary>The data permit could not be checked with DAAMS (unreachable, refused the orchestrator, or answered badly); try again later.</summary>
+        public const string PermitUnavailable = "permit_unavailable";
     }
 }

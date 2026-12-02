@@ -985,6 +985,27 @@ public class DoFederatedTaskWorkTests
         Assert.Equal(hospitals, r.Hospitals);
     }
 
+    // Informational for the reviewer: a task without them still runs and registers. Read through the profile, so a tag
+    // spelled with other case is still shown.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Registration_carries_researcher_and_permit(bool tagged)
+    {
+        var client = OneTask();
+        if (tagged)
+        {
+            client.Pending[0].Tags!["Fed.Permit_Id"] = "PERMIT-1";
+            client.Pending[0].Tags!["fed.requested_by"] = "ana.silva";
+        }
+        var approval = new FakeOutputApproval { AutoApprove = false };
+
+        await Work(client, Reader(), outputs: new FakeResultOutputStore(), approval: approval).Execute();
+
+        var r = approval.Registered[T1];
+        Assert.Equal(tagged ? ("PERMIT-1", "ana.silva") : (null, null), (r.PermitId, r.Researcher));
+    }
+
     [Fact]
     public async Task Canceling_task_with_pending_review_is_withdrawn_deleted_and_reported_canceled()
     {

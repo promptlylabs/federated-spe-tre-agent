@@ -28,6 +28,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>The submitter's preferred_username, from their token at intake.</summary>
         public string? SubmittedBy { get; set; }
 
+        /// <summary>The data permit the version runs under (fed.permit_id), active in DAAMS at intake.</summary>
+        public string? PermitId { get; set; }
+
+        /// <summary>The researcher behind the version (fed.requested_by), as DAAMS sent it.</summary>
+        public string? RequestedBy { get; set; }
+
         /// <summary>The submitter's fed.request_id, when given; unique, so a repeated submission finds this version.</summary>
         public string? RequestId { get; set; }
 

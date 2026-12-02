@@ -116,6 +116,18 @@ if (federatedTaskSettingsProblems.Count > 0 && !Microsoft.EntityFrameworkCore.EF
 builder.Services.AddSingleton(federatedTaskSettings);
 builder.Services.AddSingleton<IFederatedResultStore>(_ => new RustFsFederatedResultStore(federatedResultsStorageSettings));
 builder.Services.AddSingleton<IFederatedTaskDispatch, AgentPollDispatch>();
+// Intake checks each study's data permit with DAAMS. Without an address every study is refused with permit_unavailable,
+// so a missing setting is logged here; startup goes on, as the rest of Submission doesn't need DAAMS.
+var daamsSettings = configuration.GetSection(DaamsSettings.SectionName).Get<DaamsSettings>() ?? new DaamsSettings();
+if (string.IsNullOrWhiteSpace(daamsSettings.BaseUrl) && !Microsoft.EntityFrameworkCore.EF.IsDesignTime)
+{
+    Log.Error("DaamsSettings:BaseUrl is not set: every federated study is refused with permit_unavailable");
+}
+builder.Services.AddSingleton(daamsSettings);
+// Redirects are not followed: the handler would send X-API-Key to wherever DAAMS (or a proxy) points, and a 3xx answer is
+// read as DAAMS being unavailable.
+builder.Services.AddHttpClient<IDaamsPermits, DaamsPermitsClient>(client => client.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
 
 
 var emailSettings = new EmailSettings();

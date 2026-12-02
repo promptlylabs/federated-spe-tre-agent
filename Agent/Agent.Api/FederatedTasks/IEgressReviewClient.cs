@@ -9,7 +9,9 @@ namespace Agent.Api.FederatedTasks
         string ResultContent,
         string ResultSha256,
         string OutputBucket,
-        int? Hospitals = null);
+        int? Hospitals = null,
+        string? Researcher = null,
+        string? PermitId = null);
 
     /// <summary>Registers a federated result with the Data Egress app for review.</summary>
     public interface IEgressReviewClient

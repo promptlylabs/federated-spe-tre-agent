@@ -127,6 +127,9 @@ services:
       FederatedTaskSettings__StudySweepSeconds: "15"
       # A ready study that the aggregator hasn't pooled in 10 minutes fails with aggregation_timeout (an admin can retry).
       FederatedTaskSettings__AggregationTimeoutMinutes: "10"
+      # Intake checks each study's data permit with DAAMS; here the fake below stands in for it.
+      DaamsSettings__BaseUrl: http://fake-daams:8080/api
+      DaamsSettings__ApiKey: dev-daams-key
     ports:
       - "5034:8080"
     depends_on:
@@ -136,6 +139,19 @@ services:
         condition: service_healthy
       rustfs-orchestrator:
         condition: service_started
+      fake-daams:
+        condition: service_started
+
+  # Stands in for DAAMS's permit read API: PERMIT-DEV-ACTIVE, PERMIT-DEV-NOT-STARTED, PERMIT-DEV-EXPIRED and PERMIT-DEV-REVOKED (fake-daams/permits.json).
+  fake-daams:
+    image: python:3.12.7-alpine3.20
+    command: ["python3", "/fake-daams/server.py"]
+    environment:
+      DAAMS_API_KEY: dev-daams-key
+    volumes:
+      - ./fake-daams:/fake-daams:ro
+    ports:
+      - "5040:8080"
 
   agent-api:
     build:

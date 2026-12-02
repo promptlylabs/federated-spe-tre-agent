@@ -27,6 +27,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// the study version it created instead of a second one.
         /// </summary>
         public string? RequestId { get; init; }
+
+        /// <summary>The data permit (<c>fed.permit_id</c>), when given. Intake requires it; at a hospital it is informational.</summary>
+        public string? PermitId { get; init; }
+
+        /// <summary>The researcher (<c>fed.requested_by</c>), when given. Intake requires it; at a hospital it is informational.</summary>
+        public string? RequestedBy { get; init; }
     }
 
     /// <summary>

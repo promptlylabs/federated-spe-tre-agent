@@ -47,6 +47,9 @@ public sealed class StackSettings
 
     /// <summary>A study with both hospitals. other-tre has no Agent on this stack, so its part stays queued.</summary>
     public const string BothHospitals = $"{Tre}|{OtherTre}";
+
+    /// <summary>The fake DAAMS's active permit (dev/federated/fake-daams/permits.json).</summary>
+    public const string ActivePermit = "PERMIT-DEV-ACTIVE";
     public const string Image = "python-runner:1";
 }
 
@@ -175,9 +178,16 @@ public sealed class SubmissionClient
     public Task<EnqueueOutcome> EnqueueCodeAsync(string dataset, string code, string? image = null, string? sites = null, string? studyId = null) =>
         EnqueueBodyAsync(CodeTask(dataset, code, image ?? StackSettings.Image, sites, studyId));
 
-    /// <summary>A new study ID by default, so no test waits for another test's open version.</summary>
-    public static JsonObject FederationTags(string? sites = null, string? studyId = null) =>
-        new() { ["fed.sites"] = sites ?? StackSettings.BothHospitals, ["fed.study_id"] = studyId ?? $"study-{Guid.NewGuid():N}" };
+    /// <summary>
+    /// A new study ID by default, so no test waits for another test's open version. The permit is one the fake DAAMS knows
+    /// (dev/federated/fake-daams/permits.json), active by default.
+    /// </summary>
+    public static JsonObject FederationTags(string? sites = null, string? studyId = null, string permitId = StackSettings.ActivePermit) =>
+        new()
+        {
+            ["fed.sites"] = sites ?? StackSettings.BothHospitals, ["fed.study_id"] = studyId ?? $"study-{Guid.NewGuid():N}",
+            ["fed.permit_id"] = permitId, ["fed.requested_by"] = "researcher"
+        };
 
     /// <summary>The lowercase hex SHA-256 of the code's UTF-8 bytes, as the tag fed.code_sha256 must hold.</summary>
     public static string CodeSha256(string code) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(code)));

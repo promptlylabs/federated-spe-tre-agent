@@ -533,7 +533,10 @@ namespace Agent.Api
                 System.Text.Encoding.UTF8.GetString(bytes),
                 sha,
                 _settings.OutputBucket,
-                hospitals);
+                hospitals,
+                // Informational, from the orchestrator: read through the profile (any case of the tag), never refused.
+                parsed.IsSuccess ? parsed.Spec!.RequestedBy : null,
+                parsed.IsSuccess ? parsed.Spec!.PermitId : null);
         }
 
         /// <summary>Tells Submission the result is waiting for output approval; logs when it is not accepted.</summary>

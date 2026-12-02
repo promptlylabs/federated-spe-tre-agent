@@ -223,4 +223,72 @@ public class FederatedCodeTaskProfileTests
 
         Assert.True(FederatedTesProfile.Parse(task, Limits()).IsSuccess);
     }
+
+    [Theory]
+    [InlineData("PERMIT-2026-000482", "ana.silva", null)]
+    [InlineData(null, null, null)]
+    [InlineData("a/b", "ana", "invalid_task")]
+    [InlineData("../x", "ana", "invalid_task")]
+    [InlineData("..", "ana", "invalid_task")]
+    [InlineData(".", "ana", "invalid_task")]
+    [InlineData("-x", "ana", "invalid_task")]
+    [InlineData("P 1", "ana", "invalid_task")]
+    [InlineData("", "ana", "invalid_task")]
+    [InlineData("pppppppppppppppppppppppppppppppppppppppppppppppppp1", "ana", "invalid_task")]
+    [InlineData("P-1", "", "invalid_task")]
+    [InlineData("P-1", "ana\nx", "invalid_task")]
+    public void Parse_reads_permit_and_researcher_tags(string? permit, string? researcher, string? expectedError)
+    {
+        var task = ValidCodeTask();
+        if (permit != null) task.Tags!["fed.permit_id"] = permit;
+        if (researcher != null) task.Tags!["fed.requested_by"] = researcher;
+
+        var result = FederatedTesProfile.Parse(task, Limits());
+
+        Assert.Equal(expectedError, result.ErrorCode);
+        if (expectedError == null)
+        {
+            Assert.Equal(permit, result.Spec!.PermitId);
+            Assert.Equal(researcher, result.Spec!.RequestedBy);
+        }
+    }
+
+    // Informational at a hospital (no intake limits): a value it can't read is left out, never a reason to refuse the task.
+    [Theory]
+    [InlineData("a/b", "ana")]
+    [InlineData("P-1", "ana\nx")]
+    public void A_hospital_ignores_an_unreadable_permit_or_researcher(string permit, string researcher)
+    {
+        var task = ValidCodeTask();
+        task.Tags!["fed.permit_id"] = permit;
+        task.Tags!["fed.requested_by"] = researcher;
+
+        var result = FederatedTesProfile.Parse(task);
+
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        Assert.Equal(permit == "a/b" ? null : permit, result.Spec!.PermitId);
+        Assert.Equal(researcher.Contains('\n') ? null : researcher, result.Spec!.RequestedBy);
+    }
+
+    [Fact]
+    public void Parse_refuses_a_researcher_over_256_characters()
+    {
+        var task = ValidCodeTask();
+        task.Tags!["fed.permit_id"] = "P-1";
+        task.Tags!["fed.requested_by"] = new string('r', 257);
+
+        Assert.Equal("invalid_task", FederatedTesProfile.Parse(task, Limits()).ErrorCode);
+    }
+
+    [Fact]
+    public void Parse_reads_permit_tags_case_insensitively()
+    {
+        var task = ValidCodeTask();
+        task.Tags!["Fed.Permit_Id"] = "P-1";
+        task.Tags!["FED.REQUESTED_BY"] = "ana";
+
+        var spec = FederatedTesProfile.Parse(task, Limits()).Spec!;
+
+        Assert.Equal(("P-1", "ana"), (spec.PermitId, spec.RequestedBy));
+    }
 }

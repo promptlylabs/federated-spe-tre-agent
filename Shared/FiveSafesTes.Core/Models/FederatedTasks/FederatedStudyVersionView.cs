@@ -44,6 +44,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         [JsonProperty("deadline_at")]
         public DateTime DeadlineAt { get; set; }
 
+        [JsonProperty("permit_id")]
+        public string? PermitId { get; set; }
+
+        [JsonProperty("requested_by")]
+        public string? RequestedBy { get; set; }
+
         [JsonProperty("ready_at")]
         public DateTime? ReadyAt { get; set; }
 

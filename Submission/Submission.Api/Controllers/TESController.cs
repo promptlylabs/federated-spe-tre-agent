@@ -43,9 +43,12 @@ namespace Submission.Api.Controllers
         private readonly ApplicationDbContext _db;
         private readonly FederatedTaskSettings _settings;
         private readonly IFederatedTaskDispatch _dispatch;
+        private readonly IDaamsPermits _permits;
 
-        public TaskServiceApiController(ApplicationDbContext db, FederatedTaskSettings settings, IFederatedTaskDispatch dispatch)
+        public TaskServiceApiController(ApplicationDbContext db, FederatedTaskSettings settings, IFederatedTaskDispatch dispatch,
+            IDaamsPermits permits)
         {
+            _permits = permits;
             _db = db;
             _settings = settings;
             _dispatch = dispatch;
@@ -104,7 +107,7 @@ namespace Submission.Api.Controllers
                     $"this TES service accepts federated studies only (tags {FederatedTesProfile.SitesTag}, {FederatedTesProfile.StudyIdTag}, {FederatedTesProfile.CodeSha256Tag})");
             }
 
-            return await new FederatedStudyIntake(_db, _settings, _dispatch).SubmitAsync(tesTask, User, HttpContext, cancellationToken);
+            return await new FederatedStudyIntake(_db, _settings, _dispatch, _permits).SubmitAsync(tesTask, User, HttpContext, cancellationToken);
         }
 
         /// <summary>The service and the federated profile it accepts: what a TES client reads first.</summary>
@@ -119,8 +122,9 @@ namespace Submission.Api.Controllers
             Name = "SPMS federated TES",
             Type = new TesServiceType(),
             Description = "GA4GH TES 1.1, federated studies only. A task is a study version: required tags " +
-                  $"{FederatedTesProfile.SitesTag} (2 or more hospitals, separated by '|'), {FederatedTesProfile.StudyIdTag} and " +
-                  $"{FederatedTesProfile.CodeSha256Tag}; optional {FederatedTesProfile.RequestIdTag} (makes the submission " +
+                  $"{FederatedTesProfile.SitesTag} (1 or more hospitals, separated by '|'), {FederatedTesProfile.StudyIdTag}, " +
+                  $"{FederatedTesProfile.CodeSha256Tag}, {FederatedTesProfile.PermitIdTag} (an active DAAMS data permit) and " +
+                  $"{FederatedTesProfile.RequestedByTag} (the researcher); optional {FederatedTesProfile.RequestIdTag} (makes the submission " +
                   $"idempotent) and {FederatedTesProfile.RoundTag}. Pooled results only; no task returns a hospital's result. " +
                   "Hospital nodes fetch their parts with ListTasks and their own login. See docs/federated-tasks.md, \"The TES API\", " +
                   "and docs/node-contract.md.",

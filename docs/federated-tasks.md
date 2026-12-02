@@ -448,7 +448,7 @@ A code task runs the researcher's Python file with `run-analysis` in an approved
 | `outputs` | Exactly 1: `path` `/outputs/result.json`, `type` `FILE`, `url` `result://`. TES requires a `url`; any real address is refused, so no runtime can upload the result past output approval. The result goes through output approval at the hospital and back to Submission, as for every task. |
 | `volumes` | Must be null or empty. |
 | `resources` | May be left out. If given, `cpu_cores`, `ram_gb` and `disk_gb` must each be more than 0 and at most `MaxCpuCores`, `MaxRamGb` and `MaxDiskGb`. `zones`, `preemptible` and `backend_parameters` must not be set. |
-| `tags` | `fed.sites` lists the hospitals (TREs) the study version goes to, separated by `\|`, for example `hosp-a\|hosp-b`. Each entry is trimmed and lowercased. No TRE, an empty entry, a TRE named twice or more than 20 TREs is refused (`invalid_task`), and so is the whole submission if any entry is not a registered TRE (see "Studies and versions"). `fed.study_id` must not be empty. Both are at most 1024 characters, the limit for strings in the result document. `fed.code_sha256` is required: the lowercase hex SHA-256 of the code's UTF-8 bytes. It must match the code, so the hash the hospital reviews is the hash of the code that runs. `fed.round` is optional and must be `1`: a study version runs one round of analysis, and later rounds (federated learning) come after the PoC. Without it the round is 1. `fed.request_id` is optional: the submitter's key for this submission, 1 to 128 letters, digits or `. _ : -` (see "The TES API", idempotent submission). `fed.hospitals` is set by the orchestrator on each hospital's part: the number of hospitals in the study, which the hospital's review page shows. A value the submitter sends is replaced. It is informational: nodes don't require or validate it. Tags without the `fed.` prefix are kept and ignored. |
+| `tags` | `fed.sites` lists the hospitals (TREs) the study version goes to, separated by `\|`, for example `hosp-a\|hosp-b`. Each entry is trimmed and lowercased. No TRE, an empty entry, a TRE named twice or more than 20 TREs is refused (`invalid_task`), and so is the whole submission if any entry is not a registered TRE (see "Studies and versions"). `fed.study_id` must not be empty. Both are at most 1024 characters, the limit for strings in the result document. `fed.code_sha256` is required: the lowercase hex SHA-256 of the code's UTF-8 bytes. It must match the code, so the hash the hospital reviews is the hash of the code that runs. `fed.round` is optional and must be `1`: a study version runs one round of analysis, and later rounds (federated learning) come after the PoC. Without it the round is 1. `fed.request_id` is optional: the submitter's key for this submission, 1 to 128 letters, digits or `. _ : -` (see "The TES API", idempotent submission). `fed.permit_id` is the data permit the study runs under, as DAAMS knows it: 1 to 50 letters, digits or `. _ -`, starting with a letter or digit. `fed.requested_by` is the researcher behind the study, as DAAMS knows them: 1 to 256 characters, without control characters. Both are required at intake (missing: `invalid_task`), and intake checks the permit with DAAMS (see "The data permit check"); a hospital's part carries both, and its review page shows them, but nodes don't require them, and a node that can't read one leaves it out. `fed.hospitals` is set by the orchestrator on each hospital's part: the number of hospitals in the study, which the hospital's review page shows. A value the submitter sends is replaced. It is informational: nodes don't require or validate it. Tags without the `fed.` prefix are kept and ignored. |
 | `name`, `description` | Accepted and ignored. |
 
 The dataset name must match `^[a-z0-9][a-z0-9_-]{0,62}$`.
@@ -492,6 +492,49 @@ The researcher never builds a task. The code that is submitted is always `analys
 3. Exit 0: reads `analysis.py`, puts its bytes in the task as the code input, with their SHA-256 as `fed.code_sha256`, and sends the task. Decode the file as UTF-8 without removing a byte-order mark: `code_sha256` is the hash of the file's bytes, BOM included, and intake ignores a BOM. The output's second line is `code_sha256 <hex>`, the hash of the bytes that were checked; DAAMS can compare it with its own hash and stop if the file changed in between. If the first line says `no dry run: the synthetic data could not be used: ...`, the synthetic copy is broken (not the code): the study is still submitted, and DAAMS can tell whoever maintains that data.
 
 Each of the two runs has a 5-minute limit (`--timeout <seconds>` to change it); this assumes DAAMS waits while the researcher watches, which the DAAMS team still has to confirm. Known limit: the check runs in the researcher's SPE, so it is mandatory only because DAAMS runs it. If the researcher edits `analysis.py` between the check and DAAMS reading it, and DAAMS skips the hash comparison, code that was not dry-run is sent. The hospitals check whatever arrives either way, and `fed.code_sha256` always matches the code they run. The hospitals' static scan does not run in the SPE: its rules belong to each hospital, so a hospital can still refuse code that passed here.
+
+#### The task DAAMS submits
+
+DAAMS (Lake Admin) builds one TES task per study version and sends it to `POST /v1/tasks` with its own login. The task is the code task above, with:
+
+- the code: `analysis.py` from the researcher's task folder, one `.py` file, inline as the `/code/analysis.py` input, at most 262,144 bytes (a Five Safes RO-Crate comes later, with the same task shape);
+- `fed.sites`: the hospitals the permit and the study name, separated by `|`;
+- `fed.study_id`: the study, as DAAMS keeps it;
+- `fed.code_sha256`: the SHA-256 of the file's bytes;
+- `fed.permit_id`: the data permit's reference;
+- `fed.requested_by`: the researcher who asked to submit;
+- `fed.request_id` (recommended): DAAMS's key for this submission, so a retry after a timeout never creates a second study.
+
+Besides the profile's own refusals, intake can answer:
+
+| Status | Code | When | What DAAMS shows |
+|---|---|---|---|
+| 400 | `invalid_task` | `fed.permit_id` or `fed.requested_by` missing or malformed | DAAMS built the task wrong |
+| 400 | `permit_missing` | DAAMS doesn't know the permit | "This data permit was not found" |
+| 400 | `permit_expired` | DAAMS reports the permit as expired | "This data permit has expired" |
+| 400 | `permit_revoked` | DAAMS reports the permit as revoked | "This data permit was revoked" |
+| 400 | `permit_not_started` | DAAMS reports the permit as active but not valid yet (its start date is in the future) | "This data permit has not started yet" |
+| 503 | `permit_unavailable` | The permit could not be checked with DAAMS | "Try again later"; nothing was submitted |
+
+Nothing is stored for a refused task, and no hospital receives anything.
+
+#### The data permit check
+
+Intake looks the permit up in DAAMS before it accepts a study, with DAAMS's permit validity endpoint, `GET {DaamsSettings:BaseUrl}/permits/{fed.permit_id}/` (the trailing slash is part of DAAMS's path), and the header `X-API-Key: {DaamsSettings:ApiKey}`. DAAMS's answer is the only judge of validity: the orchestrator compares no dates, so it never disagrees with DAAMS (for example while a renewal is in progress). DAAMS answers a permit past its end date as `expired` even before its daily job marks it so, and moves the end date when the environment is extended.
+
+| DAAMS answers | Intake |
+|---|---|
+| 200, `"state": "active"`, `"valid": true` | accepts the study |
+| 200, `"state": "active"`, `"valid": false` | `permit_not_started` |
+| 200, `"state": "expired"` or `"revoked"` | `permit_expired` or `permit_revoked` |
+| 404 | `permit_missing` |
+| 401 or 403 (a wrong key) | `permit_unavailable` at once; Submission logs a configuration error |
+| a redirect (3xx, never followed, so the key isn't sent elsewhere), another 4xx, a `state` it doesn't know, no `valid`, or a body that isn't JSON | `permit_unavailable` at once |
+| a timeout, a connection error or a 5xx | tried again twice, after 200 ms and 1 s; still failing: `permit_unavailable` |
+
+The whole check, retries included, stays under 5 seconds, so DAAMS's own call to the orchestrator doesn't time out first (DAAMS's client timeout is to be confirmed). A repeated submission (same `fed.request_id`, same task) gets its version back without a new check: the permit was checked when the study was accepted. The study version keeps the permit and the researcher: `permit_id` and `requested_by` on `GetStudy`, `GetStudyVersion` and `GetStudyAudit`, and in the `study_submitted` audit entry.
+
+The endpoint is DAAMS's existing permit validity API (Lake Admin `getPermitValidity`). It answers a `PermitValidity`: `number`, `state` (`active`, `revoked` or `expired`), `valid` (true only when the permit is active and inside its dates), `startDate` and `endDate`. The orchestrator reads only `state` and `valid`. DAAMS answers 404 for a permit that isn't a Portal Inovar Saúde permit; federated studies use the same kind of permit, so this is the same as an unknown permit. The orchestrator needs an API key of its own for this endpoint, not the Portal's. Later checks (that the permit covers the study's hospitals and datasets, and that the researcher is on its team) will also need `datasets` (each with its id and owning hospital) and `team` (usernames). No dates are needed.
 
 What the hash check catches: code changed on the way or in storage without its tag. What it does not catch: someone who can write to Submission's database could change both the code and its tag, because they are stored together. The orchestrator's database is trusted for the PoC. Closing that gap needs a signature made at intake that the Agent can verify, which is not built yet.
 
@@ -648,6 +691,11 @@ TODO: researcher access scoped by study once study_id → project mapping exists
 | `invalid_result` | Submission refused the result file, and the Agent sends it as the code of a follow-up `EXECUTOR_ERROR`; the message names the field. For a code run, the Agent also uses it when `result.json` is not acceptable (message "the run produced a result file the TRE cannot accept"), or when `site_analysis` returned no valid result (message "site_analysis did not return a valid result"). |
 | `result_too_large` | The result file is over 65536 bytes. Set by the Agent's follow-up report after a 400 from Submission. For a code run it is also set when `result.json` is over 65,536 bytes (message "the run produced a result file the TRE cannot accept"), or when the runner reports that the value from `site_analysis` is over 61,440 bytes (message "the result returned by site_analysis is larger than 61,440 bytes"). |
 | `result_not_found` | API only (`GetTaskResult`). The task has no result file. |
+| `permit_missing` | Intake only. DAAMS doesn't know the study's data permit (see "The data permit check"). |
+| `permit_expired` | Intake only. DAAMS reports the study's data permit as expired. |
+| `permit_revoked` | Intake only. DAAMS reports the study's data permit as revoked. |
+| `permit_not_started` | Intake only. DAAMS reports the study's data permit as active but not valid yet. |
+| `permit_unavailable` | Intake only, status 503. The data permit could not be checked with DAAMS; try again later. |
 | `storage_unavailable` | API only. The orchestrator bucket is not reachable. |
 
 ## Site setup
@@ -844,6 +892,18 @@ What a code task may ask for is set in the section `FederatedTaskSettings`:
 These are Submission's settings. The Agent has its own `MaxCpuCores`, `MaxRamGb` and `MaxDiskGb` (see "Buckets and policies"), with their own defaults (the disk maximum is 4 there, 20 here), and reduces a request to them. Keep Submission's maxima at or below the Agent's. The poll response carries the code of every queued code task, up to 256 KiB each.
 
 The resource defaults are placeholders until the hospitals confirm their capacity. The 256 KiB limit on the code is fixed. Submission refuses to start if a maximum, `StudyTimeoutMinutes`, `StudySweepSeconds` or `AggregationTimeoutMinutes` is 0 or less.
+
+### DAAMS permit check settings
+
+The section `DaamsSettings` says where intake checks each study's data permit (see "The data permit check"):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `BaseUrl` | none | DAAMS's API root, including `/api` (for example `https://daams.example/api`); intake adds `/permits/{id}/`. Without it, every study is refused with `permit_unavailable`, and Submission logs that at startup. There is no switch to skip the check. |
+| `ApiKey` | none | The orchestrator's key for that API, sent as `X-API-Key`. Never logged. |
+| `TimeoutSeconds` | `1` | The longest one attempt may take; the whole check stays under 5 seconds. |
+
+On the dev stack, a fake DAAMS answers for four permits (see `dev/federated/README.md`).
 
 ### Aggregator
 

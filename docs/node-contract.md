@@ -41,7 +41,7 @@ Every part follows the federated TES profile (`docs/federated-tasks.md`, "The fe
 - **Executor**: one image, and exactly the command `["run-analysis", "/code/analysis.py", "/data/<dataset>", "/outputs/result.json"]`.
 - **Inputs**: the researcher's code inline at `/code/analysis.py`, and the dataset as `dataset://<name>`, which the node resolves to its own copy.
 - **Output**: `/outputs/result.json` to `result://`.
-- **Tags**: `fed.sites` (this hospital only), `fed.study_id`, `fed.code_sha256`, `fed.hospitals` (the number of hospitals in the study, set by the orchestrator), optional `fed.round` (always 1) and `fed.request_id`. `fed.hospitals` is informational: a node must not refuse a task without it, or with a value it can't read.
+- **Tags**: `fed.sites` (this hospital only), `fed.study_id`, `fed.code_sha256`, `fed.hospitals` (the number of hospitals in the study, set by the orchestrator), optional `fed.round` (always 1) and `fed.request_id`, and `fed.permit_id` (the data permit the study runs under) and `fed.requested_by` (the researcher), as DAAMS sent them. `fed.hospitals`, `fed.permit_id` and `fed.requested_by` are informational: a node must not refuse a task without them, or with a value it can't read. The orchestrator checked the permit with DAAMS before the task reached the node.
 
 ## 5. Reporting
 
@@ -81,7 +81,7 @@ Error codes and messages come from the fixed list in `docs/federated-tasks.md` (
 
 ### Review and release
 
-8. A person at the hospital must approve every result before it leaves the node. The reviewer must see the researcher's code (including `aggregate()`, which combines the result with the other hospitals' results) and the exact result. When `fed.hospitals` is 1, the reviewer must be told that the result is released on its own, without other hospitals' results (after the small-number checks at the orchestrator and the DAAMS review).
+8. A person at the hospital must approve every result before it leaves the node. The reviewer must see the researcher's code (including `aggregate()`, which combines the result with the other hospitals' results) and the exact result. The reviewer should also see the researcher and the data permit (`fed.requested_by`, `fed.permit_id`) when the task carries them. When `fed.hospitals` is 1, the reviewer must be told that the result is released on its own, without other hospitals' results (after the small-number checks at the orchestrator and the DAAMS review).
 9. The node must release only the exact bytes the reviewer approved, and must report a rejection, with the reviewer's reason, as `CANCELED` at `output_approval`.
 10. Nothing is withheld automatically at the node: small numbers are checked after pooling, at the orchestrator (`docs/proposals/small-numbers-at-aggregation.md`). The reviewer is the node's protection against patient-level data in a result.
 
