@@ -163,7 +163,9 @@ namespace Submission.Api.Services
                     TesTaskJson = tesTaskJson,
                     SubmittedAt = submittedAt,
                     SubmittedBy = user.FindFirst("preferred_username")?.Value,
-                    SubmitterId = FederatedCallers.SubjectOf(user),
+                    // A study keeps its owner: a version the admin adds to a submitter's study stays the submitter's, so DAAMS
+                    // never loses a study an operator resubmitted. A new study belongs to whoever submits it.
+                    SubmitterId = latest != null ? latest.SubmitterId : FederatedCallers.SubjectOf(user),
                     PermitId = spec.PermitId,
                     RequestedBy = spec.RequestedBy,
                     RequestId = spec.RequestId,

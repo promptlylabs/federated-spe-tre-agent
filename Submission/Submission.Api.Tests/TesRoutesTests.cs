@@ -235,8 +235,20 @@ public class TesRoutesTests
 
         var second = await SubmitAs(db, Admin(), "study-1");
 
+        // The study stays its submitter's: the admin's version keeps the study's owner, so DAAMS still sees it and can submit again.
         var v = db.FederatedStudyVersions.Single(x => x.VersionId == second);
-        Assert.Equal((2, "admin-sub"), (v.Version, v.SubmitterId));
+        Assert.Equal((2, "sub-a"), (v.Version, v.SubmitterId));
+        Assert.Equal(second.ToString(), (string)Json(await Tes(db, user: Submitter("sub-a")).GetTaskAsync(second.ToString(), "MINIMAL", default))["id"]!);
+        await Tes(db).CancelTask(second.ToString(), default);
+        await SubmitAs(db, Submitter("sub-a"), "study-1");
+    }
+
+    [Fact]
+    public async Task A_new_study_the_admin_submits_is_the_admins()
+    {
+        using var db = NewDb();
+        var id = await SubmitAs(db, Admin(), "admin-study");
+        Assert.Equal("admin-sub", db.FederatedStudyVersions.Single(x => x.VersionId == id).SubmitterId);
     }
 
     // A hospital fetches its work with the standard ListTasks: its own unfinished parts, never another hospital's, never a

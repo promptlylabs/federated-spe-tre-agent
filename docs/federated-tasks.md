@@ -431,7 +431,8 @@ DAAMS, or any GA4GH TES 1.1 client, submits, follows, lists and cancels studies 
 - **Ownership** is recorded at intake as the token's Keycloak subject (`sub`), the account's fixed id, not its username. A version recorded before submitters existed has no owner and is the admin's only.
 - **Another submitter's study is not found:** a version, a hospital's task or a pooled result of another submitter gives 404 (`task_not_found`, or `study_not_found` on `/api/FederatedTask`), never 403, so a caller can't tell it exists. Submitting a new version of a study someone else owns also gives 404 `study_not_found`, checked before the open-version rule. A `fed.request_id` already used by another submitter gives 409 `request_id_conflict`, without the other version's ID.
 - **A token with both roles** is the admin.
-- **Not TES:** fetching the pooled result and halting a study are routes of their own. TES has no call to fetch an output (it writes outputs to a URL the client names) and its cancel takes no body.
+- **A study keeps its owner:** a version the admin adds to a submitter's study stays the submitter's, so the submitter still sees it and can submit the next one.
+- **Not TES:** fetching the pooled result is a route of its own, and so will halting a study be (not built yet). TES has no call to fetch an output (it writes outputs to a URL the client names) and its cancel takes no body.
 - **Authentication** is OAuth 2.0: the submitter gets a token with the client-credentials grant and sends it as a bearer token. The client needs an audience mapper for `Dare-Control-API`, as Submission checks the audience. Setting it up: see "DAAMS's client" under "Setup".
 
 `view` (`MINIMAL`, the default; `BASIC`; `FULL`) works as TES defines it: MINIMAL is `id` and `state` only; BASIC leaves out `inputs[].content` (the code); FULL has everything. Another value: 400. Errors use the federated error body (`error_code`, `error_message`; see "API errors"), except a request ASP.NET cannot read at all (a body that is not a TES task, or a `page_size` that is not a number), which gets ASP.NET's own 400 problem details.
@@ -1028,6 +1029,7 @@ Who can read what:
 
 - Data custodians read the TRE copy in `federated-outputs`, with `federated-outputs-read`. Dataset uploaders cannot.
 - A `dare-control-admin` user reads results through `GetTaskResult`.
+- A submitter (DAAMS's client) reads only the pooled result of its own studies, through `GetStudyResult`. In a study with one hospital, that is the hospital's result as its reviewer released it on its own.
 - Only the Agent service account of a TRE can report, and only for the tasks of that TRE.
 - The Agent uses its existing TRE storage credentials for `federated-outputs`. Submission uses its own service account for `federated-results`.
 
