@@ -519,7 +519,7 @@ namespace Submission.Api.Controllers
         /// The pooled result of a study version, after its SHA-256 is checked against the one recorded when it was stored.
         /// Only ever the pooled file (studies/…): a hospital's own result is never served from here.
         /// </summary>
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = FederatedCallers.AdminRole + "," + FederatedCallers.SubmitterRole)]
         [HttpGet]
         [Route("GetStudyResult")]
         [SwaggerResponse(statusCode: 200, description: "The pooled result (application/json attachment)")]
@@ -533,8 +533,9 @@ namespace Submission.Api.Controllers
                 return StudyNotFound();
             }
 
+            // A submitter gets only its own studies' results; another submitter's study is not found.
             var version = await _DbContext.FederatedStudyVersions.AsNoTracking().FirstOrDefaultAsync(x => x.VersionId == versionId, cancellationToken);
-            if (version == null)
+            if (version == null || !FederatedCallers.CanSee(version, User))
             {
                 return StudyNotFound();
             }

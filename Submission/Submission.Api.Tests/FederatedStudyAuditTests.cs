@@ -31,13 +31,33 @@ namespace Submission.Api.Tests
             _db.SaveChanges();
         }
 
+        // "control-admin" is the orchestrator admin, as the study routes' [Authorize] guarantees in production.
         private static ControllerContext As(string user) => new()
         {
-            HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("preferred_username", user)], "test")) }
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(user == "control-admin"
+                    ? [new Claim("preferred_username", user), new Claim(ClaimTypes.Role, "dare-control-admin")]
+                    : [new Claim("preferred_username", user)], "test", "preferred_username", ClaimTypes.Role))
+            }
+        };
+
+        /// <summary>DAAMS's client: the submitter role and its Keycloak subject.</summary>
+        private static ControllerContext AsSubmitter(string sub) => new()
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(
+                    [new Claim("preferred_username", "service-account-daams"), new Claim("sub", sub), new Claim(ClaimTypes.Role, "dare-federated-submitter")],
+                    "test", "preferred_username", ClaimTypes.Role))
+            }
         };
 
         private FederatedTaskController Studies(string user = "control-admin") =>
             new(_db, _store, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner()) { ControllerContext = As(user) };
+
+        private FederatedTaskController StudiesAsSubmitter(string sub) =>
+            new(_db, _store, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner()) { ControllerContext = AsSubmitter(sub) };
 
         private FederatedAggregationController Aggregation(string user) => new(_db, _store) { ControllerContext = As(user) };
 
@@ -268,11 +288,30 @@ namespace Submission.Api.Tests
         }
 
         [Theory]
-        [InlineData(nameof(FederatedTaskController.GetStudyResult))]
-        [InlineData(nameof(FederatedTaskController.GetStudyAudit))]
-        public void Study_reads_are_for_orchestrator_admins_only(string action)
+        [InlineData(nameof(FederatedTaskController.GetStudyResult), "dare-control-admin,dare-federated-submitter")]
+        [InlineData(nameof(FederatedTaskController.GetStudyAudit), "dare-control-admin")]
+        public void Study_reads_need_these_roles(string action, string roles)
         {
-            Assert.Equal("dare-control-admin", typeof(FederatedTaskController).GetMethod(action)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles);
+            Assert.Equal(roles, typeof(FederatedTaskController).GetMethod(action)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles);
+        }
+
+        // A submitter fetches the pooled result of its own studies only; another submitter's, or one recorded before submitters
+        // were, is not found.
+        [Fact]
+        public async Task A_submitter_gets_its_own_pooled_result_and_not_anothers()
+        {
+            var pooled = Encoding.UTF8.GetBytes("{\"pooled\":true}");
+            var version = Seed(bReleased: true, pooled);
+            version.SubmitterId = "sub-a";
+            _db.SaveChanges();
+
+            var file = Assert.IsType<FileContentResult>(await StudiesAsSubmitter("sub-a").GetStudyResult(version.VersionId.ToString()));
+            Assert.Equal(pooled, file.FileContents);
+            AssertError(await StudiesAsSubmitter("sub-b").GetStudyResult(version.VersionId.ToString()), 404, "study_not_found");
+
+            version.SubmitterId = null;
+            _db.SaveChanges();
+            AssertError(await StudiesAsSubmitter("sub-a").GetStudyResult(version.VersionId.ToString()), 404, "study_not_found");
         }
     }
 }
