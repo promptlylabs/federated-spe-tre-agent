@@ -190,6 +190,18 @@ namespace Submission.Api.Tests
         }
 
         [Fact]
+        public async Task A_version_still_waiting_to_be_pooled_at_its_permits_end_is_canceled()
+        {
+            var versionId = Seed(true, FederatedStudyOutcome.ReadyForAggregation, permitEndsAfterDeadline: 0, FederatedTaskPhase.Released, FederatedTaskPhase.Released);
+            using var db = Open();
+
+            await FederatedStudySweep.SweepOnceAsync(db, Now, 1440, CancellationToken.None);
+
+            var stored = Load(versionId);
+            Assert.Equal((FederatedStudyOutcome.Canceled, "permit_ended"), (stored.Outcome, stored.OutcomeReason));
+        }
+
+        [Fact]
         public async Task Sweep_leaves_a_version_whose_part_moved_meanwhile()
         {
             var versionId = Seed(true, null, FederatedTaskPhase.Released, FederatedTaskPhase.Running);
