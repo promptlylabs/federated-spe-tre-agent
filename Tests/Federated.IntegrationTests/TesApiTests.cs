@@ -110,4 +110,79 @@ public class TesApiTests
 
         Assert.Equal(403, await stack.Submission.TesStatusAsAsync("tre-agent-my-tre", "TreAgent1!", "/v1/tasks?view=FULL"));
     }
+
+    /// <summary>
+    /// DAAMS with its own client and the submitter role, no admin rights: it submits a study for my-tre, follows it to its result
+    /// and fetches it, but can't read the hospital's own result or the audit. A dataset of 12 people, so the n minimum passes.
+    /// </summary>
+    [SkippableFact]
+    public async Task Daams_submits_follows_and_fetches_its_single_hospital_result()
+    {
+        stack.EnsureReady();
+        var dataset = $"daams_{Guid.NewGuid():N}";
+        try
+        {
+            await stack.Storage.PutDatasetFileAsync(dataset, "cohort.csv",
+                "age,sex\n" + string.Concat(Enumerable.Range(0, 12).Select(i => $"{30 + i},{(i % 2 == 0 ? "F" : "M")}\n")));
+            await stack.Storage.PutDatasetFileAsync(dataset, "schema.json",
+                """{"columns": [{"name": "age", "type": "integer"}, {"name": "sex", "type": "string"}]}""");
+
+            var (created, body) = await stack.Daams.TesAsync(HttpMethod.Post, "/v1/tasks",
+                SubmissionClient.CodeTask(dataset, Code.NoAggregate, sites: StackSettings.Tre));
+            Assert.Equal(200, created);
+            var versionId = body!["id"]!.GetValue<string>();
+            var (_, followed) = await stack.Daams.TesAsync(HttpMethod.Get, $"/v1/tasks/{versionId}?view=BASIC");
+            var partId = followed!["logs"]![0]!["metadata"]![$"hospital.{StackSettings.Tre}.task_id"]!.GetValue<string>();
+
+            Assert.Equal("waiting_for_output_approval", (await Await.UntilSettledAsync(stack, partId, Await.PhaseWait)).Phase);
+            await stack.Egress.DecideAsync(partId, approve: true, reason: null);
+            Assert.Equal("result_ready", (await Await.UntilStudyAsync(stack, versionId, s => s.Outcome is "result_ready" or "failed", TimeSpan.FromMinutes(6))).Outcome);
+
+            var (_, ended) = await stack.Daams.TesAsync(HttpMethod.Get, $"/v1/tasks/{versionId}?view=BASIC");
+            var metadata = ended!["logs"]![0]!["metadata"]!;
+            Assert.Equal("result_ready", metadata["outcome"]!.GetValue<string>());
+            var (status, bytes) = await stack.Daams.GetStudyResultAsync(versionId);
+            Assert.Equal(200, status);
+            Assert.Equal(metadata["result_sha256"]!.GetValue<string>(), SubmissionClient.CodeSha256Bytes(bytes!));
+
+            using var hospitalResult = await stack.Daams.SendAsync(HttpMethod.Get, $"/api/FederatedTask/GetTaskResult?id={partId}");
+            Assert.Equal(403, (int)hospitalResult.StatusCode);
+            using var audit = await stack.Daams.SendAsync(HttpMethod.Get, $"/api/FederatedTask/GetStudyAudit?id={versionId}");
+            Assert.Equal(403, (int)audit.StatusCode);
+        }
+        finally
+        {
+            await stack.Storage.DeleteDatasetAsync(dataset);
+        }
+    }
+
+    /// <summary>Two submitters on one orchestrator: each sees and cancels only its own studies; the other's are not found.</summary>
+    [SkippableFact]
+    public async Task Two_submitters_see_only_their_own_studies()
+    {
+        stack.EnsureReady();
+        var (_, a) = await stack.Daams.TesAsync(HttpMethod.Post, "/v1/tasks", SubmissionClient.CodeTask("cohort_2024", Code.CountRows));
+        var (_, b) = await stack.DaamsB.TesAsync(HttpMethod.Post, "/v1/tasks", SubmissionClient.CodeTask("cohort_2024", Code.CountRows));
+        var mine = a!["id"]!.GetValue<string>();
+        var theirs = b!["id"]!.GetValue<string>();
+        try
+        {
+            var (_, listed) = await stack.Daams.TesAsync(HttpMethod.Get, $"/v1/tasks?tag_key=fed.permit_id&tag_value={StackSettings.ActivePermit}&page_size=2000");
+            var ids = listed!["tasks"]!.AsArray().Select(t => t!["id"]!.GetValue<string>()).ToList();
+            Assert.Contains(mine, ids);
+            Assert.DoesNotContain(theirs, ids);
+
+            var (got, error) = await stack.Daams.TesAsync(HttpMethod.Get, $"/v1/tasks/{theirs}");
+            Assert.Equal((404, "task_not_found"), (got, error!["error_code"]!.GetValue<string>()));
+            var (cancelled, _) = await stack.Daams.TesAsync(HttpMethod.Post, $"/v1/tasks/{theirs}:cancel");
+            Assert.Equal(404, cancelled);
+            var (_, still) = await stack.DaamsB.TesAsync(HttpMethod.Get, $"/v1/tasks/{theirs}");
+            Assert.Equal("RUNNING", still!["state"]!.GetValue<string>());
+        }
+        finally
+        {
+            await stack.Daams.TesAsync(HttpMethod.Post, $"/v1/tasks/{mine}:cancel");
+            await stack.DaamsB.TesAsync(HttpMethod.Post, $"/v1/tasks/{theirs}:cancel");
+        }
+    }
 }

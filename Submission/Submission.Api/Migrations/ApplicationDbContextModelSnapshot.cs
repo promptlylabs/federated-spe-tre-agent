@@ -142,6 +142,9 @@ namespace Submission.Api.Migrations
                     b.Property<string>("SubmittedBy")
                         .HasColumnType("text");
 
+                    b.Property<string>("SubmitterId")
+                        .HasColumnType("text");
+
                     b.Property<string>("TesTaskJson")
                         .IsRequired()
                         .HasColumnType("text");

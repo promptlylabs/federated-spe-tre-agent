@@ -30,7 +30,8 @@ namespace Submission.Api.Controllers
         private const string AdminRole = "dare-control-admin";
 
         /// <summary>Reading: an orchestrator admin (study versions) or a hospital's Agent (its own parts only).</summary>
-        private const string ReadRoles = "dare-control-admin,dare-tre-admin";
+        private const string ReadRoles = "dare-control-admin,dare-federated-submitter,dare-tre-admin";
+        private const string WriteRoles = AdminRole + "," + FederatedCallers.SubmitterRole;
         private const int DefaultPageSize = 256;
 
         private static readonly Dictionary<TesView, JsonSerializerSettings> TesJsonSerializerSettings = new()
@@ -58,7 +59,7 @@ namespace Submission.Api.Controllers
 
         /// <summary>Cancels a study version; a hospital's part is cancelled through its version.</summary>
         [HttpPost]
-        [Authorize(Roles = AdminRole)]
+        [Authorize(Roles = WriteRoles)]
         [Route("/v1/tasks/{id}:cancel")]
         [ValidateModelState]
         [SwaggerOperation("CancelTask")]
@@ -73,11 +74,18 @@ namespace Submission.Api.Controllers
                 return TaskNotFound();
             }
 
-            if (!await _db.FederatedStudyVersions.AnyAsync(v => v.VersionId == guid, cancellationToken))
+            // Another submitter's version, or a part of it, is not found: the caller can't tell it exists.
+            var own = await _db.FederatedStudyVersions.AsNoTracking().FirstOrDefaultAsync(v => v.VersionId == guid, cancellationToken);
+            if (own != null && !FederatedCallers.CanSee(own, User))
+            {
+                return TaskNotFound();
+            }
+
+            if (own == null)
             {
                 var part = await _db.FederatedTasks.AsNoTracking().Include(t => t.StudyVersion)
                     .FirstOrDefaultAsync(t => t.TaskId == guid, cancellationToken);
-                return part == null
+                return part == null || !FederatedCallers.CanSee(part.StudyVersion, User)
                     ? TaskNotFound()
                     : Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask,
                         $"task {id} is one hospital's part of study version {part.StudyVersion.VersionId}; cancel the version");
@@ -94,7 +102,7 @@ namespace Submission.Api.Controllers
 
         /// <summary>Submits a study version. Only federated studies (with fed.* tags) are accepted.</summary>
         [HttpPost]
-        [Authorize(Roles = AdminRole)]
+        [Authorize(Roles = WriteRoles)]
         [Route("/v1/tasks")]
         [ValidateModelState]
         [SwaggerOperation("CreateTask")]
@@ -107,6 +115,12 @@ namespace Submission.Api.Controllers
             {
                 return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask,
                     $"this TES service accepts federated studies only (tags {FederatedTesProfile.SitesTag}, {FederatedTesProfile.StudyIdTag}, {FederatedTesProfile.CodeSha256Tag})");
+            }
+
+            // A submitter is known by its Keycloak subject; a token without one can own nothing.
+            if (!FederatedCallers.IsAdmin(User) && FederatedCallers.SubjectOf(User) == null)
+            {
+                return Forbid();
             }
 
             return await new FederatedStudyIntake(_db, _settings, _dispatch, _permits, _signer).SubmitAsync(tesTask, User, HttpContext, cancellationToken);
@@ -157,10 +171,10 @@ namespace Submission.Api.Controllers
             }
 
             // A hospital's Agent reads only its own parts; everything else is not found for it. Any other caller must be an
-            // orchestrator admin: a hospital's human admin (dare-tre-admin, not the Agent's service account) gets nothing. A
-            // token with both roles that resolves to a hospital gets the hospital's view.
+            // orchestrator admin or a submitter: a hospital's human admin (dare-tre-admin, not the Agent's service account) gets
+            // nothing. A token that resolves to a hospital gets the hospital's view, whatever its other roles.
             var hospital = ControllerHelpers.GetAgentTre(User, _db);
-            if (hospital == null && !User.IsInRole(AdminRole))
+            if (hospital == null && !FederatedCallers.IsAdmin(User) && !User.IsInRole(FederatedCallers.SubmitterRole))
             {
                 return Forbid();
             }
@@ -172,16 +186,17 @@ namespace Submission.Api.Controllers
                 return own == null ? TaskNotFound() : TesJson(PartTask(own), viewEnum);
             }
 
+            // An admin reads every version and part; a submitter only its own versions and their parts. Anything else is not found.
             var version = await _db.FederatedStudyVersions.AsNoTracking().Include(v => v.Parts)
                 .FirstOrDefaultAsync(v => v.VersionId == guid, cancellationToken);
             if (version != null)
             {
-                return TesJson(FederatedStudyVersions.ToTesTask(version), viewEnum);
+                return FederatedCallers.CanSee(version, User) ? TesJson(FederatedStudyVersions.ToTesTask(version), viewEnum) : TaskNotFound();
             }
 
-            var part = await _db.FederatedTasks.AsNoTracking().Include(t => t.PhaseChanges)
+            var part = await _db.FederatedTasks.AsNoTracking().Include(t => t.PhaseChanges).Include(t => t.StudyVersion)
                 .FirstOrDefaultAsync(t => t.TaskId == guid, cancellationToken);
-            if (part == null)
+            if (part == null || !FederatedCallers.CanSee(part.StudyVersion, User))
             {
                 return TaskNotFound();
             }
@@ -231,9 +246,10 @@ namespace Submission.Api.Controllers
                 && tagFilters.All(f => t.Tags != null && t.Tags.TryGetValue(f.Key, out var value) && (string.IsNullOrEmpty(f.Value) || value == f.Value));
 
             // A hospital's Agent: its pending parts, most urgent first, as it polls for work (at most 50, one page; the state
-            // and tag filters apply to those). Any other caller must be an orchestrator admin, as in GetTask.
+            // and tag filters apply to those). Any other caller must be an orchestrator admin or a
+            // submitter, as in GetTask.
             var hospital = ControllerHelpers.GetAgentTre(User, _db);
-            if (hospital == null && !User.IsInRole(AdminRole))
+            if (hospital == null && !FederatedCallers.IsAdmin(User) && !User.IsInRole(FederatedCallers.SubmitterRole))
             {
                 return Forbid();
             }
@@ -256,7 +272,8 @@ namespace Submission.Api.Controllers
             // version whose submitter spelled the tag key differently. The permit number matches ignoring case, as DAAMS
             // matches it. Any other tag, and the name, live only in the stored
             // task, so they are applied after reading.
-            var query = _db.FederatedStudyVersions.AsNoTracking().Include(v => v.Parts).AsQueryable();
+            // A submitter lists only its own versions, before any filter or paging, so counts and page tokens cover only those.
+            var query = FederatedCallers.Visible(_db.FederatedStudyVersions.AsNoTracking().Include(v => v.Parts), User);
             var columnFilters = tagFilters.Where(f => IsColumnTag(f.Key)).ToList();
             foreach (var (key, value) in columnFilters)
             {

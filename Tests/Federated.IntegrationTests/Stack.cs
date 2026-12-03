@@ -159,16 +159,26 @@ public sealed class SubmissionClient
 {
     private readonly HttpClient http;
     private readonly Uri baseUri;
-    private readonly TokenSource token;
+    private readonly Func<Task<string>> token;
 
     private readonly Uri keycloak;
 
+    /// <summary>As the orchestrator admin (control-admin).</summary>
     internal SubmissionClient(HttpClient http, StackSettings s)
     {
         this.http = http;
         keycloak = s.Keycloak;
         baseUri = s.Submission;
-        token = new TokenSource(http, s.Keycloak, "Dare-Control", "Dare-Control-API", "dev-dare-control-api-secret", "control-admin", "ControlAdmin1!");
+        token = new TokenSource(http, s.Keycloak, "Dare-Control", "Dare-Control-API", "dev-dare-control-api-secret", "control-admin", "ControlAdmin1!").GetAsync;
+    }
+
+    /// <summary>As a submitter: a client of the Dare-Control realm with the submitter role (client credentials), as DAAMS logs in.</summary>
+    internal SubmissionClient(HttpClient http, StackSettings s, string client, string secret)
+    {
+        this.http = http;
+        keycloak = s.Keycloak;
+        baseUri = s.Submission;
+        token = new ClientTokenSource(http, s.Keycloak, "Dare-Control", client, secret).GetAsync;
     }
 
     /// <summary>
@@ -298,7 +308,7 @@ public sealed class SubmissionClient
     internal async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, HttpContent? content = null)
     {
         var request = new HttpRequestMessage(method, new Uri(baseUri, path)) { Content = content };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await token.GetAsync());
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await token());
         return await http.SendAsync(request);
     }
 
@@ -321,7 +331,7 @@ public sealed class SubmissionClient
         };
         if (!anonymous)
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await token.GetAsync());
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await token());
         }
 
         using var response = await http.SendAsync(request);

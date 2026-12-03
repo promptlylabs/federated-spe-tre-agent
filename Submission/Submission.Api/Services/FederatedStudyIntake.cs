@@ -44,6 +44,13 @@ namespace Submission.Api.Services
         /// <summary>200 with the version's id (<see cref="TesCreateTaskResponse"/>), or the refusal as a <see cref="FederatedApiError"/>.</summary>
         public async Task<ObjectResult> SubmitAsync(TesTask task, ClaimsPrincipal user, HttpContext http, CancellationToken cancellationToken)
         {
+            // A version is owned by its submitter's Keycloak subject. The routes refuse a non-admin without one first; this keeps
+            // any other caller from storing a version nobody owns.
+            if (!FederatedCallers.IsAdmin(user) && FederatedCallers.SubjectOf(user) == null)
+            {
+                throw new InvalidOperationException("intake was called for a non-admin caller without a subject (sub)");
+            }
+
             var parsed = FederatedTesProfile.Parse(task, _settings.ToIntakeLimits());
             if (!parsed.IsSuccess)
             {
@@ -101,6 +108,12 @@ namespace Submission.Api.Services
                 {
                     var earlier = await _db.FederatedStudyVersions.AsNoTracking()
                         .FirstOrDefaultAsync(x => x.RequestId == requestId, cancellationToken);
+                    if (earlier != null && !FederatedCallers.CanSee(earlier, user))
+                    {
+                        // Another submitter's request id: a conflict, without its version.
+                        return Error(StatusCodes.Status409Conflict, FederatedTaskErrorCodes.RequestIdConflict,
+                            "fed.request_id was already used for a different submission");
+                    }
                     if (earlier != null)
                     {
                         // The whole task as stored (after the server's own fields are cleared): a different dataset, image or
@@ -109,6 +122,17 @@ namespace Submission.Api.Services
                             ? new OkObjectResult(new TesCreateTaskResponse { Id = earlier.VersionId.ToString() })
                             : Error(StatusCodes.Status409Conflict, FederatedTaskErrorCodes.RequestIdConflict,
                                 "fed.request_id was already used for a different submission");
+                    }
+                }
+
+                // A submitter adds versions only to its own studies. Before the permit and the open-version rule, so the answer
+                // never depends on DAAMS and a 409 never reveals another submitter's study.
+                if (!FederatedCallers.IsAdmin(user))
+                {
+                    var subject = FederatedCallers.SubjectOf(user);
+                    if (await _db.FederatedStudyVersions.AnyAsync(x => x.StudyId == spec.StudyId && (x.SubmitterId == null || x.SubmitterId != subject), cancellationToken))
+                    {
+                        return Error(StatusCodes.Status404NotFound, FederatedTaskErrorCodes.StudyNotFound, $"study '{spec.StudyId}' was not found");
                     }
                 }
 
@@ -146,6 +170,9 @@ namespace Submission.Api.Services
                     TesTaskJson = tesTaskJson,
                     SubmittedAt = submittedAt,
                     SubmittedBy = user.FindFirst("preferred_username")?.Value,
+                    // A study keeps its owner: a version the admin adds to a submitter's study stays the submitter's, so DAAMS
+                    // never loses a study an operator resubmitted. A new study belongs to whoever submits it.
+                    SubmitterId = latest != null ? latest.SubmitterId : FederatedCallers.SubjectOf(user),
                     PermitId = spec.PermitId,
                     RequestedBy = spec.RequestedBy,
                     RequestId = spec.RequestId,

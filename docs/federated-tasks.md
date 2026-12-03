@@ -44,7 +44,7 @@ A decided version stops blocking at once because a hospital whose Agent is gone 
 
 ## Flow
 
-1. A `dare-control-admin` user calls `POST /v1/tasks` (the standard TES route; see "The TES API") or `POST /api/FederatedTask/Enqueue` with a TES task. Both apply the same rules. Submission validates it against the federated profile and creates a study version with one task per hospital (see "Studies and versions"), each at the phase `queued`. The response is `{ "id": "<versionId>" }`; `GetStudyVersion` gives each hospital's task ID.
+1. DAAMS's client (role `dare-federated-submitter`) or a `dare-control-admin` user calls `POST /v1/tasks` (the standard TES route; see "The TES API"), or an admin calls `POST /api/FederatedTask/Enqueue`, with a TES task. Both apply the same rules. Submission validates it against the federated profile and creates a study version with one task per hospital (see "Studies and versions"), each at the phase `queued`. The response is `{ "id": "<versionId>" }`; `GetStudyVersion` gives each hospital's task ID.
 2. The Agent job `Run Federated Tasks` (`JobSettings:FederatedTaskJobName`) runs every `JobSettings:federatedTaskSchedule` minutes. It calls the standard TES `GET /v1/tasks?view=FULL` with its own login, which lists this hospital's unfinished parts (see "The TES API"). The TRE is taken from the token. The older `GET /api/FederatedTask/GetPendingTasksForTre` returns the same list as a plain array and will be removed.
 3. The Agent checks the task against the profile, then runs the hospital's input checks in this order: the executor image is in `ApprovedImages` (see "Approved images"); the code passes the hospital's code scan (see "Code scan"); the one `.csv` under `dataset/<name>/` is in the dataset bucket; and a `schema.json` is in the same folder. The first failure wins. The scan comes before the dataset, so code the hospital refuses never touches the dataset bucket. It reads no data values yet. If a check fails, or there is no file or more than one, the task is rejected (`rejected_by_input_checks`). If `ApprovedImages` is not set, the task still gets the profile check, but the hospital's checks do not run. The task is not run or reported, and keeps its phase. A `queued` task rejected here never reaches `running`. A resumed `running` task is checked again, so if its dataset was removed in the meantime it is rejected with a `running_at` in its history. If the dataset bucket cannot be listed, the task keeps its phase and is tried again at the next poll, until `DatasetUnreachableGiveUpMinutes` (default 60) have passed since it was queued, or since the Agent started if that is later. A task that waited while the Agent was down, or while `ApprovedImages` was not set, so gets the full time. Each restart of the Agent gives pending tasks the full time again. After that it fails with `SYSTEM_ERROR` and `internal_error`, so a bucket that is wrongly configured or denied does not leave tasks queued for good.
 4. For a `queued` task, the Agent calls `POST /api/FederatedTask/ReportProgress` with the phase `running`. Submission moves the task to `running`. Then the Agent reads the CSV and `schema.json` to stage them for the run. If the bucket fails during the read, or Docker has a fault that may pass by itself (the daemon is down or restarting, a server error, a broken socket or a timeout), the task stays `running` and is resumed at the next poll, with the same `DatasetUnreachableGiveUpMinutes` limit as a failed listing (for a Docker fault, counted from the first fault, so a task that waited long in the queue still gets the whole time). A finished run is kept meanwhile, so its result is collected once Docker is back. A Docker error that waiting can't fix (for example an image that doesn't exist) is reported at once (`internal_error`). The same holds for a Docker fault before the run starts, while the Agent checks whether the task has a run or whether it may start one, so a wrong `DockerEndpoint` ends in `internal_error` instead of leaving the task `queued`.
@@ -155,14 +155,14 @@ Every 4xx from these endpoints has the same JSON body. Its keys are the same as 
 | 400 | `invalid_result` | `ReportResult`: the result file is not valid, or does not match the task. |
 | 400 | `result_too_large` | `ReportResult`: the result file is over 65536 bytes. |
 | 404 | `task_not_found` | No such task. `ReportProgress` and `ReportResult` also return this for a task that belongs to another TRE. |
-| 404 | `study_not_found` | `GetStudy`, `GetStudyVersion` or `Cancel`: no such study, version or version ID. |
+| 404 | `study_not_found` | `GetStudy`, `GetStudyVersion`, `GetStudyResult` or `Cancel`: no such study, version or version ID, or one of another submitter. `Enqueue` and `POST /v1/tasks`: a new version of another submitter's study. |
 | 404 | `result_not_found` | `GetTaskResult`: the task is not `released`. |
 | 409 | `task_already_reported` | `ReportResult` or `ReportProgress` for a task that is already final. When the task is `released`, the body also has `result_sha256` and `result_key`. |
 | 409 | `invalid_transition` | `ReportProgress` asks to go back to an earlier phase. |
 | 409 | `study_version_open` | `Enqueue` for a study whose latest version is still open. The body also has `version_id`, the open version. Cancel it or wait for it to end. |
 | 409 | `task_busy` | `ReportProgress`, `ReportResult` or `Cancel` lost a race with other reports for the same task or version three times in a row; or `Enqueue` lost the version number to other submissions of the same study three times. Nothing was recorded. Send it again. |
 | 409 | `task_canceling` | `ReportResult` or `ReportProgress` for a task the orchestrator is cancelling. Only the cancel confirmation (`ReportProgress` with `canceled`) is accepted. See "Cancelling a study version". |
-| 409 | `task_already_finished` | `Cancel` for a version that already has an outcome other than `canceled`. |
+| 409 | `task_already_finished` | `Cancel` or `POST /v1/tasks/{id}:cancel` for a version that already has an outcome other than `canceled`; `ReportAggregation` for a version no longer `ready_for_aggregation`. |
 | 500 | `internal_error` | `GetTaskResult`: the stored file does not match its SHA-256. The file is not returned. |
 | 503 | `storage_unavailable` | The orchestrator bucket cannot be reached, or `ReportResult` lost a race and could not read the task again. For `ReportResult` the task keeps its phase and the Agent sends the report again at the next poll. |
 
@@ -300,7 +300,7 @@ Stuck or broken pooling. A version that waits longer than `AggregationTimeoutMin
 
 ### Reading a pooled result
 
-`GET /api/FederatedTask/GetStudyResult?id=<versionId>` (`dare-control-admin`) returns the pooled document as the attachment `<versionId>.json`, with `X-Content-Type-Options: nosniff`, after checking its SHA-256 against `result_sha256`, as `GetTaskResult` does for a hospital's result. It serves only a key under `studies/<versionId>/`, checked on every read, so a hospital's own result is never served from here. Errors: 404 `study_not_found`; 404 `result_not_found` for a version with no pooled result (any outcome but `result_ready`) or a file missing from storage; 503 `storage_unavailable`; 500 `internal_error` when the stored file does not match its hash. Delivering the pooled result to researchers is 4.2.
+`GET /api/FederatedTask/GetStudyResult?id=<versionId>` (`dare-control-admin`, or the submitter of the version; see "Who can call") returns the pooled document as the attachment `<versionId>.json`, with `X-Content-Type-Options: nosniff`, after checking its SHA-256 against `result_sha256`, as `GetTaskResult` does for a hospital's result. It serves only a key under `studies/<versionId>/`, checked on every read, so a hospital's own result is never served from here. Errors: 404 `study_not_found`; 404 `result_not_found` for a version with no pooled result (any outcome but `result_ready`) or a file missing from storage; 503 `storage_unavailable`; 500 `internal_error` when the stored file does not match its hash. Delivering the pooled result to researchers is 4.2.
 
 ### Audit trail
 
@@ -414,15 +414,26 @@ Withdrawing. If the saved result changes or disappears while its review is still
 
 ## The TES API
 
-DAAMS, or any GA4GH TES 1.1 client, submits, follows, lists and cancels studies with the standard TES routes. They serve federated studies only: the 5S-TES native tasks are not served (see `docs/5s-tes-fork.md`). Every route except `GET /v1/service-info` needs the role `dare-control-admin`; the two read routes also accept a hospital's Agent (role `dare-tre-admin` and the TRE's own service account), which sees only its own parts; any other `dare-tre-admin` caller, such as a hospital's human admin, gets 403: that is how a node fetches its work (`docs/node-contract.md`). A call without a token gets 401. No route returns result content.
+DAAMS, or any GA4GH TES 1.1 client, submits, follows, lists and cancels studies with the standard TES routes. They serve federated studies only: the 5S-TES native tasks are not served (see `docs/5s-tes-fork.md`). Every route except `GET /v1/service-info` needs the role `dare-control-admin` or `dare-federated-submitter` (see "Who can call" below); the two read routes also accept a hospital's Agent (role `dare-tre-admin` and the TRE's own service account), which sees only its own parts; any other `dare-tre-admin` caller, such as a hospital's human admin, gets 403: that is how a node fetches its work (`docs/node-contract.md`). A call without a token gets 401. No route returns result content.
 
 | Route | What it does |
 |---|---|
 | `GET /v1/service-info` | Anonymous. Names the service ("SPMS federated TES") and, in `description`, the profile: TES 1.1, federated studies only, the required and optional `fed.*` tags. |
 | `POST /v1/tasks` | Submits a study version: the same rules, refusals and audit entry as `Enqueue` (see "Flow" and "The federated TES profile"). Returns `{ "id": "<versionId>" }`. A task without a `fed.sites` tag gets 400 `invalid_task` ("this TES service accepts federated studies only"). Nothing is stored for a refused task. |
 | `GET /v1/tasks/{id}` | A study version by its version ID, as one TES task (below); or one hospital's part by its task ID (a hospital's login: only its own parts), as `GET /api/FederatedTask/GetTask` returns it but without `result_bucket`, `result_key` and `result_sha256`: a small result could be guessed from its hash, and TES clients sit close to the researcher. Unknown: 404 `task_not_found`. |
-| `GET /v1/tasks` | With a hospital's login: that hospital's unfinished parts, most urgent first, at most 50, no paging (how a node fetches its work). With an admin's: study versions, newest first, as TES tasks; for admins only, `name_prefix` filters on the task's name, `page_size` is 1–2047 (default 256) and `page_token` is the `next_page_token` of the previous page. `state`, `tag_key` and `tag_value` filter both (for a hospital, within its 50 parts). Hospital parts are not listed; they are in their version's metadata. |
+| `GET /v1/tasks` | With a hospital's login: that hospital's unfinished parts, most urgent first, at most 50, no paging (how a node fetches its work). With an admin's: study versions, newest first, as TES tasks; with a submitter's, only its own versions. For admins and submitters, `name_prefix` filters on the task's name, `page_size` is 1–2047 (default 256) and `page_token` is the `next_page_token` of the previous page. `state`, `tag_key` and `tag_value` filter both (for a hospital, within its 50 parts). Hospital parts are not listed; they are in their version's metadata. |
 | `POST /v1/tasks/{id}:cancel` | Cancels a study version, as `Cancel` does (see "Cancelling a study version"); answers `{}`. An already finished version: 409 `task_already_finished`. A hospital's task ID: 400 `invalid_task`, naming its version, which is what to cancel. |
+
+#### Who can call
+
+- **The orchestrator admin** (`dare-control-admin`) can call every route and sees every study.
+- **A submitter** (`dare-federated-submitter`; DAAMS's Keycloak client) can submit (`POST /v1/tasks`), read (`GET /v1/tasks/{id}`), list (`GET /v1/tasks`) and cancel (`POST /v1/tasks/{id}:cancel`) its own study versions and their hospitals' tasks, and fetch their pooled result (`GET /api/FederatedTask/GetStudyResult`). Every other route is the admin's: a hospital's own result (`GetTaskResult`), the audit, and the other `/api/FederatedTask` routes.
+- **Ownership** is recorded at intake as the token's Keycloak subject (`sub`), the account's fixed id, not its username. A version recorded before submitters existed has no owner and is the admin's only.
+- **Another submitter's study is not found:** a version, a hospital's task or a pooled result of another submitter gives 404 (`task_not_found`, or `study_not_found` on `/api/FederatedTask`), never 403, so a caller can't tell it exists. Submitting a new version of a study someone else owns also gives 404 `study_not_found`, checked before the permit and the open-version rule, so the answer never depends on DAAMS. A `fed.request_id` already used by another submitter gives 409 `request_id_conflict`, without the other version's ID.
+- **A token with both roles** is the admin.
+- **A study keeps its owner:** a version the admin adds to a submitter's study stays the submitter's, so the submitter still sees it and can submit the next one.
+- **Not TES:** fetching the pooled result is a route of its own, and so will halting a study be (not built yet). TES has no call to fetch an output (it writes outputs to a URL the client names) and its cancel takes no body.
+- **Authentication** is OAuth 2.0: the submitter gets a token with the client-credentials grant and sends it as a bearer token. The client needs an audience mapper for `Dare-Control-API`, as Submission checks the audience. Setting it up: see "DAAMS's client" under "Setup".
 
 `view` (`MINIMAL`, the default; `BASIC`; `FULL`) works as TES defines it: MINIMAL is `id` and `state` only; BASIC leaves out `inputs[].content` (the code); FULL has everything. Another value: 400. Errors use the federated error body (`error_code`, `error_message`; see "API errors"), except a request ASP.NET cannot read at all (a body that is not a TES task, or a `page_size` that is not a number), which gets ASP.NET's own 400 problem details.
 
@@ -564,6 +575,9 @@ Besides the profile's own refusals, intake can answer:
 | 400 | `permit_revoked` | DAAMS reports the permit as revoked | "This data permit was revoked" |
 | 400 | `permit_not_started` | DAAMS reports the permit as active but not valid yet (its start date is in the future) | "This data permit has not started yet" |
 | 503 | `permit_unavailable` | The permit could not be checked with DAAMS | "Try again later"; nothing was submitted |
+| 404 | `study_not_found` | The study belongs to another submitter, or was created before submitters were recorded (checked before the permit) | "This study was not found" |
+| 409 | `study_version_open` | The study's latest version is still open; the body has its `version_id` | "A version of this study is still running" |
+| 409 | `request_id_conflict` | `fed.request_id` was already used for a different submission, by this submitter or another | "This submission was already used for different content" |
 
 Nothing is stored for a refused task, and no hospital receives anything. Every message is written for the researcher and repeats nothing submitted (no hospital names, permit IDs or code); DAAMS knows what it sent. A code DAAMS doesn't know: show a generic reason and the `error_message`.
 
@@ -765,12 +779,12 @@ TODO: researcher access scoped by study once study_id → project mapping exists
 | `result_too_large` | The result file is over 65536 bytes. Set by the Agent's follow-up report after a 400 from Submission. For a code run it is also set when `result.json` is over 65,536 bytes (message "the run produced a result file the TRE cannot accept"), or when the runner reports that the value from `site_analysis` is over 61,440 bytes (message "the result returned by site_analysis is larger than 61,440 bytes"). |
 | `result_not_found` | API only (`GetTaskResult`). The task has no result file. |
 | `task_not_found` | API only, 404. No such task (see "API errors"). |
-| `study_not_found` | API only, 404. No such study, version or version ID. |
+| `study_not_found` | API only, 404. No such study, version or version ID, or one of another submitter (also from intake, for a new version of another submitter's study). |
 | `task_already_reported` | API only, 409. A report for a task that is already final. |
 | `study_version_open` | Intake only, 409. The study's latest version is still open; the body has its `version_id`. |
 | `request_id_conflict` | Intake only, 409. `fed.request_id` was already used for a different submission. |
 | `task_canceling` | API only, 409. A report for a task the orchestrator is cancelling. |
-| `task_already_finished` | API only, 409. `Cancel` for a version that already has an outcome other than `canceled`. |
+| `task_already_finished` | API only, 409. A cancel for a version that already has an outcome other than `canceled`, or an aggregation report for a version no longer `ready_for_aggregation`. |
 | `aggregation_timeout` | A study's outcome: it was ready for aggregation but not pooled within `AggregationTimeoutMinutes` (see "Pooling the results"). |
 | `small_numbers` | A study's outcome: the pooled `n` is below `SmallNumberMinimum`, so nothing is pooled (see "Small numbers in the pooled result"). |
 | `invalid_signature` | A hospital refused the task before running it: its signature (`fed.signature`) is missing, from a key the hospital doesn't trust, or doesn't match the task (phase `rejected_by_input_checks`; see "Task signing"). The details are in the Agent's log. |
@@ -989,6 +1003,10 @@ The section `DaamsSettings` says where intake checks each study's data permit (s
 
 On the dev stack, a fake DAAMS answers for four permits (see `dev/federated/README.md`).
 
+### DAAMS's client
+
+A confidential client in the Dare-Control realm (on the dev stack, `daams`), with only the service account enabled (no standard flow, no direct grants), whose service account has the realm role `dare-federated-submitter` and nothing else, and an audience mapper (type "Audience", included client audience `Dare-Control-API`, added to the access token). DAAMS keeps the client secret and gets its token with the client-credentials grant from `<keycloak>/realms/Dare-Control/protocol/openid-connect/token`. Its access token must carry `sub`, which Keycloak adds through the default client scope `basic` (Keycloak 25 and later): if that scope is removed from the client, or lightweight access tokens are turned on, the token has no `sub`, and DAAMS gets 403 on submit and sees no studies. See "Who can call" under "The TES API".
+
 ### Aggregator
 
 The aggregator is an Agent.Api deployment with `FederatedTaskSettings:Role = Aggregator` (the default is `Hospital`; any other value stops the Agent at startup). It runs on the research side, not at a hospital, and needs:
@@ -1014,6 +1032,7 @@ Who can read what:
 
 - Data custodians read the TRE copy in `federated-outputs`, with `federated-outputs-read`. Dataset uploaders cannot.
 - A `dare-control-admin` user reads results through `GetTaskResult`.
+- A submitter (DAAMS's client) reads only the pooled result of its own studies, through `GetStudyResult`. In a study with one hospital, that is the hospital's result as its reviewer released it on its own.
 - Only the Agent service account of a TRE can report, and only for the tasks of that TRE.
 - The Agent uses its existing TRE storage credentials for `federated-outputs`. Submission uses its own service account for `federated-results`.
 

@@ -53,7 +53,10 @@ namespace Submission.Api.Tests
             FederatedTaskSettings? settings = null, IFederatedTaskDispatch? dispatch = null, FakeDaamsPermits? permits = null,
             FakeTaskSigner? signer = null)
         {
-            var identity = new ClaimsIdentity([new Claim("preferred_username", username)], "test");
+            // "dare-admin" is the orchestrator admin, as the admin routes' [Authorize] guarantees in production.
+            var identity = new ClaimsIdentity(username == "dare-admin"
+                ? [new Claim("preferred_username", username), new Claim("sub", "admin-sub"), new Claim(ClaimTypes.Role, "dare-control-admin")]
+                : [new Claim("preferred_username", username)], "test", "preferred_username", ClaimTypes.Role);
             return new FederatedTaskController(db, store ?? new FakeResultStore(), settings ?? new FederatedTaskSettings(),
                 dispatch ?? new AgentPollDispatch(), permits ?? new FakeDaamsPermits(), signer ?? new FakeTaskSigner())
             {

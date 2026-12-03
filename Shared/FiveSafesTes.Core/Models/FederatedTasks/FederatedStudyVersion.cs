@@ -28,6 +28,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>The submitter's preferred_username, from their token at intake.</summary>
         public string? SubmittedBy { get; set; }
 
+        /// <summary>
+        /// The submitter's Keycloak subject (the token's sub), from their token at intake: who owns the version. A submitter sees
+        /// only its own versions; null (versions from before it was recorded) is the admin's only. SubmittedBy is for display.
+        /// </summary>
+        public string? SubmitterId { get; set; }
+
         /// <summary>The data permit the version runs under (fed.permit_id), active in DAAMS at intake.</summary>
         public string? PermitId { get; set; }
 

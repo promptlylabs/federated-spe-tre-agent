@@ -58,10 +58,20 @@ Keycloak users:
 | `Dare-Control` | client `tre-my-tre` | secret `dev-tre-my-tre-secret` | service account with `dare-tre-admin`: what the Agent uses to call Submission |
 | `Dare-Control` | client `tre-other-tre` | secret `dev-tre-other-tre-secret` | service account with `dare-tre-admin` for `other-tre`, which has no Agent: the integration tests use it to release `other-tre`'s result, so a study pools two hospitals before a second Agent exists (ANZE-6145) |
 | `Dare-Control` | client `federated-aggregator` | secret `dev-federated-aggregator-secret` | service account with `dare-federated-aggregator`: what the aggregator uses to call Submission |
+| `Dare-Control` | client `daams` | secret `dev-daams-secret` | service account with `dare-federated-submitter`: DAAMS's login. Submits, follows, cancels and fetches the pooled result of its own studies only |
+| `Dare-Control` | client `daams-b` | secret `dev-daams-b-secret` | a second submitter, for the integration test that keeps two submitters apart |
 | `tre-test` | `uploader` | `uploader123` | group `dataset-upload`: RustFS console upload |
 | `tre-test` | `egress-app` | `EgressApp1!` | `data-egress-admin`: the Egress app's login to the Agent, to send decisions (client `Dare-TRE-API`, secret `dev-dare-tre-api-secret`) |
 | `Data-Egress` | `reviewer` | `Reviewer1!` | `data-egress-admin`: reviews results in the Egress app |
 | `Data-Egress` | client `tre-agent` | secret `dev-tre-agent-egress-secret` | service account with `dare-tre-admin`: what the Agent uses to register results |
+
+To call the TES API as DAAMS does:
+
+```sh
+TOKEN=$(curl -s -d grant_type=client_credentials -d client_id=daams -d client_secret=dev-daams-secret \
+  http://localhost:8180/realms/Dare-Control/protocol/openid-connect/token | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+curl -s -H "Authorization: Bearer $TOKEN" 'http://localhost:5034/v1/tasks?view=BASIC'
+```
 
 The Egress app's clients in `Data-Egress` are `Data-Egress-API` (secret `dev-data-egress-api-secret`, password grant, used by `task.sh`) and `Data-Egress-UI` (secret `dev-data-egress-ui-secret`). Emails to reviewers are switched off.
 

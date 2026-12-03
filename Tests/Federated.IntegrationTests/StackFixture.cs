@@ -25,6 +25,8 @@ public sealed class StackFixture : IAsyncLifetime
     public StackFixture()
     {
         Submission = new SubmissionClient(http, settings);
+        Daams = new SubmissionClient(http, settings, "daams", "dev-daams-secret");
+        DaamsB = new SubmissionClient(http, settings, "daams-b", "dev-daams-b-secret");
         Egress = new EgressClient(http, settings);
         Agent = new AgentPoll(settings);
         Storage = new TreStorage(settings);
@@ -38,6 +40,9 @@ public sealed class StackFixture : IAsyncLifetime
     public string? UnavailableReason { get; private set; }
     public string? Problem { get; private set; }
     public SubmissionClient Submission { get; }
+    /// <summary>DAAMS's client (role dare-federated-submitter), and a second submitter for the tests that keep two apart.</summary>
+    public SubmissionClient Daams { get; }
+    public SubmissionClient DaamsB { get; }
     public EgressClient Egress { get; }
     public AgentPoll Agent { get; }
     public TreStorage Storage { get; }

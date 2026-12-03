@@ -34,18 +34,31 @@ public class TesRoutesTests
         return db;
     }
 
-    private static TaskServiceApiController Tes(ApplicationDbContext db, FakeDaamsPermits? permits = null) =>
+    private static TaskServiceApiController Tes(ApplicationDbContext db, FakeDaamsPermits? permits = null, ClaimsPrincipal? user = null) =>
         new(db, new FederatedTaskSettings(), new AgentPollDispatch(), permits ?? new FakeDaamsPermits(), new FakeTaskSigner())
         {
-            ControllerContext = new ControllerContext
-            {
-                HttpContext = new DefaultHttpContext
-                {
-                    User = new ClaimsPrincipal(new ClaimsIdentity(
-                        [new Claim("preferred_username", "daams"), new Claim(ClaimTypes.Role, "dare-control-admin")], "test", "preferred_username", ClaimTypes.Role))
-                }
-            }
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = user ?? Admin() } }
         };
+
+    private static ClaimsPrincipal Caller(IEnumerable<Claim> claims) =>
+        new(new ClaimsIdentity(claims, "test", "preferred_username", ClaimTypes.Role));
+
+    private static ClaimsPrincipal Admin(bool alsoSubmitter = false) =>
+        Caller(new[] { new Claim("sub", "admin-sub"), new Claim("preferred_username", "control-admin"), new Claim(ClaimTypes.Role, "dare-control-admin") }
+            .Concat(alsoSubmitter ? [new Claim(ClaimTypes.Role, "dare-federated-submitter")] : []));
+
+    /// <summary>DAAMS's client: the submitter role, its Keycloak subject as "sub" or, as ASP.NET maps it by default, NameIdentifier.</summary>
+    private static ClaimsPrincipal Submitter(string? sub, bool mapped = false) =>
+        Caller(new[] { new Claim("preferred_username", "service-account-daams"), new Claim(ClaimTypes.Role, "dare-federated-submitter") }
+            .Concat(sub == null ? [] : [new Claim(mapped ? ClaimTypes.NameIdentifier : "sub", sub)]));
+
+    private static async Task<Guid> SubmitAs(ApplicationDbContext db, ClaimsPrincipal user, string studyId, string? requestId = null)
+    {
+        var task = Study(studyId);
+        if (requestId != null) task.Tags!["fed.request_id"] = requestId;
+        var result = await Tes(db, user: user).CreateTaskAsync(task, default);
+        return Guid.Parse(Assert.IsType<TesCreateTaskResponse>(Assert.IsType<OkObjectResult>(result).Value).Id);
+    }
 
     /// <summary>The TES controller as a hospital's Agent calls it: its Keycloak client, as GetAgentTre reads it.</summary>
     private static TaskServiceApiController Hospital(ApplicationDbContext db, string tre) =>
@@ -102,9 +115,155 @@ public class TesRoutesTests
             }
             else
             {
-                Assert.Equal(reads.Contains(action.Name) ? "dare-control-admin,dare-tre-admin" : "dare-control-admin", roles);
+                Assert.Equal(reads.Contains(action.Name)
+                    ? "dare-control-admin,dare-federated-submitter,dare-tre-admin"
+                    : "dare-control-admin,dare-federated-submitter", roles);
             }
         }
+    }
+
+    // The orchestrator records who submitted each study version by the token's subject, never by its display name, and keeps a
+    // submitter to its own studies. The admin may act on any study.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_submitter_submits_and_is_recorded_by_its_subject(bool mapped)
+    {
+        using var db = NewDb();
+        var id = await SubmitAs(db, Submitter("sub-a", mapped), "study-1");
+
+        var v = db.FederatedStudyVersions.Single(x => x.VersionId == id);
+        Assert.Equal(("sub-a", "service-account-daams"), (v.SubmitterId, v.SubmittedBy));
+    }
+
+    [Fact]
+    public async Task A_study_owned_by_another_submitter_is_not_found_even_while_open()
+    {
+        using var db = NewDb();
+        await SubmitAs(db, Submitter("sub-a"), "study-1");
+
+        // Refused before DAAMS is asked: the same answer whatever the permit or DAAMS's health.
+        var permits = new FakeDaamsPermits(DaamsPermitStatus.Revoked);
+        AssertError(await Tes(db, permits, Submitter("sub-b")).CreateTaskAsync(Study("study-1"), default), 404, "study_not_found");
+        Assert.Empty(permits.Lookups);
+        Assert.Single(db.FederatedStudyVersions);
+    }
+
+    [Fact]
+    public async Task A_request_id_used_by_another_submitter_is_a_conflict_without_its_version()
+    {
+        using var db = NewDb();
+        await SubmitAs(db, Submitter("sub-a"), "study-1", requestId: "r1");
+        var task = Study("study-1");
+        task.Tags!["fed.request_id"] = "r1";
+
+        var result = await Tes(db, user: Submitter("sub-b")).CreateTaskAsync(task, default);
+
+        AssertError(result, 409, "request_id_conflict");
+        Assert.Null(((FederatedApiError)((ObjectResult)result).Value!).VersionId);
+    }
+
+    [Fact]
+    public async Task A_submitter_without_a_subject_is_refused_and_nothing_is_stored()
+    {
+        using var db = NewDb();
+
+        Assert.IsType<ForbidResult>(await Tes(db, user: Submitter(null)).CreateTaskAsync(Study("study-1"), default));
+        Assert.Empty(db.FederatedStudyVersions);
+    }
+
+    [Fact]
+    public async Task A_submitter_reads_its_own_version_and_its_parts_only()
+    {
+        using var db = NewDb();
+        var mine = await SubmitAs(db, Submitter("sub-a"), "study-a");
+        var theirs = await SubmitAs(db, Submitter("sub-b"), "study-b");
+        var myPart = db.FederatedTasks.First(t => t.StudyVersion.VersionId == mine).TaskId;
+        var theirPart = db.FederatedTasks.First(t => t.StudyVersion.VersionId == theirs).TaskId;
+        var a = Tes(db, user: Submitter("sub-a"));
+
+        Assert.Equal(mine.ToString(), (string)Json(await a.GetTaskAsync(mine.ToString(), "MINIMAL", default))["id"]!);
+        Assert.Equal(myPart.ToString(), (string)Json(await a.GetTaskAsync(myPart.ToString(), "MINIMAL", default))["id"]!);
+        AssertError(await a.GetTaskAsync(theirs.ToString(), "MINIMAL", default), 404, "task_not_found");
+        AssertError(await a.GetTaskAsync(theirPart.ToString(), "MINIMAL", default), 404, "task_not_found");
+    }
+
+    [Fact]
+    public async Task A_submitter_lists_only_its_own_versions_and_pages_over_them()
+    {
+        using var db = NewDb();
+        foreach (var s in new[] { "a1", "a2", "a3" }) await SubmitAs(db, Submitter("sub-a"), s);
+        foreach (var s in new[] { "b1", "b2" }) await SubmitAs(db, Submitter("sub-b"), s);
+        await SubmitAs(db, Admin(), "admin-1");
+        var legacy = await SubmitAs(db, Admin(), "legacy-1");
+        db.FederatedStudyVersions.Single(v => v.VersionId == legacy).SubmitterId = null;
+        db.SaveChanges();
+        var a = Tes(db, user: Submitter("sub-a"));
+
+        var first = Json(await a.ListTasks(null, 2, null, "MINIMAL", default));
+        var second = Json(await a.ListTasks(null, 2, (string)first["next_page_token"]!, "MINIMAL", default));
+
+        Assert.Equal(2, first["tasks"]!.Count());
+        Assert.Single(second["tasks"]!);
+        Assert.Null((string?)second["next_page_token"]);
+        var mine = db.FederatedStudyVersions.Where(v => v.SubmitterId == "sub-a").Select(v => v.VersionId.ToString()).ToHashSet();
+        Assert.All(first["tasks"]!.Concat(second["tasks"]!), t => Assert.Contains((string)t["id"]!, mine));
+        Assert.Equal(7, Json(await Tes(db).ListTasks(null, null, null, "MINIMAL", default))["tasks"]!.Count());
+        Assert.Equal(7, Json(await Tes(db, user: Admin(alsoSubmitter: true)).ListTasks(null, null, null, "MINIMAL", default))["tasks"]!.Count());
+    }
+
+    [Fact]
+    public async Task A_submitter_cancels_its_own_version_but_not_anothers()
+    {
+        using var db = NewDb();
+        var mine = await SubmitAs(db, Submitter("sub-a"), "study-a");
+        var theirs = await SubmitAs(db, Submitter("sub-b"), "study-b");
+        var theirPart = db.FederatedTasks.First(t => t.StudyVersion.VersionId == theirs).TaskId;
+        var a = Tes(db, user: Submitter("sub-a"));
+
+        AssertError(await a.CancelTask(theirs.ToString(), default), 404, "task_not_found");
+        AssertError(await a.CancelTask(theirPart.ToString(), default), 404, "task_not_found");
+        Assert.Null(db.FederatedStudyVersions.AsNoTracking().Single(v => v.VersionId == theirs).Outcome);
+
+        Assert.IsType<OkObjectResult>(await a.CancelTask(mine.ToString(), default));
+        Assert.Equal(FederatedStudyOutcome.Canceled, db.FederatedStudyVersions.AsNoTracking().Single(v => v.VersionId == mine).Outcome);
+    }
+
+    // Intake itself never stores a version without an owner for a non-admin, whichever route calls it.
+    [Fact]
+    public async Task Intake_refuses_a_submitter_without_a_subject_on_any_route()
+    {
+        using var db = NewDb();
+        var intake = new FederatedStudyIntake(db, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            intake.SubmitAsync(Study("study-1"), Submitter(null), new DefaultHttpContext(), default));
+        Assert.Empty(db.FederatedStudyVersions);
+    }
+
+    [Fact]
+    public async Task The_admin_can_add_a_version_to_a_submitters_study()
+    {
+        using var db = NewDb();
+        var first = await SubmitAs(db, Submitter("sub-a"), "study-1");
+        await Tes(db).CancelTask(first.ToString(), default);
+
+        var second = await SubmitAs(db, Admin(), "study-1");
+
+        // The study stays its submitter's: the admin's version keeps the study's owner, so DAAMS still sees it and can submit again.
+        var v = db.FederatedStudyVersions.Single(x => x.VersionId == second);
+        Assert.Equal((2, "sub-a"), (v.Version, v.SubmitterId));
+        Assert.Equal(second.ToString(), (string)Json(await Tes(db, user: Submitter("sub-a")).GetTaskAsync(second.ToString(), "MINIMAL", default))["id"]!);
+        await Tes(db).CancelTask(second.ToString(), default);
+        await SubmitAs(db, Submitter("sub-a"), "study-1");
+    }
+
+    [Fact]
+    public async Task A_new_study_the_admin_submits_is_the_admins()
+    {
+        using var db = NewDb();
+        var id = await SubmitAs(db, Admin(), "admin-study");
+        Assert.Equal("admin-sub", db.FederatedStudyVersions.Single(x => x.VersionId == id).SubmitterId);
     }
 
     // A hospital fetches its work with the standard ListTasks: its own unfinished parts, never another hospital's, never a
