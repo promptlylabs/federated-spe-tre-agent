@@ -34,8 +34,9 @@ public class TesRoutesTests
         return db;
     }
 
-    private static TaskServiceApiController Tes(ApplicationDbContext db, FakeDaamsPermits? permits = null, ClaimsPrincipal? user = null) =>
-        new(db, new FederatedTaskSettings(), new AgentPollDispatch(), permits ?? new FakeDaamsPermits(), new FakeTaskSigner())
+    private static TaskServiceApiController Tes(ApplicationDbContext db, FakeDaamsPermits? permits = null, ClaimsPrincipal? user = null,
+        FakeTaskSigner? signer = null) =>
+        new(db, new FederatedTaskSettings(), new AgentPollDispatch(), permits ?? new FakeDaamsPermits(), signer ?? new FakeTaskSigner())
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = user ?? Admin() } }
         };
@@ -239,6 +240,86 @@ public class TesRoutesTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             intake.SubmitAsync(Study("study-1"), Submitter(null), new DefaultHttpContext(), default));
         Assert.Empty(db.FederatedStudyVersions);
+    }
+
+    // A study can list each hospital's own dataset. Each hospital then receives an ordinary task: the code, only its own
+    // dataset (without the name that said whose it is), and the command naming it, signed over exactly that task.
+    private static TesTask PerHospitalStudy(params (string Site, string Dataset)[] datasets)
+    {
+        var task = FederatedTesProfile.BuildPerHospitalCodeTask(Code, "study-1", datasets);
+        task.Tags!["fed.permit_id"] = "PERMIT-1";
+        task.Tags!["fed.requested_by"] = "ana.silva";
+        return task;
+    }
+
+    private static TesTask PartOf(ApplicationDbContext db, string tre) =>
+        JsonConvert.DeserializeObject<TesTask>(db.FederatedTasks.Single(t => t.TreName == tre).TesTaskJson)!;
+
+    [Fact]
+    public async Task Each_hospital_receives_only_its_own_dataset_signed_over_its_own_task()
+    {
+        using var db = NewDb();
+        var signer = new FakeTaskSigner();
+        var created = await Tes(db, signer: signer).CreateTaskAsync(PerHospitalStudy(("tre-a", "ds-a"), ("tre-b", "ds-b")), default);
+        Assert.IsType<OkObjectResult>(created);
+
+        foreach (var (tre, dataset) in new[] { ("tre-a", "ds-a"), ("tre-b", "ds-b") })
+        {
+            var part = PartOf(db, tre);
+            var input = Assert.Single(part.Inputs!, i => i.Url != null);
+            Assert.Equal(($"dataset://{dataset}", $"/data/{dataset}", (string?)null), (input.Url, input.Path, input.Name));
+            Assert.Equal(["run-analysis", "/code/analysis.py", $"/data/{dataset}", "/outputs/result.json"], part.Executors![0].Command);
+            Assert.Equal(dataset, db.FederatedTasks.Single(t => t.TreName == tre).Dataset);
+
+            // As the hospital's Agent reads it, with its task id: an ordinary task, and the signature matches it.
+            part.Id = db.FederatedTasks.Single(t => t.TreName == tre).TaskId.ToString();
+            var spec = FederatedTesProfile.Parse(part).Spec!;
+            Assert.Equal((dataset, (IReadOnlyDictionary<string, string>?)null), (spec.Dataset, spec.HospitalDatasets));
+            Assert.Null(TaskSignature.Verify(part, spec, tre, signer.Trusted, DateTimeOffset.UtcNow));
+        }
+
+        var stored = JsonConvert.DeserializeObject<TesTask>(db.FederatedStudyVersions.Single().TesTaskJson)!;
+        Assert.Equal(2, stored.Inputs!.Count(i => i.Url != null));
+        Assert.Equal("/data", stored.Executors![0].Command[2]);
+    }
+
+    // The fan-out matches each hospital's dataset input by the same rule as the profile (trimmed, lowercased), so a name the
+    // profile accepts never fails the fan-out. U+212A (Kelvin sign) lowercases to "k" but differs from it under ordinal
+    // case-insensitive comparison.
+    [Theory]
+    [InlineData(" TRE-K ")]
+    [InlineData("tre-\u212A")]
+    public async Task A_hospital_name_the_profile_accepts_is_matched_by_the_fan_out(string name)
+    {
+        using var db = NewDb();
+        db.Tres.Add(new Tre { Id = 3, Name = "tre-k", AdminUsername = "tre-k-admin", KeycloakClientId = "tre-k-client", About = "", FormData = "" });
+        db.SaveChanges();
+
+        Assert.IsType<OkObjectResult>(await Tes(db).CreateTaskAsync(PerHospitalStudy((name, "ds-k"), ("tre-a", "ds-a")), default));
+        Assert.Equal("/data/ds-k", PartOf(db, "tre-k").Executors![0].Command[2]);
+    }
+
+    [Fact]
+    public async Task A_one_hospital_study_with_its_own_dataset_is_accepted()
+    {
+        using var db = NewDb();
+        var task = PerHospitalStudy(("tre-a", "ds-a"));
+
+        Assert.IsType<OkObjectResult>(await Tes(db).CreateTaskAsync(task, default));
+        Assert.Equal("/data/ds-a", PartOf(db, "tre-a").Executors![0].Command[2]);
+    }
+
+    [Fact]
+    public async Task A_shared_dataset_study_is_unchanged()
+    {
+        using var db = NewDb();
+        await Submit(db);
+
+        foreach (var tre in new[] { "tre-a", "tre-b" })
+        {
+            Assert.Equal("/data/cohort_2024", PartOf(db, tre).Executors![0].Command[2]);
+            Assert.Equal("cohort_2024", db.FederatedTasks.Single(t => t.TreName == tre).Dataset);
+        }
     }
 
     [Fact]

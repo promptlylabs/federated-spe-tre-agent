@@ -227,6 +227,21 @@ public sealed class SubmissionClient
         };
     }
 
+    /// <summary>
+    /// A code task that lists each hospital's own dataset (docs/federated-tasks.md, "The task DAAMS submits"): one dataset
+    /// input per hospital, named by the hospital, and the command naming /data.
+    /// </summary>
+    public static JsonObject PerHospitalCodeTask(string code, params (string Site, string Dataset)[] datasets)
+    {
+        var task = CodeTask(datasets[0].Dataset, code, sites: string.Join('|', datasets.Select(d => d.Site)));
+        task["executors"]![0]!["command"] = new JsonArray("run-analysis", "/code/analysis.py", "/data", "/outputs/result.json");
+        var inputs = new JsonArray(new JsonObject { ["path"] = "/code/analysis.py", ["type"] = "FILE", ["content"] = code });
+        foreach (var (site, dataset) in datasets)
+            inputs.Add(new JsonObject { ["name"] = site, ["url"] = $"dataset://{dataset}", ["path"] = $"/data/{dataset}", ["type"] = "DIRECTORY" });
+        task["inputs"] = inputs;
+        return task;
+    }
+
     /// <summary>Posts any task body as it is, for the tasks Submission must refuse. On a 200, reads my-tre's part from the version.</summary>
     public async Task<EnqueueOutcome> EnqueueBodyAsync(JsonObject body)
     {

@@ -59,6 +59,8 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         public const string RunAnalysisCommand = "run-analysis";
         public const string CodePath = "/code/analysis.py";
         public const string DataPathPrefix = "/data/";
+        /// <summary>The folder that holds every dataset: what the command names when each hospital has its own.</summary>
+        public const string DataRoot = "/data";
         public const string ResultPath = "/outputs/result.json";
 
         /// <summary>
@@ -112,16 +114,23 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             if (task.Volumes is { Count: > 0 })
                 return Fail(FederatedTaskErrorCodes.InvalidTask, "task must not declare volumes");
 
-            // Inputs: the code and the dataset, in either order. Checked before the command, which names the dataset path.
-            var inputs = task.Inputs is { Count: 2 } && task.Inputs.All(i => i != null) ? task.Inputs : [];
+            // Inputs: the code and the dataset, in any order. Checked before the command, which names the dataset path. A study
+            // either names one dataset for every hospital, or lists each hospital's own (the command then names DataRoot, and
+            // each dataset input names its hospital in TES's own `name` field).
+            var inputs = task.Inputs is { Count: >= 2 } && task.Inputs.All(i => i != null) ? task.Inputs : [];
             var codeInputs = inputs.Where(i => i.Path == CodePath).ToList();
             var code = codeInputs.Count == 1 ? codeInputs[0] : null;
-            var dataInputs = inputs
-                .Where(i => i != code && i.Url != null && i.Url.StartsWith(DatasetUrlScheme, StringComparison.Ordinal))
-                .ToList();
-            var data = code != null && dataInputs.Count == 1 ? dataInputs[0] : null;
-            if (code == null || data == null)
-                return Fail(FederatedTaskErrorCodes.InvalidTask, "task must have one code input and one dataset input");
+            var dataInputs = inputs.Where(i => i != code).ToList();
+            // The per-hospital form: the command names DataRoot and the dataset inputs name hospitals. One unnamed dataset is the
+            // single-dataset form whatever the command says, so a wrong command there gets the usual command message.
+            var perHospital = executor.Command is { Count: 4 } && executor.Command[2] == DataRoot
+                && (dataInputs.Count > 1 || dataInputs.Any(i => !string.IsNullOrWhiteSpace(i.Name)));
+            if (code == null || dataInputs.Count == 0
+                || dataInputs.Any(i => i.Url == null || !i.Url.StartsWith(DatasetUrlScheme, StringComparison.Ordinal))
+                || (!perHospital && dataInputs.Count != 1))
+                return Fail(FederatedTaskErrorCodes.InvalidTask, perHospital
+                    ? "task must have one code input and one dataset input for each hospital"
+                    : "task must have one code input and one dataset input");
             if (code.Type != TesFileType.FILEEnum)
                 return Fail(FederatedTaskErrorCodes.InvalidTask, "the code input must be a FILE");
             if (string.IsNullOrEmpty(code.Content) || !string.IsNullOrEmpty(code.Url))
@@ -130,23 +139,40 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             if (codeBytes.Length > MaxCodeBytes)
                 return Fail(FederatedTaskErrorCodes.CodeTooLarge, "the analysis file is larger than 256 KiB");
 
-            var dataset = data.Url!.Substring(DatasetUrlScheme.Length);
-            if (!FederatedTaskNames.IsValidDatasetName(dataset))
-                return Fail(FederatedTaskErrorCodes.InvalidDatasetName, "invalid dataset name");
-            var dataPath = DataPathPrefix + dataset;
-            if (data.Path != dataPath)
-                return Fail(FederatedTaskErrorCodes.InvalidTask, $"the dataset input path must be {dataPath}");
-            if (data.Type != TesFileType.DIRECTORYEnum)
-                return Fail(FederatedTaskErrorCodes.InvalidTask, "the dataset input must be a DIRECTORY");
-            // In TES, content wins over url: a dataset input with content would bring its own data.
-            if (!string.IsNullOrEmpty(data.Content))
-                return Fail(FederatedTaskErrorCodes.InvalidTask, "the dataset input must not have content");
+            foreach (var data in dataInputs)
+            {
+                if (DatasetInputProblem(data) is { } problem) return problem;
+            }
+
+            Dictionary<string, string>? hospitalDatasets = null;
+            string dataset;
+            string dataPath;
+            if (perHospital)
+            {
+                hospitalDatasets = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var data in dataInputs)
+                {
+                    if (string.IsNullOrWhiteSpace(data.Name))
+                        return Fail(FederatedTaskErrorCodes.InvalidTask, "in a study with a dataset per hospital, every dataset input must name its hospital");
+                    if (!hospitalDatasets.TryAdd(data.Name.Trim().ToLowerInvariant(), data.Url!.Substring(DatasetUrlScheme.Length)))
+                        return Fail(FederatedTaskErrorCodes.InvalidTask, "a hospital has more than one dataset input");
+                }
+                dataset = string.Empty;
+                dataPath = DataRoot;
+            }
+            else
+            {
+                // The shared form: one dataset for every hospital. A name on its input is valid TES and is not used.
+                dataset = dataInputs[0].Url!.Substring(DatasetUrlScheme.Length);
+                dataPath = DataPathPrefix + dataset;
+            }
 
             // Command: exactly run-analysis and the three paths. No --debug: its traceback can hold data values.
             string[] expected = [RunAnalysisCommand, CodePath, dataPath, ResultPath];
             if (executor.Command == null || !executor.Command.SequenceEqual(expected, StringComparer.Ordinal))
-                return Fail(FederatedTaskErrorCodes.InvalidTask,
-                    $"executor command must be {RunAnalysisCommand} {CodePath} {DataPathPrefix}<dataset> {ResultPath}");
+                return Fail(FederatedTaskErrorCodes.InvalidTask, perHospital
+                    ? $"executor command must be {RunAnalysisCommand} {CodePath} {DataRoot} {ResultPath} for a dataset per hospital"
+                    : $"executor command must be {RunAnalysisCommand} {CodePath} {DataPathPrefix}<dataset> {ResultPath}");
 
             // Outputs: the one file the result may leave in, with a url that points nowhere.
             if (task.Outputs is not { Count: 1 } || task.Outputs[0] is not { } output
@@ -175,6 +201,10 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                 return Fail(FederatedTaskErrorCodes.InvalidTask, $"tag '{CodeSha256Tag}' must be a lowercase hex SHA-256");
             if (codeSha != Convert.ToHexStringLower(SHA256.HashData(codeBytes)))
                 return Fail(FederatedTaskErrorCodes.CodeHashMismatch, "the analysis file changed after its hash was taken; submit it again");
+
+            // A dataset per hospital: exactly the hospitals of the study, each once.
+            if (hospitalDatasets != null && !hospitalDatasets.Keys.ToHashSet().SetEquals(sites))
+                return Fail(FederatedTaskErrorCodes.InvalidTask, "each hospital of the study needs exactly one dataset input, and no other hospital may have one");
 
             // A study version runs one round of analysis; later rounds (federated learning) come after the PoC.
             if (tags.TryGetValue(RoundTag, out var round) && round != "1")
@@ -213,9 +243,25 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
             var spec = new FederatedTaskSpec(RunAnalysisCommand, dataset, studyId, sites, codeSha)
             {
-                Round = 1, RequestId = requestId, PermitId = permitId, RequestedBy = requestedBy
+                Round = 1, RequestId = requestId, PermitId = permitId, RequestedBy = requestedBy, HospitalDatasets = hospitalDatasets
             };
             return new FederatedTaskParseResult(spec, null, null);
+        }
+
+        /// <summary>A dataset input's own rules: a valid name, at /data/&lt;name&gt;, a DIRECTORY, with no content.</summary>
+        private static FederatedTaskParseResult? DatasetInputProblem(TesInput data)
+        {
+            var dataset = data.Url!.Substring(DatasetUrlScheme.Length);
+            if (!FederatedTaskNames.IsValidDatasetName(dataset))
+                return Fail(FederatedTaskErrorCodes.InvalidDatasetName, "invalid dataset name");
+            if (data.Path != DataPathPrefix + dataset)
+                return Fail(FederatedTaskErrorCodes.InvalidTask, $"the dataset input path must be {DataPathPrefix + dataset}");
+            if (data.Type != TesFileType.DIRECTORYEnum)
+                return Fail(FederatedTaskErrorCodes.InvalidTask, "the dataset input must be a DIRECTORY");
+            // In TES, content wins over url: a dataset input with content would bring its own data.
+            if (!string.IsNullOrEmpty(data.Content))
+                return Fail(FederatedTaskErrorCodes.InvalidTask, "the dataset input must not have content");
+            return null;
         }
 
         private static FederatedTaskParseResult? OutOfRange(string field, double? value, double max)
@@ -288,6 +334,22 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                     [CodeSha256Tag] = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(code)))
                 }
             };
+        }
+
+        /// <summary>
+        /// Builds a code task that lists each hospital's own dataset (the per-hospital form that passes <see cref="Parse"/>):
+        /// one dataset input per hospital, named by the hospital, and the command naming <see cref="DataRoot"/>.
+        /// </summary>
+        public static TesTask BuildPerHospitalCodeTask(string code, string studyId, IReadOnlyList<(string Site, string Dataset)> datasets,
+            string image = "python-runner:1")
+        {
+            var task = BuildCodeTask(datasets[0].Dataset, code, studyId, string.Join('|', datasets.Select(d => d.Site)), image);
+            task.Executors![0].Command = [RunAnalysisCommand, CodePath, DataRoot, ResultPath];
+            task.Inputs = [task.Inputs![0], ..datasets.Select(d => new TesInput
+            {
+                Name = d.Site, Url = DatasetUrlScheme + d.Dataset, Path = DataPathPrefix + d.Dataset, Type = TesFileType.DIRECTORYEnum
+            })];
+            return task;
         }
 
         private static FederatedTaskParseResult Fail(string code, string message) =>

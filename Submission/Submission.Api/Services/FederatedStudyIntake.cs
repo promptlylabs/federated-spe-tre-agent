@@ -182,28 +182,31 @@ namespace Submission.Api.Services
                 // a valid signature. If the signer (Vault) can't sign, the study is refused and nothing is stored.
                 var keyId = await _signer.CurrentKeyIdAsync(cancellationToken);
                 var issuedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                var signatures = new Dictionary<string, (Guid TaskId, string Jws)>();
+                // Each hospital's task first (with only its own dataset when the study lists one per hospital), then the signature
+                // over exactly that task.
+                var signatures = new Dictionary<string, (Guid TaskId, TesTask HospitalTask, string Jws)>();
                 foreach (var site in spec.Sites)
                 {
                     var taskId = Guid.NewGuid();
+                    var hospitalTask = FederatedStudyFanOut.HospitalTask(task, site, spec.Sites.Count, spec.HospitalDatasets is null ? null : spec.DatasetFor(site));
                     var input = keyId is null ? null
-                        : TaskSignature.SigningInput(keyId, TaskSignature.Claims(task, taskId.ToString(), site, spec, spec.Sites.Count, issuedAt,
-                            new DateTimeOffset(DateTime.SpecifyKind(version.DeadlineAt, DateTimeKind.Utc)).ToUnixTimeSeconds()));
+                        : TaskSignature.SigningInput(keyId, TaskSignature.Claims(hospitalTask, taskId.ToString(), site, spec with { Dataset = spec.DatasetFor(site) },
+                            spec.Sites.Count, issuedAt, new DateTimeOffset(DateTime.SpecifyKind(version.DeadlineAt, DateTimeKind.Utc)).ToUnixTimeSeconds()));
                     var signature = input is null ? null : await _signer.SignAsync(keyId!, Encoding.ASCII.GetBytes(input), cancellationToken);
                     if (signature is null)
                     {
                         return Error(StatusCodes.Status503ServiceUnavailable, FederatedTaskErrorCodes.SigningUnavailable,
                             "the study could not be signed; try again later");
                     }
-                    signatures[site] = (taskId, TaskSignature.Compact(input!, signature));
+                    signatures[site] = (taskId, hospitalTask, TaskSignature.Compact(input!, signature));
                 }
 
                 foreach (var site in spec.Sites)
                 {
-                    var part = FederatedStudyFanOut.BuildPart(task, version, tresBySite[site], site, spec.Sites.Count,
+                    var part = FederatedStudyFanOut.BuildPart(signatures[site].HospitalTask, version, tresBySite[site], site,
                         signatures[site].TaskId, signatures[site].Jws);
                     part.Operation = spec.Operation;
-                    part.Dataset = spec.Dataset;
+                    part.Dataset = spec.DatasetFor(site);
                     part.Round = spec.Round;
                     version.Parts.Add(part);
                 }

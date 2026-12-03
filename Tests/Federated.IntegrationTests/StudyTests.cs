@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Xunit;
 
 namespace Federated.IntegrationTests;
@@ -104,5 +105,40 @@ public class StudyTests
         Assert.Equal(("incomplete", "minimum_unreachable"), (audit["outcome"]!.GetValue<string>(), audit["outcome_reason"]!.GetValue<string>()));
         Assert.Null(audit["result_sha256"]);
         Assert.Equal(404, (await stack.Submission.GetStudyResultAsync(v1.VersionId!)).Status);
+    }
+
+    /// <summary>
+    /// A study that lists each hospital's own dataset: my-tre's cohort_2024 and other-tre's other_cohort. Each hospital
+    /// receives an ordinary task with only its own dataset, and my-tre runs on its own.
+    /// </summary>
+    [SkippableFact]
+    public async Task Each_hospital_runs_on_its_own_dataset()
+    {
+        stack.EnsureReady();
+        var (created, body) = await stack.Daams.TesAsync(HttpMethod.Post, "/v1/tasks",
+            SubmissionClient.PerHospitalCodeTask(Code.CountRows, (StackSettings.Tre, "cohort_2024"), (StackSettings.OtherTre, "other_cohort")));
+        Assert.Equal(200, created);
+        var versionId = body!["id"]!.GetValue<string>();
+        try
+        {
+            var (_, version) = await stack.Daams.TesAsync(HttpMethod.Get, $"/v1/tasks/{versionId}?view=BASIC");
+            var metadata = version!["logs"]![0]!["metadata"]!;
+            foreach (var (tre, dataset) in new[] { (StackSettings.Tre, "cohort_2024"), (StackSettings.OtherTre, "other_cohort") })
+            {
+                var partId = metadata[$"hospital.{tre}.task_id"]!.GetValue<string>();
+                var (_, part) = await stack.Daams.TesAsync(HttpMethod.Get, $"/v1/tasks/{partId}?view=FULL");
+                var datasetInput = part!["inputs"]!.AsArray().Single(i => i!["url"] != null)!;
+                Assert.Equal($"dataset://{dataset}", datasetInput["url"]!.GetValue<string>());
+                Assert.Null(datasetInput["name"]);
+                Assert.Equal($"/data/{dataset}", part["executors"]![0]!["command"]![2]!.GetValue<string>());
+            }
+
+            var mine = metadata[$"hospital.{StackSettings.Tre}.task_id"]!.GetValue<string>();
+            Assert.Equal("waiting_for_output_approval", (await Await.UntilSettledAsync(stack, mine, Await.PhaseWait)).Phase);
+        }
+        finally
+        {
+            await stack.Daams.TesAsync(HttpMethod.Post, $"/v1/tasks/{versionId}:cancel");
+        }
     }
 }
