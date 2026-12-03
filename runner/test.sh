@@ -4,11 +4,19 @@
 set -eu
 cd "$(dirname "$0")"
 
-IMAGE=python-runner:1
+REGISTRY=${FEDERATED_REGISTRY:-federated.local}
+RUNTIME=$REGISTRY/spms-datalake/spe-runtime-jupyter-acro:1.0.0
+IMAGE=$REGISTRY/spms-datalake/federated-runner:2.0.0
+
+# The runner's base: SPMS's jupyter-acro, then the runtime image without its researcher-facing parts.
+base() {
+  ../images/build.sh
+}
 
 unit() {
-  docker build --platform linux/amd64 --target test -t python-runner:test .
-  docker run --rm --platform linux/amd64 --network none python-runner:test \
+  base
+  docker build --platform linux/amd64 --build-arg "BASE_IMAGE=$RUNTIME" --target test -t federated-runner:test .
+  docker run --rm --platform linux/amd64 --network none federated-runner:test \
     python3 -m pytest -q -p no:cacheprovider tests "$@"
 }
 
@@ -28,7 +36,8 @@ run_locked() {
 }
 
 image() {
-  docker build --platform linux/amd64 -t "$IMAGE" .
+  base
+  docker build --platform linux/amd64 --build-arg "BASE_IMAGE=$RUNTIME" -t "$IMAGE" .
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   examples=$(pwd)/examples
@@ -39,10 +48,11 @@ image() {
     || fail "run-analysis exited non-zero"
   grep -q '"status":"ok"' "$tmp/1/result.json" || fail "result is not ok: $(cat "$tmp/1/result.json")"
 
-  echo "2. pip and ensurepip are gone"
-  for cmd in "pip --version" "pip3 --version" "python3 -m pip --version" "python3 -m ensurepip" \
-    "/usr/bin/python3.11 -m pip --version" "/usr/bin/python3.11 -m ensurepip" "micropipenv --version" \
-    "uv --version" "uvx --version" "python3 -m virtualenv --version"; do
+  echo "2. pip, ensurepip and every other installer are gone"
+  for cmd in "pip --version" "pip3 --version" "pip3.12 --version" "python3 -m pip --version" "python3 -m ensurepip" \
+    "/usr/bin/python3.12 -m pip --version" "/usr/bin/python3.12 -m ensurepip" "/usr/bin/python3.9 -m ensurepip" \
+    "micropipenv --version" "python3 -m micropipenv --version" "uv --version" "uvx --version" "python3 -m uv --version" \
+    "virtualenv --version" "python3 -m virtualenv --version"; do
     if docker run --rm --platform linux/amd64 --network none "$IMAGE" sh -c "$cmd" >/dev/null 2>&1; then
       fail "'$cmd' works in the image"
     fi
@@ -56,9 +66,12 @@ image() {
     sh -c 'run-analysis /in/analysis.py /in/cohort /outputs/result.json && cat /outputs/result.json' \
     | grep -q '"status":"ok"' || fail "a random user in group 0 cannot run the example into /outputs"
 
-  echo "4. Python is 3.11"
-  docker run --rm --platform linux/amd64 "$IMAGE" python3 -c 'import sys; assert sys.version_info[:2] == (3, 11)' \
-    || fail "Python is not 3.11"
+  echo "4. Python is 3.12, and ACRO uses SPMS's thresholds"
+  docker run --rm --platform linux/amd64 "$IMAGE" python3 -c 'import sys; assert sys.version_info[:2] == (3, 12)' \
+    || fail "Python is not 3.12"
+  docker run --rm --platform linux/amd64 "$IMAGE" sh -c \
+    'grep -qx "safe_threshold: 10" "$(python3 -c "import acro, os; print(os.path.dirname(acro.__file__))")/default.yaml"' \
+    || fail "ACRO's default.yaml does not have safe_threshold: 10"
 
   echo "5. code cannot open a network connection"
   mkdir -m 0777 "$tmp/5" "$tmp/5in"
@@ -114,6 +127,12 @@ def site_analysis(df, acro):
 EOF
   run_locked "$tmp/8in" "$tmp/8" run-analysis /in/analysis.py /in/cohort /outputs/result.json
   grep -q '"acro":{"tables":\[{"method":"pivot_table"' "$tmp/8/result.json" || fail "ACRO evidence: $(cat "$tmp/8/result.json")"
+
+  echo "9. the runner has the runtime image's libraries, less the installers"
+  docker run --rm -i --platform linux/amd64 --network none --entrypoint "" "$RUNTIME" python3 - <list-libraries.py \
+    | grep -viE '^(pip|uv|micropipenv|virtualenv)==' >"$tmp/expected-libraries.txt"
+  docker run --rm --platform linux/amd64 --network none "$IMAGE" cat /opt/runner/libraries.txt >"$tmp/libraries.txt"
+  diff "$tmp/expected-libraries.txt" "$tmp/libraries.txt" >&2 || fail "the runner's libraries differ from the runtime image's"
 
   echo "image checks passed"
 }
