@@ -125,8 +125,19 @@ namespace Submission.Api.Services
                     }
                 }
 
+                // A submitter adds versions only to its own studies. Before the permit and the open-version rule, so the answer
+                // never depends on DAAMS and a 409 never reveals another submitter's study.
+                if (!FederatedCallers.IsAdmin(user))
+                {
+                    var subject = FederatedCallers.SubjectOf(user);
+                    if (await _db.FederatedStudyVersions.AnyAsync(x => x.StudyId == spec.StudyId && (x.SubmitterId == null || x.SubmitterId != subject), cancellationToken))
+                    {
+                        return Error(StatusCodes.Status404NotFound, FederatedTaskErrorCodes.StudyNotFound, $"study '{spec.StudyId}' was not found");
+                    }
+                }
+
                 // The permit is checked once per call, after the replay check: a retry of an accepted submission gets its study
-                // back even if the permit has ended since. DAAMS's status is the only judge; no dates are compared.
+                // back even if the permit has ended since. DAAMS's status judges validity; its end date only caps the version's deadline.
                 permit ??= await _permits.GetAsync(spec.PermitId, cancellationToken);
                 if (PermitRefusal(permit.Status) is { } refusal)
                 {
@@ -148,17 +159,6 @@ namespace Submission.Api.Services
                     if (permitEndsAt <= DateTime.UtcNow)
                     {
                         return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.PermitExpired, "the data permit has expired");
-                    }
-                }
-
-                // A submitter adds versions only to its own studies. Before the open-version rule, so a 409 never reveals another
-                // submitter's study.
-                if (!FederatedCallers.IsAdmin(user))
-                {
-                    var subject = FederatedCallers.SubjectOf(user);
-                    if (await _db.FederatedStudyVersions.AnyAsync(x => x.StudyId == spec.StudyId && (x.SubmitterId == null || x.SubmitterId != subject), cancellationToken))
-                    {
-                        return Error(StatusCodes.Status404NotFound, FederatedTaskErrorCodes.StudyNotFound, $"study '{spec.StudyId}' was not found");
                     }
                 }
 
