@@ -35,7 +35,8 @@ namespace FiveSafesTes.Core.Models
         FederatedStudySubmitted = 11,
         FederatedStudyCanceled = 12,
         FederatedPooledResultStored = 13,
-        FederatedAggregationRetried = 14
+        FederatedAggregationRetried = 14,
+        FederatedStudyHalted = 15
         
 
     }

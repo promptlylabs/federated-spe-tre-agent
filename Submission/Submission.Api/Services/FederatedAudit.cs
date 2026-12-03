@@ -16,6 +16,7 @@ namespace Submission.Api.Services
         {
             [LogType.FederatedStudySubmitted] = "study_submitted",
             [LogType.FederatedStudyCanceled] = "study_canceled",
+            [LogType.FederatedStudyHalted] = "study_halted",
             [LogType.FederatedAggregationRetried] = "aggregation_retried",
             [LogType.FederatedPooledResultStored] = "pooled_result_stored"
         };
