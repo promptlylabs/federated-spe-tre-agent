@@ -422,6 +422,26 @@ public class TesRoutesTests
         Assert.Single(db.FederatedStudyVersions);
     }
 
+    // Every stop records who stopped the study: a TES cancel by DAAMS's client is the researcher's, by the orchestrator's
+    // admin the orchestrator's (a token with both roles is the admin).
+    [Theory]
+    [InlineData("submitter", "canceled_by_researcher", null)]
+    [InlineData("admin", "canceled_by_orchestrator", "orchestrator")] // the admin's username is in the audit only
+    [InlineData("both", "canceled_by_orchestrator", "orchestrator")]
+    public async Task A_TES_cancel_records_who_stopped_the_study(string caller, string reason, string? stoppedBy)
+    {
+        using var db = NewDb();
+        var user = caller switch { "submitter" => Submitter("sub-a"), "admin" => Admin(), _ => Admin(alsoSubmitter: true) };
+        var id = await SubmitAs(db, caller == "submitter" ? Submitter("sub-a") : Admin(), "study-1");
+
+        Assert.IsType<OkObjectResult>(await Tes(db, user: user).CancelTask(id.ToString(), default));
+
+        var v = db.FederatedStudyVersions.AsNoTracking().Single();
+        Assert.Equal((FederatedStudyOutcome.Canceled, reason, stoppedBy), (v.Outcome, v.OutcomeReason, v.StoppedBy));
+        var metadata = Json(await Tes(db).GetTaskAsync(id.ToString(), "BASIC", default))["logs"]![0]!["metadata"]!;
+        Assert.Equal((reason, stoppedBy), ((string?)metadata["outcome_reason"], (string?)metadata["stopped_by"]));
+    }
+
     [Fact]
     public async Task The_admin_can_add_a_version_to_a_submitters_study()
     {

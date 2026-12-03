@@ -1845,7 +1845,8 @@ namespace Submission.Api.Tests
             var view = ViewOf(await Cancel(db, version.VersionId));
 
             Assert.Equal("canceling", view.State);
-            Assert.Equal(("canceled", "canceled"), (view.Outcome, view.OutcomeReason));
+            Assert.Equal(("canceled", "canceled_by_orchestrator", "orchestrator"), (view.Outcome, view.OutcomeReason, view.StoppedBy));
+            Assert.Equal("dare-admin", db.AuditLogs.Single(a => a.LogType == FiveSafesTes.Core.Models.LogType.FederatedStudyCanceled).LoggedInUserName);
             Assert.NotNull(view.CanceledAt);
             Assert.Equal(view.OutcomeAt, view.CanceledAt);
             Assert.Equal(FederatedTaskPhase.Released, Reload(db, released.TaskId).Phase);
@@ -1859,8 +1860,8 @@ namespace Submission.Api.Tests
         }
 
         [Theory]
-        [InlineData(FederatedStudyOutcome.ReadyForAggregation, 409)]
         [InlineData(FederatedStudyOutcome.Incomplete, 409)]
+        [InlineData(FederatedStudyOutcome.Aggregated, 409)]
         [InlineData(FederatedStudyOutcome.Canceled, 200)]
         public async Task Cancel_after_an_outcome(FederatedStudyOutcome outcome, int status)
         {
@@ -1871,6 +1872,7 @@ namespace Submission.Api.Tests
             var running = SeedAtPhase(db, FederatedTaskPhase.Running, version: version);
             if (outcome == FederatedStudyOutcome.Canceled)
             {
+                version.OutcomeReason = FederatedStudyOutcomeReasons.CanceledByOrchestrator;
                 running.MoveTo(FederatedTaskPhase.Canceling, at);
                 db.SaveChanges();
             }

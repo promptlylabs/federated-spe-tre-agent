@@ -46,7 +46,20 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         public const string Timeout = "timeout";
         public const string MinimumUnreachable = "minimum_unreachable";
         public const string TimeoutBelowMinimum = "timeout_below_minimum";
-        public const string Canceled = "canceled";
+        /// <summary>The researcher cancelled the version, through Lake Admin (a TES cancel by DAAMS's client).</summary>
+        public const string CanceledByResearcher = "canceled_by_researcher";
+
+        /// <summary>DAAMS's administrator halted the version, with a name and a reason.</summary>
+        public const string HaltedByAdministrator = "halted_by_administrator";
+
+        /// <summary>Lake Admin halted the version because its data permit was revoked.</summary>
+        public const string PermitRevoked = "permit_revoked";
+
+        /// <summary>The orchestrator's own admin (dare-control-admin) cancelled the version.</summary>
+        public const string CanceledByOrchestrator = "canceled_by_orchestrator";
+
+        /// <summary>The canceled reasons that mean a person stopped the version (canceled_at is set for these).</summary>
+        public static readonly IReadOnlySet<string> StoppedByAPerson = new HashSet<string> { CanceledByResearcher, HaltedByAdministrator, CanceledByOrchestrator };
 
         /// <summary>The version's data permit ended while it was still open: it was stopped (outcome canceled) and nothing was pooled.</summary>
         public const string PermitEnded = "permit_ended";

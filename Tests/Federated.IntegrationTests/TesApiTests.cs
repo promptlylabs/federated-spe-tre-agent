@@ -202,4 +202,42 @@ public class TesApiTests
         Assert.Equal(200, created);
         await stack.Daams.TesAsync(HttpMethod.Post, $"/v1/tasks/{body!["id"]!.GetValue<string>()}:cancel");
     }
+
+    /// <summary>
+    /// DAAMS stops studies three ways, and each says who and why on TES: the researcher cancels through TES; DAAMS's
+    /// administrator halts with a name and a reason; Lake Admin halts when the permit is revoked.
+    /// </summary>
+    [SkippableFact]
+    public async Task Each_stop_says_who_stopped_the_study()
+    {
+        stack.EnsureReady();
+        async Task<string> Submit()
+        {
+            var (created, body) = await stack.Daams.TesAsync(HttpMethod.Post, "/v1/tasks", SubmissionClient.CodeTask("cohort_2024", Code.CountRows));
+            Assert.Equal(200, created);
+            return body!["id"]!.GetValue<string>();
+        }
+        async Task<JsonNode> Metadata(string id) =>
+            (await stack.Daams.TesAsync(HttpMethod.Get, $"/v1/tasks/{id}?view=BASIC")).Body!["logs"]![0]!["metadata"]!;
+        async Task<int> Halt(string id, JsonObject body)
+        {
+            using var response = await stack.Daams.SendAsync(HttpMethod.Post, $"/api/FederatedTask/Halt?id={id}",
+                new StringContent(body.ToJsonString(), System.Text.Encoding.UTF8, "application/json"));
+            return (int)response.StatusCode;
+        }
+
+        var cancelled = await Submit();
+        Assert.Equal(200, (await stack.Daams.TesAsync(HttpMethod.Post, $"/v1/tasks/{cancelled}:cancel")).Status);
+        Assert.Equal("canceled_by_researcher", (await Metadata(cancelled))["outcome_reason"]!.GetValue<string>());
+
+        var halted = await Submit();
+        Assert.Equal(200, await Halt(halted, new JsonObject { ["type"] = "administrator", ["administrator"] = "Ana Admin", ["reason"] = "Misuse of the data" }));
+        var metadata = await Metadata(halted);
+        Assert.Equal(("halted_by_administrator", "Ana Admin", "Misuse of the data"),
+            (metadata["outcome_reason"]!.GetValue<string>(), metadata["stopped_by"]!.GetValue<string>(), metadata["stop_reason"]!.GetValue<string>()));
+
+        var revoked = await Submit();
+        Assert.Equal(200, await Halt(revoked, new JsonObject { ["type"] = "permit_revoked" }));
+        Assert.Equal("permit_revoked", (await Metadata(revoked))["outcome_reason"]!.GetValue<string>());
+    }
 }

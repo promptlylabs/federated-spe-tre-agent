@@ -24,7 +24,10 @@ Outcome. Every version ends with one outcome:
 | `ready_for_aggregation` | `timeout` | The deadline passed with enough `released`. The parts still working are cancelled. |
 | `incomplete` | `minimum_unreachable` | Too few parts are `released` or can still be. This is decided at once, not at the deadline: for example, in a study for A, B and C where A and B are rejected, C is cancelled. |
 | `incomplete` | `timeout_below_minimum` | The deadline passed with too few `released`. The parts still working are cancelled. |
-| `canceled` | `canceled` | An orchestrator admin cancelled the version (see "Cancelling a study version"). |
+| `canceled` | `canceled_by_researcher` | The researcher cancelled the version, through Lake Admin (a TES cancel by DAAMS's client). |
+| `canceled` | `halted_by_administrator` | DAAMS's administrator halted the version, with their name (`stopped_by`) and reason (`stop_reason`) (see "Halting a study version"). |
+| `canceled` | `permit_revoked` | Lake Admin halted the version because its data permit was revoked. |
+| `canceled` | `canceled_by_orchestrator` | The orchestrator's own admin cancelled the version (`stopped_by` is `orchestrator`; the admin's username is in the audit only; see "Cancelling a study version"). |
 | `canceled` | `permit_ended` | The version's data permit ended before it was pooled (its deadline is never later than the permit's end). Nothing is pooled, even if enough hospitals released, every part finished after the end and before the sweep ran, or the version was already `ready_for_aggregation`; the parts still working are cancelled. |
 | `result_ready` | (the ready reason) | The study's result is stored: the aggregator ran the researcher's `aggregate()`, or released a single hospital's result as it is (see "Pooling the results"). Called `aggregated` before single-hospital studies; stored under that name. |
 | `failed` | (the ready reason) | Pooling failed; `aggregation_error_code` says why. No pooled result. |
@@ -156,14 +159,14 @@ Every 4xx from these endpoints has the same JSON body. Its keys are the same as 
 | 400 | `invalid_result` | `ReportResult`: the result file is not valid, or does not match the task. |
 | 400 | `result_too_large` | `ReportResult`: the result file is over 65536 bytes. |
 | 404 | `task_not_found` | No such task. `ReportProgress` and `ReportResult` also return this for a task that belongs to another TRE. |
-| 404 | `study_not_found` | `GetStudy`, `GetStudyVersion`, `GetStudyResult` or `Cancel`: no such study, version or version ID, or one of another submitter. `Enqueue` and `POST /v1/tasks`: a new version of another submitter's study. |
+| 404 | `study_not_found` | `GetStudy`, `GetStudyVersion`, `GetStudyResult`, `Cancel` or `Halt`: no such study, version or version ID, or one of another submitter. `Enqueue` and `POST /v1/tasks`: a new version of another submitter's study. |
 | 404 | `result_not_found` | `GetTaskResult`: the task is not `released`. |
 | 409 | `task_already_reported` | `ReportResult` or `ReportProgress` for a task that is already final. When the task is `released`, the body also has `result_sha256` and `result_key`. |
 | 409 | `invalid_transition` | `ReportProgress` asks to go back to an earlier phase. |
 | 409 | `study_version_open` | `Enqueue` for a study whose latest version is still open. The body also has `version_id`, the open version. Cancel it or wait for it to end. |
 | 409 | `task_busy` | `ReportProgress`, `ReportResult` or `Cancel` lost a race with other reports for the same task or version three times in a row; or `Enqueue` lost the version number to other submissions of the same study three times. Nothing was recorded. Send it again. |
 | 409 | `task_canceling` | `ReportResult` or `ReportProgress` for a task the orchestrator is cancelling. Only the cancel confirmation (`ReportProgress` with `canceled`) is accepted. See "Cancelling a study version". |
-| 409 | `task_already_finished` | `Cancel` or `POST /v1/tasks/{id}:cancel` for a version that already has an outcome other than `canceled`; `ReportAggregation` for a version no longer `ready_for_aggregation`. |
+| 409 | `task_already_finished` | `Cancel`, `Halt` or `POST /v1/tasks/{id}:cancel` for a version that is `incomplete`, `result_ready` or `failed`; `ReportAggregation` for a version no longer `ready_for_aggregation`. |
 | 500 | `internal_error` | `GetTaskResult`: the stored file does not match its SHA-256. The file is not returned. |
 | 503 | `storage_unavailable` | The orchestrator bucket cannot be reached, or `ReportResult` lost a race and could not read the task again. For `ReportResult` the task keeps its phase and the Agent sends the report again at the next poll. |
 
@@ -227,19 +230,19 @@ The Agent sends `running` when it picks a `queued` task up, `waiting_for_output_
 }
 ```
 
-- `state` is `open`, `canceling` or `ended`, and `outcome`, `outcome_reason`, `outcome_message` and `outcome_at` are set once the version is decided (see "Studies and versions"). `deadline_at` is fixed at intake. `canceled_at` is `outcome_at` when an admin cancelled the version; it is not set for a version stopped because its permit ended (reason `permit_ended`). `ready_at`, `aggregation_started_at`, `aggregation_error_code` and `result_sha256` follow the pooling (see "Pooling the results").
+- `state` is `open`, `canceling` or `ended`, and `outcome`, `outcome_reason`, `outcome_message` and `outcome_at` are set once the version is decided (see "Studies and versions"). `deadline_at` is fixed at intake. `canceled_at` is `outcome_at` when a person stopped the version (`canceled_by_researcher`, `halted_by_administrator`, `canceled_by_orchestrator`); not for `permit_revoked` or `permit_ended`. `stopped_by` and `stop_reason` say who stopped it and why, when that was a named person. `ready_at`, `aggregation_started_at`, `aggregation_error_code` and `result_sha256` follow the pooling (see "Pooling the results").
 - None of this is a TES state. Each hospital's `state` is. When the TES API for studies comes (ANZE-6134), a version maps to the standard states without new ones: `open` → `RUNNING`, `canceling` → `CANCELING` (whatever the outcome, until every hospital has confirmed its cleanup; a hospital that never comes back leaves the version there, which blocks nothing), then by the outcome: `ready_for_aggregation` → `RUNNING`, `result_ready` → `COMPLETE`, `failed` → `EXECUTOR_ERROR` for a failure of the researcher's code or `SYSTEM_ERROR` (`invalid_task`, `image_not_approved`, `run_failed`, `internal_error`, `aggregation_timeout`), and `incomplete` or `canceled` → `CANCELED`, each with the reason or error code in metadata, as a rejected part is `CANCELED` with its `error_code` today.
 - `versions` lists every version number of the study; only `GetStudy` sends it.
 - `hospitals` is in `fed.sites` order. `phase`, `state` and `times` are each hospital's task phase, TES state and `<phase>_at` times, as in "Task phases and state". `error_code` is there for a rejected or failed part, `result_sha256` for a released one, and `scan_rules_version` and `scan_rules_sha256` for a part whose code was scanned (see "Code scan"). Result content never is; read it with `GetTaskResult` and the part's `task_id`.
 
 ### Cancelling a study version
 
-`POST /api/FederatedTask/Cancel?id=<versionId>` cancels a whole study version. It needs the `dare-control-admin` role. It gives the version the `canceled` outcome and cancels every unfinished part, in one save. A 200 response is the version, as `GetStudyVersion` returns it. There is no cancel of one hospital's part from the API. Cancelling a version that is already `canceled`, by an admin or because its permit ended, answers 200 with the version unchanged and no new audit entry.
+`POST /api/FederatedTask/Cancel?id=<versionId>` cancels a whole study version. It needs the `dare-control-admin` role. It gives the version the `canceled` outcome, reason `canceled_by_orchestrator` with `stopped_by` `orchestrator` (the admin's username is kept in the audit entry only), and cancels every unfinished part, in one save. TES cancel (`POST /v1/tasks/{id}:cancel`) does the same: by DAAMS's client it is recorded as `canceled_by_researcher`, by the orchestrator admin as `canceled_by_orchestrator`. Halting (below) also stops a version this way. A 200 response is the version, as `GetStudyVersion` returns it. There is no cancel of one hospital's part from the API. Cancelling a version that is already `canceled`, by an admin or because its permit ended, answers 200 with the version unchanged and no new audit entry.
 
 - A `queued` part, which no hospital has picked up, moves straight to `canceled`. If the Agent picked it up at the same moment, its `running` report is refused, and it does not run the task.
 - A `running` or `waiting_for_output_approval` part moves to `canceling`. It stays in `GetPendingTasksForTre` (listed first, even if the TRE was renamed since) until the hospital confirms. A TRE rename does not fail it. There is no give-up: the confirmation means the hospital closed the review and removed the result, so a hospital whose Agent never comes back leaves its part, and the version, `canceling`. That blocks nothing, and the part can never release.
 - Final parts keep their phase. A version with every part final after the cancel is `ended`; one with a part still `canceling` is `canceling`. Either way it no longer blocks a new version of the study.
-- A version already cancelled: 200, nothing changes. A version with another outcome (`ready_for_aggregation` or `incomplete`): 409 `task_already_finished`. A version whose parts are all final but which the sweep has not decided yet is cancelled. An unknown version ID: 404 `study_not_found`.
+- A version already cancelled: 200, nothing changes. A version `ready_for_aggregation` is cancelled too: nothing is pooled, and the aggregator's later report is refused. A version with another outcome (`incomplete`, `result_ready` or `failed`): 409 `task_already_finished`. A version whose parts are all final but which the sweep has not decided yet is cancelled. An unknown version ID: 404 `study_not_found`.
 
 While a task is `canceling`, Submission refuses every `ReportResult` (an approved result, a rejection or an error) with 409 `task_canceling`, before any file is written. So a reviewer's decision made at the same moment as a cancel never releases the result: the task can only end `canceled`.
 
@@ -250,7 +253,16 @@ On a `canceling` task, the Agent:
 3. deletes the saved result from `federated-outputs` (a store error stops here, and the next poll tries again);
 4. reports `ReportProgress` with `canceled`. Before Submission accepts it, it deletes any result file stored for the task (one can exist if a cancel raced a result report). A storage error answers 503 `storage_unavailable`, and the Agent confirms again at the next poll.
 
-Each part is safe to repeat, so if one fails the next poll does them again. The review record and its withdrawn marker stay in the TRE as the audit of what was reviewed; they hold no data. There is no standard TES cancel yet. `POST /tasks/{id}:cancel`, for DAAMS, is planned with the TES API task and will apply the same rules.
+Each part is safe to repeat, so if one fails the next poll does them again. The review record and its withdrawn marker stay in the TRE as the audit of what was reviewed; they hold no data.
+
+### Halting a study version
+
+`POST /api/FederatedTask/Halt?id=<versionId>` is how DAAMS's administrator stops a study through Lake Admin, or Lake Admin stops one whose permit was revoked. It needs `dare-control-admin` (any study) or `dare-federated-submitter` (its own studies; another submitter's is 404 `study_not_found`). It is not a TES route: TES cancel takes no body. The JSON body is one of:
+
+- `{"type": "administrator", "administrator": "<name>", "reason": "<reason>"}`: the name (1 to 256 characters, no control characters) and the reason (1 to 2000 characters, no control characters except line breaks) are required, neither only spaces. The version gets reason `halted_by_administrator`, with `stopped_by` the name and `stop_reason` the reason.
+- `{"type": "permit_revoked"}`: the version gets reason `permit_revoked`; any name or reason sent is ignored.
+
+Another type, or missing or broken fields: 400 `invalid_task`, and nothing changes. (A body that isn't JSON gets ASP.NET's own 400.) Otherwise the version stops exactly as a cancel does: the outcome `canceled`, the same clean-up at each hospital, and an audit entry `study_halted` naming the caller (Lake Admin's account), the outcome reason (`halted_by_administrator` or `permit_revoked`), and the administrator's name and reason. A version that is already `canceled`, for any reason, answers 200 unchanged with no new audit entry. A version `ready_for_aggregation` (every hospital finished, nothing pooled yet) is stopped, and nothing is pooled. One that ended otherwise (`incomplete`, `result_ready` or `failed`), 409 `task_already_finished`.
 
 ### Pooling the results
 
@@ -334,7 +346,7 @@ The permit's end. A version still `ready_for_aggregation` when its data permit e
 
 Without a stored result, `result_sha256` is null and `outcome`, `outcome_reason` and `aggregation_error_code` say why. Reviewer names are not included: they stay in each hospital's review record (`federated-outputs/<taskId>.review.json`); the orchestrator records the decision and its time. `submitted_by` is the submitter's `preferred_username`, recorded from versions submitted after this change.
 
-Audit log. Submission also writes an entry to its audit log (`AuditLogs`) in the same save as each change: `FederatedStudySubmitted` (Enqueue), `FederatedStudyCanceled` (Cancel), `FederatedPooledResultStored` (with the pooled hash) and `FederatedAggregationRetried`. Each has the user from the token (the aggregator's service account for a stored pooled result), the caller's IP, and the version ID, study and version number as JSON in `HistoricFormData`.
+Audit log. Submission also writes an entry to its audit log (`AuditLogs`) in the same save as each change: `FederatedStudySubmitted` (Enqueue and TES submit), `FederatedStudyCanceled` (Cancel and TES cancel), `FederatedStudyHalted` (Halt), `FederatedPooledResultStored` (with the pooled hash) and `FederatedAggregationRetried`. Each has the user from the token (the aggregator's service account for a stored pooled result), the caller's IP, and the version ID, study and version number as JSON in `HistoricFormData`; a stop also holds its `reason`, `stoppedBy` and `stopReason`.
 
 ### Reporting a result
 
@@ -425,22 +437,22 @@ DAAMS, or any GA4GH TES 1.1 client, submits, follows, lists and cancels studies 
 | `POST /v1/tasks` | Submits a study version: the same rules, refusals and audit entry as `Enqueue` (see "Flow" and "The federated TES profile"). Returns `{ "id": "<versionId>" }`. A task without a `fed.sites` tag gets 400 `invalid_task` ("this TES service accepts federated studies only"). Nothing is stored for a refused task. |
 | `GET /v1/tasks/{id}` | A study version by its version ID, as one TES task (below); or one hospital's part by its task ID (a hospital's login: only its own parts), as `GET /api/FederatedTask/GetTask` returns it but without `result_bucket`, `result_key` and `result_sha256`: a small result could be guessed from its hash, and TES clients sit close to the researcher. Unknown: 404 `task_not_found`. |
 | `GET /v1/tasks` | With a hospital's login: that hospital's unfinished parts, most urgent first, at most 50, no paging (how a node fetches its work). With an admin's: study versions, newest first, as TES tasks; with a submitter's, only its own versions. For admins and submitters, `name_prefix` filters on the task's name, `page_size` is 1–2047 (default 256) and `page_token` is the `next_page_token` of the previous page. `state`, `tag_key` and `tag_value` filter both (for a hospital, within its 50 parts). Hospital parts are not listed; they are in their version's metadata. |
-| `POST /v1/tasks/{id}:cancel` | Cancels a study version, as `Cancel` does (see "Cancelling a study version"); answers `{}`. An already finished version: 409 `task_already_finished`. A hospital's task ID: 400 `invalid_task`, naming its version, which is what to cancel. |
+| `POST /v1/tasks/{id}:cancel` | Cancels a study version, as `Cancel` does (see "Cancelling a study version"); answers `{}`. A version that is `incomplete`, `result_ready` or `failed`: 409 `task_already_finished`. A hospital's task ID: 400 `invalid_task`, naming its version, which is what to cancel. |
 
 #### Who can call
 
 - **The orchestrator admin** (`dare-control-admin`) can call every route and sees every study.
-- **A submitter** (`dare-federated-submitter`; DAAMS's Keycloak client) can submit (`POST /v1/tasks`), read (`GET /v1/tasks/{id}`), list (`GET /v1/tasks`) and cancel (`POST /v1/tasks/{id}:cancel`) its own study versions and their hospitals' tasks, and fetch their pooled result (`GET /api/FederatedTask/GetStudyResult`). Every other route is the admin's: a hospital's own result (`GetTaskResult`), the audit, and the other `/api/FederatedTask` routes.
+- **A submitter** (`dare-federated-submitter`; DAAMS's Keycloak client) can submit (`POST /v1/tasks`), read (`GET /v1/tasks/{id}`), list (`GET /v1/tasks`) and cancel (`POST /v1/tasks/{id}:cancel`) its own study versions and their hospitals' tasks, fetch their pooled result (`GET /api/FederatedTask/GetStudyResult`) and halt them (`POST /api/FederatedTask/Halt`, see "Halting a study version"). Every other route is the admin's: a hospital's own result (`GetTaskResult`), the audit, and the other `/api/FederatedTask` routes.
 - **Ownership** is recorded at intake as the token's Keycloak subject (`sub`), the account's fixed id, not its username. A version recorded before submitters existed has no owner and is the admin's only.
 - **Another submitter's study is not found:** a version, a hospital's task or a pooled result of another submitter gives 404 (`task_not_found`, or `study_not_found` on `/api/FederatedTask`), never 403, so a caller can't tell it exists. Submitting a new version of a study someone else owns also gives 404 `study_not_found`, checked before the permit and the open-version rule, so the answer never depends on DAAMS. A `fed.request_id` already used by another submitter gives 409 `request_id_conflict`, without the other version's ID.
 - **A token with both roles** is the admin.
 - **A study keeps its owner:** a version the admin adds to a submitter's study stays the submitter's, so the submitter still sees it and can submit the next one.
-- **Not TES:** fetching the pooled result is a route of its own, and so will halting a study be (not built yet). TES has no call to fetch an output (it writes outputs to a URL the client names) and its cancel takes no body.
+- **Not TES:** fetching the pooled result and halting a study (`POST /api/FederatedTask/Halt`) are routes of their own. TES has no call to fetch an output (it writes outputs to a URL the client names) and its cancel takes no body.
 - **Authentication** is OAuth 2.0: the submitter gets a token with the client-credentials grant and sends it as a bearer token. The client needs an audience mapper for `Dare-Control-API`, as Submission checks the audience. Setting it up: see "DAAMS's client" under "Setup".
 
 `view` (`MINIMAL`, the default; `BASIC`; `FULL`) works as TES defines it: MINIMAL is `id` and `state` only; BASIC leaves out `inputs[].content` (the code); FULL has everything. Another value: 400. Errors use the federated error body (`error_code`, `error_message`; see "API errors"), except a request ASP.NET cannot read at all (a body that is not a TES task, or a `page_size` that is not a number), which gets ASP.NET's own 400 problem details.
 
-A study version as a TES task: the task as submitted (name, tags, executors, inputs, resources), `id` the version ID, `creation_time` the submission time, and `state` from the version's state and outcome: `open` → `RUNNING`; `canceling` → `CANCELING`; then `ready_for_aggregation` → `RUNNING`, `result_ready` → `COMPLETE`, `failed` → `EXECUTOR_ERROR` when the researcher's code failed (`code_error`, `invalid_result`, `result_too_large`, `timeout`, `out_of_memory`, `unsafe_code`, `small_numbers`) or `SYSTEM_ERROR` otherwise (`invalid_task`, `image_not_approved`, `run_failed`, `internal_error`, `aggregation_timeout`), and `incomplete` or `canceled` → `CANCELED`. `logs[0].metadata` holds `study_id`, `version`, `version_state`, `deadline_at`, and when set `permit_ends_at`, `outcome`, `outcome_reason`, `outcome_message`, `outcome_at`, `error_code` (the aggregation's, when it failed) and `result_sha256`, then for each hospital in `fed.sites` order `hospital.<tre>.task_id` and `hospital.<tre>.phase`.
+A study version as a TES task: the task as submitted (name, tags, executors, inputs, resources), `id` the version ID, `creation_time` the submission time, and `state` from the version's state and outcome: `open` → `RUNNING`; `canceling` → `CANCELING`; then `ready_for_aggregation` → `RUNNING`, `result_ready` → `COMPLETE`, `failed` → `EXECUTOR_ERROR` when the researcher's code failed (`code_error`, `invalid_result`, `result_too_large`, `timeout`, `out_of_memory`, `unsafe_code`, `small_numbers`) or `SYSTEM_ERROR` otherwise (`invalid_task`, `image_not_approved`, `run_failed`, `internal_error`, `aggregation_timeout`), and `incomplete` or `canceled` → `CANCELED`. `logs[0].metadata` holds `study_id`, `version`, `version_state`, `deadline_at`, and when set `permit_ends_at`, `outcome`, `outcome_reason`, `outcome_message`, `outcome_at`, `stopped_by`, `stop_reason`, `error_code` (the aggregation's, when it failed) and `result_sha256`, then for each hospital in `fed.sites` order `hospital.<tre>.task_id` and `hospital.<tre>.phase`.
 
 Conformance. GA4GH's TES compliance suite, run against the dev stack (`dev/federated/tes-conformance/`): with each submitted task replaced by a valid federated study, 145 checks pass and 2 fail by design (a test that expects exactly its own tags, while a federated task also carries the `fed.*` tags; and one whose body the harness replaces). As published, every failure is the suite submitting a generic task, which this service refuses. So the claim is: GA4GH TES 1.1 for submission, status, listing and cancellation, restricted to a federated task profile. The service-info `id`, `organization` and `version` are `FederatedTaskSettings:ServiceId`, `OrganizationName`, `OrganizationUrl` and `ServiceVersion`; set them per deployment. `ListTasks` also takes TES 1.1's `state`, `tag_key` and `tag_value` filters (a key without a value matches any value; every pair must match). The TES 1.1 task fields `ignore_error`, `streamable` and `path_prefix` are refused by the profile.
 
@@ -458,6 +470,7 @@ This is the contract DAAMS builds against; tests fail when a field or code chang
 | `permit_ends_at` | when the data permit has an end date: the end of its last day (UTC); the deadline is never later |
 | `hospital.<tre>.task_id`, `hospital.<tre>.phase` | always, one pair per hospital in `fed.sites` |
 | `outcome`, `outcome_reason`, `outcome_message`, `outcome_at` | once the version has an outcome |
+| `stopped_by`, `stop_reason` | when a named person stopped the version: DAAMS's administrator's name and reason (`halted_by_administrator`), or `orchestrator` with no reason (`canceled_by_orchestrator`) |
 | `error_code` | when aggregation failed |
 | `result_sha256` | once the study's result is stored (pooled, or one hospital's released as it is); DAAMS checks the file `GetStudyResult` returns against it |
 
@@ -470,7 +483,7 @@ For a study summary, DAAMS reads the version's `outcome` first. Once a version h
 | Result ready | `result_ready`, with `result_sha256` | `canceling` or `ended` | `COMPLETE` |
 | Incomplete: no result | `incomplete` (`outcome_reason` says why, for example `minimum_unreachable` or `timeout_below_minimum`) | `canceling` or `ended` | `CANCELED` |
 | Failed | `failed`, with `error_code` | `canceling` or `ended` | `EXECUTOR_ERROR` or `SYSTEM_ERROR` |
-| Stopping, then stopped | `canceled` (`outcome_reason` `canceled`: an admin stopped it; `permit_ended`: its data permit ended) | `canceling`, then `ended` | `CANCELED` |
+| Stopping, then stopped | `canceled`; `outcome_reason` says why: `canceled_by_researcher` (the researcher), `halted_by_administrator` (DAAMS's administrator, with `stopped_by` and `stop_reason`), `permit_revoked`, `permit_ended`, or `canceled_by_orchestrator` | `canceling`, then `ended` | `CANCELED` |
 
 `outcome_message` is a sentence for people saying why the version ended. An outcome DAAMS doesn't know is shown with that message.
 
@@ -808,14 +821,14 @@ TODO: researcher access scoped by study once study_id → project mapping exists
 | `study_version_open` | Intake only, 409. The study's latest version is still open; the body has its `version_id`. |
 | `request_id_conflict` | Intake only, 409. `fed.request_id` was already used for a different submission. |
 | `task_canceling` | API only, 409. A report for a task the orchestrator is cancelling. |
-| `task_already_finished` | API only, 409. A cancel for a version that already has an outcome other than `canceled`, or an aggregation report for a version no longer `ready_for_aggregation`. |
+| `task_already_finished` | API only, 409. A cancel or halt for a version that is `incomplete`, `result_ready` or `failed`, or an aggregation report for a version no longer `ready_for_aggregation`. |
 | `aggregation_timeout` | A study's outcome: it was ready for aggregation but not pooled within `AggregationTimeoutMinutes` (see "Pooling the results"). |
 | `small_numbers` | A study's outcome: the pooled `n` is below `SmallNumberMinimum`, so nothing is pooled (see "Small numbers in the pooled result"). |
 | `invalid_signature` | A hospital refused the task before running it: its signature (`fed.signature`) is missing, from a key the hospital doesn't trust, or doesn't match the task (phase `rejected_by_input_checks`; see "Task signing"). The details are in the Agent's log. |
 | `signing_unavailable` | Intake only, status 503. The orchestrator could not sign the study's tasks (Vault unreachable or refused); try again later. Nothing is stored. |
 | `permit_missing` | Intake only. DAAMS doesn't know the study's data permit (see "The data permit check"). |
 | `permit_expired` | Intake only. DAAMS reports the study's data permit as expired. |
-| `permit_revoked` | Intake only. DAAMS reports the study's data permit as revoked. |
+| `permit_revoked` | Intake, 400: DAAMS reports the study's data permit as revoked. The same word is also an `outcome_reason` (a version Lake Admin halted because its permit was revoked); read it from `error_code` for a refused submission and from `outcome_reason` for a stopped version. Likewise intake's `permit_expired` is not the outcome reason `permit_ended`. |
 | `permit_not_started` | Intake only. DAAMS reports the study's data permit as active but not valid yet. |
 | `permit_unavailable` | Intake only, status 503. The data permit could not be checked with DAAMS; try again later. |
 | `storage_unavailable` | API only. The orchestrator bucket is not reachable. |

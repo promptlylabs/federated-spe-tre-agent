@@ -446,6 +446,58 @@ namespace Submission.Api.Controllers
         }
 
         /// <summary>
+        /// DAAMS halts a study version through Lake Admin: as its administrator (a name and a reason, both required), or because
+        /// the study's permit was revoked. The version stops as a cancel does, recorded as halted_by_administrator or
+        /// permit_revoked. Not a TES route: TES cancel takes no body. A submitter halts only its own studies.
+        /// </summary>
+        [Authorize(Roles = FederatedCallers.AdminRole + "," + FederatedCallers.SubmitterRole)]
+        [HttpPost]
+        [Route("Halt")]
+        [SwaggerOperation("Halt")]
+        [SwaggerResponse(statusCode: 200, type: typeof(FederatedStudyVersionView), description: "")]
+        [SwaggerResponse(statusCode: 400, type: typeof(FederatedApiError), description: "")]
+        [SwaggerResponse(statusCode: 404, type: typeof(FederatedApiError), description: "")]
+        [SwaggerResponse(statusCode: 409, type: typeof(FederatedApiError), description: "")]
+        public virtual async Task<IActionResult> Halt([FromQuery] string id, [FromBody] FederatedHaltRequest? body, CancellationToken cancellationToken = default)
+        {
+            FederatedStop stop;
+            switch (body?.Type)
+            {
+                case FederatedHaltRequest.TypePermitRevoked:
+                    stop = FederatedStop.PermitRevoked();
+                    break;
+                case FederatedHaltRequest.TypeAdministrator
+                    when IsHaltText(body.Administrator, FederatedHaltRequest.MaxAdministratorLength, allowLineBreaks: false)
+                         && IsHaltText(body.Reason, FederatedHaltRequest.MaxReasonLength, allowLineBreaks: true):
+                    stop = FederatedStop.ByAdministrator(body.Administrator!, body.Reason!);
+                    break;
+                default:
+                    return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask,
+                        $"the halt needs type \"{FederatedHaltRequest.TypePermitRevoked}\", or type \"{FederatedHaltRequest.TypeAdministrator}\" with the administrator's name "
+                        + $"(1 to {FederatedHaltRequest.MaxAdministratorLength} characters) and the reason (1 to {FederatedHaltRequest.MaxReasonLength}), without control characters");
+            }
+
+            // Another submitter's study is not found, as everywhere: the caller can't tell it exists.
+            var version = Guid.TryParse(id, out var versionId)
+                ? await _DbContext.FederatedStudyVersions.AsNoTracking().FirstOrDefaultAsync(x => x.VersionId == versionId, cancellationToken)
+                : null;
+            if (version == null || !FederatedCallers.CanSee(version, User))
+            {
+                return StudyNotFound();
+            }
+
+            return await new FederatedStudyCancel(_DbContext).CancelAsync(id, stop, User, HttpContext, cancellationToken, FiveSafesTes.Core.Models.LogType.FederatedStudyHalted);
+        }
+
+        /// <summary>
+        /// Text for a halt, held to the same characters as permit numbers: not only whitespace, at most <paramref name="max"/>
+        /// characters, nothing invisible or broken (line breaks allowed in a reason). A name has no space at either end.
+        /// </summary>
+        private static bool IsHaltText(string? value, int max, bool allowLineBreaks) =>
+            !string.IsNullOrWhiteSpace(value) && value.Length <= max && FederatedText.IsVisible(value, allowLineBreaks)
+            && (allowLineBreaks || (!char.IsWhiteSpace(value[0]) && !char.IsWhiteSpace(value[^1])));
+
+        /// <summary>
         /// Cancels a study version. A queued part, which no hospital has picked up, is cancelled at once. A part a hospital
         /// has picked up waits in canceling until that hospital confirms it withdrew the review and removed the result.
         /// </summary>
@@ -459,7 +511,8 @@ namespace Submission.Api.Controllers
         [SwaggerResponse(statusCode: 409, type: typeof(FederatedApiError), description: "")]
         public virtual async Task<IActionResult> Cancel([FromQuery] string id, CancellationToken cancellationToken = default)
         {
-            return await new FederatedStudyCancel(_DbContext).CancelAsync(id, User, HttpContext, cancellationToken);
+            return await new FederatedStudyCancel(_DbContext).CancelAsync(id, FederatedStop.ByOrchestrator(),
+                User, HttpContext, cancellationToken);
         }
 
         /// <summary>A version of a study (the latest unless <paramref name="version"/> is given) with each hospital's progress.</summary>

@@ -61,6 +61,15 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>A sentence for people saying why the version ended.</summary>
         public string? OutcomeMessage { get; set; }
 
+        /// <summary>
+        /// Who stopped the version: DAAMS's administrator's name (halted_by_administrator), or "orchestrator"
+        /// (canceled_by_orchestrator; the admin's username is in the audit only). Null otherwise.
+        /// </summary>
+        public string? StoppedBy { get; set; }
+
+        /// <summary>Why DAAMS's administrator halted the version (halted_by_administrator); null otherwise.</summary>
+        public string? StopReason { get; set; }
+
         /// <summary>UTC; when the outcome was set.</summary>
         public DateTime? OutcomeAt { get; set; }
 
