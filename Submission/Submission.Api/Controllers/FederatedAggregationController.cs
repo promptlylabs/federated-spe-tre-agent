@@ -68,6 +68,21 @@ namespace Submission.Api.Controllers
             var jobs = new List<FederatedAggregationJob>();
             foreach (var version in ready)
             {
+                // Its data permit ended before the sweep stopped it: stopped here, never handed out.
+                if (FederatedStudyOutcomes.EndAtPermitEnd(version, DateTime.UtcNow))
+                {
+                    try
+                    {
+                        await _db.SaveChangesAsync(cancellationToken);
+                    }
+                    catch (DbUpdateConcurrencyException)
+                    {
+                        _db.Entry(version).State = EntityState.Detached;
+                    }
+
+                    continue;
+                }
+
                 (string Results, string Evidence)? read;
                 try
                 {
@@ -233,6 +248,23 @@ namespace Submission.Api.Controllers
                 }
 
                 var now = DateTime.UtcNow;
+                // The data permit ended after the version was handed out: stopped, and nothing reported is kept.
+                if (FederatedStudyOutcomes.EndAtPermitEnd(version, now))
+                {
+                    try
+                    {
+                        await _db.SaveChangesAsync(cancellationToken);
+                    }
+                    catch (DbUpdateConcurrencyException)
+                    {
+                        _db.ChangeTracker.Clear();
+                        continue;
+                    }
+
+                    return Error(StatusCodes.Status409Conflict, FederatedTaskErrorCodes.TaskAlreadyFinished,
+                        $"the data permit of version {version.Version} of study '{version.StudyId}' ended; nothing is pooled");
+                }
+
                 // Also for a final report with no running before it (lost, or an earlier run collected after a retry), so
                 // the audit trail always has a start.
                 version.AggregationStartedAt ??= now;
@@ -335,6 +367,12 @@ namespace Submission.Api.Controllers
                 }
 
                 var now = DateTime.UtcNow;
+                if (FederatedStudyOutcomes.PermitEnded(version, now))
+                {
+                    return Error(StatusCodes.Status409Conflict, FederatedTaskErrorCodes.TaskAlreadyFinished,
+                        "the version's data permit has ended, so it can't be pooled any more");
+                }
+
                 version.Outcome = FederatedStudyOutcome.ReadyForAggregation;
                 version.ReadyAt = now;
                 version.AggregationStartedAt = null;

@@ -65,15 +65,15 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>The compact JWS: the signing input and the ES256 signature (r‖s, 64 bytes).</summary>
         public static string Compact(string signingInput, byte[] signature) => $"{signingInput}.{Base64Url(signature)}";
 
+        /// <summary>A tag's value exactly as the task carries it (its key in any case), or null when the task has none.</summary>
+        private static string? TagAsSent(TesTask task, string key) =>
+            task.Tags?.FirstOrDefault(t => t.Key.Equals(key, StringComparison.OrdinalIgnoreCase)).Value;
+
         /// <summary>
         /// Null when the task carries a valid signature from a trusted key, it has not expired at <paramref name="now"/> (exp
         /// plus <see cref="ClockSkew"/>), and every signed claim matches the task as received for <paramref name="tre"/>;
         /// otherwise the reason, for the node's log only.
         /// </summary>
-        /// <summary>A tag's value exactly as the task carries it (its key in any case), or null when the task has none.</summary>
-        private static string? TagAsSent(TesTask task, string key) =>
-            task.Tags?.FirstOrDefault(t => t.Key.Equals(key, StringComparison.OrdinalIgnoreCase)).Value;
-
         public static string? Verify(TesTask task, FederatedTaskSpec spec, string tre, IReadOnlyDictionary<string, ECDsa> trustedKeys,
             DateTimeOffset now)
         {

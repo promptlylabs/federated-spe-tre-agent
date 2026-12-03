@@ -46,7 +46,8 @@ namespace Submission.Api.Services
                     return new OkObjectResult(FederatedStudyVersions.ToView(version));
                 }
 
-                if (version.Outcome is { } outcome)
+                // A version waiting to be pooled can still be stopped: nothing is pooled yet, and an aggregator's later report is refused.
+                if (version.Outcome is { } outcome && outcome != FederatedStudyOutcome.ReadyForAggregation)
                 {
                     return Error(StatusCodes.Status409Conflict, FederatedTaskErrorCodes.TaskAlreadyFinished,
                         $"version {version.Version} of study '{version.StudyId}' already ended: {outcome.ToWire()}");

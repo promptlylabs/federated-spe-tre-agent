@@ -367,6 +367,33 @@ namespace Submission.Api.Tests
             }
         }
 
+        /// <summary>Once the data permit has ended nothing is pooled: not a version handed out before, nor one an admin retries.</summary>
+        [Fact]
+        public async Task Nothing_is_pooled_after_the_permit_ended()
+        {
+            var reported = Seed(FederatedStudyOutcome.ReadyForAggregation, "{\"n\":3}", "{\"n\":1}");
+            var pending = Seed(FederatedStudyOutcome.ReadyForAggregation, "{\"n\":3}", "{\"n\":1}");
+            var failed = Seed(FederatedStudyOutcome.Failed, "{\"n\":3}", "{\"n\":1}");
+            failed.AggregationErrorCode = FederatedTaskErrorCodes.AggregationTimeout;
+            foreach (var v in new[] { reported, pending, failed })
+            {
+                v.PermitEndsAt = DateTime.UtcNow.AddMinutes(-1);
+            }
+            _db.SaveChanges();
+
+            AssertError(await Report(reported, "aggregated", file: Pooled(reported)), 409, "task_already_finished");
+            Assert.Empty(Jobs(await Controller().GetPendingAggregations()));
+            AssertError(await Controller().RetryAggregation(failed.VersionId.ToString()), 409, "task_already_finished");
+
+            foreach (var v in new[] { reported, pending })
+            {
+                var stored = Reload(v);
+                Assert.Equal((FederatedStudyOutcome.Canceled, "permit_ended"), (stored.Outcome, stored.OutcomeReason));
+            }
+            Assert.Equal(FederatedStudyOutcome.Failed, Reload(failed).Outcome);
+            Assert.DoesNotContain(_store.Objects.Keys, k => k.StartsWith("studies/"));
+        }
+
         [Fact]
         public async Task Retry_of_an_unknown_version_is_404()
         {

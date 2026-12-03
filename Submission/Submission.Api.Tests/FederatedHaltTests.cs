@@ -169,6 +169,21 @@ public class FederatedHaltTests
         Assert.DoesNotContain(_db.AuditLogs, a => a.LogType == LogType.FederatedStudyHalted);
     }
 
+    /// <summary>Every hospital released, but nothing is pooled yet: a revoked permit still stops it, and nothing is pooled.</summary>
+    [Fact]
+    public async Task A_study_waiting_to_be_pooled_is_stopped()
+    {
+        var id = await Submit();
+        var v = _db.FederatedStudyVersions.Single(x => x.VersionId == id);
+        (v.Outcome, v.OutcomeReason, v.OutcomeAt, v.ReadyAt) = (FederatedStudyOutcome.ReadyForAggregation, "all_final", DateTime.UtcNow, DateTime.UtcNow);
+        _db.SaveChanges();
+
+        Assert.IsType<OkObjectResult>(await Studies(Daams()).Halt(id.ToString(), new FederatedHaltRequest { Type = "permit_revoked" }));
+
+        var stored = Stored(id);
+        Assert.Equal((FederatedStudyOutcome.Canceled, "permit_revoked"), (stored.Outcome, stored.OutcomeReason));
+    }
+
     [Fact]
     public async Task A_study_that_ended_otherwise_cant_be_halted()
     {
