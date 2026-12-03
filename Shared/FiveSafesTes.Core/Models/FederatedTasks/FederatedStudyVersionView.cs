@@ -31,9 +31,20 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         [JsonProperty("outcome")]
         public string? Outcome { get; set; }
 
-        /// <summary>all_final, timeout, minimum_unreachable, timeout_below_minimum, canceled or permit_ended.</summary>
+        /// <summary>
+        /// all_final, timeout, minimum_unreachable, timeout_below_minimum, result_ready's reasons, or for canceled: canceled_by_researcher,
+        /// halted_by_administrator, permit_revoked, permit_ended or canceled_by_orchestrator.
+        /// </summary>
         [JsonProperty("outcome_reason")]
         public string? OutcomeReason { get; set; }
+
+        /// <summary>Who stopped the version: DAAMS's administrator (halted_by_administrator) or the orchestrator's admin.</summary>
+        [JsonProperty("stopped_by")]
+        public string? StoppedBy { get; set; }
+
+        /// <summary>Why DAAMS's administrator halted the version.</summary>
+        [JsonProperty("stop_reason")]
+        public string? StopReason { get; set; }
 
         [JsonProperty("outcome_message")]
         public string? OutcomeMessage { get; set; }

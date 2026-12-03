@@ -23,7 +23,8 @@ namespace Submission.Api.Services
         public FederatedStudyCancel(ApplicationDbContext db) => _db = db;
 
         /// <summary>200 with the version view, or 404 study_not_found, 409 task_already_finished, 409 task_busy.</summary>
-        public async Task<ObjectResult> CancelAsync(string id, ClaimsPrincipal user, HttpContext http, CancellationToken cancellationToken)
+        public async Task<ObjectResult> CancelAsync(string id, FederatedStop stop, ClaimsPrincipal user, HttpContext http,
+            CancellationToken cancellationToken, FiveSafesTes.Core.Models.LogType auditType = FiveSafesTes.Core.Models.LogType.FederatedStudyCanceled)
         {
             if (!Guid.TryParse(id, out var versionId))
             {
@@ -51,13 +52,14 @@ namespace Submission.Api.Services
                         $"version {version.Version} of study '{version.StudyId}' already ended: {outcome.ToWire()}");
                 }
 
-                FederatedStudyVersions.RequestCancel(version, DateTime.UtcNow);
-                FederatedAudit.Add(_db, FiveSafesTes.Core.Models.LogType.FederatedStudyCanceled, user, http,
-                    new { versionId = version.VersionId, studyId = version.StudyId, version = version.Version });
+                FederatedStudyVersions.RequestCancel(version, DateTime.UtcNow, stop);
+                FederatedAudit.Add(_db, auditType, user, http,
+                    new { versionId = version.VersionId, studyId = version.StudyId, version = version.Version, reason = stop.Reason,
+                        stoppedBy = stop.StoppedBy, stopReason = stop.StopReason });
                 try
                 {
                     await _db.SaveChangesAsync(cancellationToken);
-                    Log.Information("Federated study version {VersionId} cancelled by {User}: now {State}", versionId,
+                    Log.Information("Federated study version {VersionId} stopped ({Reason}) by {User}: now {State}", versionId, stop.Reason,
                         user.FindFirst("preferred_username")?.Value, version.State.ToWire());
                     return new OkObjectResult(FederatedStudyVersions.ToView(version));
                 }

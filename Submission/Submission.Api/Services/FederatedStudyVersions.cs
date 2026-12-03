@@ -29,9 +29,12 @@ namespace Submission.Api.Services
                 OutcomeMessage = version.OutcomeMessage,
                 OutcomeAt = Utc(version.OutcomeAt),
                 DeadlineAt = DateTime.SpecifyKind(version.DeadlineAt, DateTimeKind.Utc),
-                // An admin's cancel only: a version stopped because its permit ended has the same outcome, another reason.
-                CanceledAt = version.Outcome == FederatedStudyOutcome.Canceled && version.OutcomeReason != FederatedStudyOutcomeReasons.PermitEnded
+                // A person's stop only (researcher, DAAMS's administrator, orchestrator admin): not a permit revoked or ended.
+                CanceledAt = version.Outcome == FederatedStudyOutcome.Canceled && version.OutcomeReason is { } reason
+                    && FederatedStudyOutcomeReasons.StoppedByAPerson.Contains(reason)
                     ? Utc(version.OutcomeAt) : null,
+                StoppedBy = version.StoppedBy,
+                StopReason = version.StopReason,
                 ReadyAt = Utc(version.ReadyAt),
                 AggregationStartedAt = Utc(version.AggregationStartedAt),
                 AggregationErrorCode = version.AggregationErrorCode,
@@ -88,6 +91,8 @@ namespace Submission.Api.Services
             Add(metadata, "outcome", version.Outcome?.ToWire());
             Add(metadata, "outcome_reason", version.OutcomeReason);
             Add(metadata, "outcome_message", version.OutcomeMessage);
+            Add(metadata, "stopped_by", version.StoppedBy);
+            Add(metadata, "stop_reason", version.StopReason);
             Add(metadata, "outcome_at", Utc(version.OutcomeAt)?.ToString("O"));
             Add(metadata, "error_code", version.Outcome == FederatedStudyOutcome.Failed ? version.AggregationErrorCode : null);
             Add(metadata, "result_sha256", version.PooledResultSha256);
@@ -125,11 +130,13 @@ namespace Submission.Api.Services
         /// Gives the version the canceled outcome and asks every unfinished part to cancel: a queued part is cancelled at
         /// once, a running or waiting one waits in canceling until its hospital confirms. Nothing is saved here.
         /// </summary>
-        public static void RequestCancel(FederatedStudyVersion version, DateTime atUtc)
+        public static void RequestCancel(FederatedStudyVersion version, DateTime atUtc, FederatedStop stop)
         {
             version.Outcome = FederatedStudyOutcome.Canceled;
-            version.OutcomeReason = FederatedStudyOutcomeReasons.Canceled;
-            version.OutcomeMessage = "cancelled by an orchestrator admin";
+            version.OutcomeReason = stop.Reason;
+            version.OutcomeMessage = stop.Message;
+            version.StoppedBy = stop.StoppedBy;
+            version.StopReason = stop.StopReason;
             version.OutcomeAt = atUtc;
             foreach (var part in version.Parts)
             {

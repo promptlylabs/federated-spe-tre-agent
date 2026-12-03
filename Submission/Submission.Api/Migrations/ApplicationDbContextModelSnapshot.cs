@@ -135,6 +135,12 @@ namespace Submission.Api.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("StopReason")
+                        .HasColumnType("text");
+
+                    b.Property<string>("StoppedBy")
+                        .HasColumnType("text");
+
                     b.Property<string>("StudyId")
                         .IsRequired()
                         .HasColumnType("text");

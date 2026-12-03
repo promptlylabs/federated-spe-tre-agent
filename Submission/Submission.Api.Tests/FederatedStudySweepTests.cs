@@ -160,11 +160,14 @@ namespace Submission.Api.Tests
             Assert.Equal((FederatedStudyOutcome.Canceled, "permit_ended"), (stored.Outcome, stored.OutcomeReason));
         }
 
-        // canceled_at says an admin cancelled the version; a permit's end is not that.
+        // canceled_at says a person stopped the version; a permit revoked or ended is not that.
         [Theory]
-        [InlineData("canceled", true)]
+        [InlineData("canceled_by_researcher", true)]
+        [InlineData("halted_by_administrator", true)]
+        [InlineData("canceled_by_orchestrator", true)]
+        [InlineData("permit_revoked", false)]
         [InlineData("permit_ended", false)]
-        public void Canceled_at_is_only_for_an_admins_cancel(string reason, bool shown)
+        public void Canceled_at_is_only_for_a_person_stopping_the_version(string reason, bool shown)
         {
             var version = new FederatedStudyVersion
             {

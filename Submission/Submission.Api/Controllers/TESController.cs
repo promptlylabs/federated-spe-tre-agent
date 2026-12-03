@@ -91,7 +91,11 @@ namespace Submission.Api.Controllers
                         $"task {id} is one hospital's part of study version {part.StudyVersion.VersionId}; cancel the version");
             }
 
-            var result = await new FederatedStudyCancel(_db).CancelAsync(id, User, HttpContext, cancellationToken);
+            // DAAMS's client cancels for the researcher; the orchestrator's own admin (a token with both roles too) for itself.
+            var stop = FederatedCallers.IsAdmin(User)
+                ? FederatedStop.ByOrchestrator(User.FindFirst("preferred_username")?.Value)
+                : FederatedStop.ByResearcher();
+            var result = await new FederatedStudyCancel(_db).CancelAsync(id, stop, User, HttpContext, cancellationToken);
             return result.StatusCode switch
             {
                 StatusCodes.Status200OK => Ok(new TesCancelTaskResponse()),

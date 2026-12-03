@@ -459,7 +459,8 @@ namespace Submission.Api.Controllers
         [SwaggerResponse(statusCode: 409, type: typeof(FederatedApiError), description: "")]
         public virtual async Task<IActionResult> Cancel([FromQuery] string id, CancellationToken cancellationToken = default)
         {
-            return await new FederatedStudyCancel(_DbContext).CancelAsync(id, User, HttpContext, cancellationToken);
+            return await new FederatedStudyCancel(_DbContext).CancelAsync(id, FederatedStop.ByOrchestrator(User.FindFirst("preferred_username")?.Value),
+                User, HttpContext, cancellationToken);
         }
 
         /// <summary>A version of a study (the latest unless <paramref name="version"/> is given) with each hospital's progress.</summary>

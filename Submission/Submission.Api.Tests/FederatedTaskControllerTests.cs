@@ -1845,7 +1845,7 @@ namespace Submission.Api.Tests
             var view = ViewOf(await Cancel(db, version.VersionId));
 
             Assert.Equal("canceling", view.State);
-            Assert.Equal(("canceled", "canceled"), (view.Outcome, view.OutcomeReason));
+            Assert.Equal(("canceled", "canceled_by_orchestrator", "dare-admin"), (view.Outcome, view.OutcomeReason, view.StoppedBy));
             Assert.NotNull(view.CanceledAt);
             Assert.Equal(view.OutcomeAt, view.CanceledAt);
             Assert.Equal(FederatedTaskPhase.Released, Reload(db, released.TaskId).Phase);
@@ -1871,6 +1871,7 @@ namespace Submission.Api.Tests
             var running = SeedAtPhase(db, FederatedTaskPhase.Running, version: version);
             if (outcome == FederatedStudyOutcome.Canceled)
             {
+                version.OutcomeReason = FederatedStudyOutcomeReasons.CanceledByOrchestrator;
                 running.MoveTo(FederatedTaskPhase.Canceling, at);
                 db.SaveChanges();
             }
