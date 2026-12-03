@@ -15,7 +15,7 @@ Everything in `jupyter-acro` that code uses: Python 3.12, every data-science lib
 
 ## What is removed
 
-Only these 23 packages, by what they are for. The build stops if removing them leaves another package with a missing requirement (`pip check`).
+Only these 23 packages, by what they are for. `removed-packages.txt` is the list the build uses, and `runner/test.sh` checks that the runner has every other library of `jupyter-acro`. The build stops if a listed package is not installed, or if removing them leaves another package with a missing requirement (`pip check`).
 
 | Packages | What they are for |
 |---|---|
@@ -43,5 +43,5 @@ This folder is meant to move to SPMS's repo, next to `jupyter-acro`, so that SPM
 
 1. In `upstream/spms-spe-workbench-images`, check out the new tag, and commit the submodule.
 2. Set `SPMS_TAG` in `images/build.sh` to the new tag, and the other places `runner/README.md` ("Moving to a new SPMS tag") names.
-3. Run `images/build.sh`. If a package listed above is gone or renamed, the build stops: update the list here and in the Dockerfile.
+3. Run `images/build.sh`. If a package listed above is gone or renamed, the build stops: update `removed-packages.txt` and the table above.
 4. Give the runner a new version (see `runner/README.md`).

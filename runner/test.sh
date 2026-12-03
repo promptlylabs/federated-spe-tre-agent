@@ -5,6 +5,7 @@ set -eu
 cd "$(dirname "$0")"
 
 REGISTRY=${FEDERATED_REGISTRY:-federated.local}
+WORKBENCH=$REGISTRY/spms-datalake/spe-workbench-jupyter-acro:1.0.0
 RUNTIME=$REGISTRY/spms-datalake/spe-runtime-jupyter-acro:1.0.0
 IMAGE=$REGISTRY/spms-datalake/federated-runner:2.0.0
 
@@ -128,11 +129,15 @@ EOF
   run_locked "$tmp/8in" "$tmp/8" run-analysis /in/analysis.py /in/cohort /outputs/result.json
   grep -q '"acro":{"tables":\[{"method":"pivot_table"' "$tmp/8/result.json" || fail "ACRO evidence: $(cat "$tmp/8/result.json")"
 
-  echo "9. the runner has the runtime image's libraries, less the installers"
-  docker run --rm -i --platform linux/amd64 --network none --entrypoint "" "$RUNTIME" python3 - <list-libraries.py \
-    | grep -viE '^(pip|uv|micropipenv|virtualenv)==' >"$tmp/expected-libraries.txt"
-  docker run --rm --platform linux/amd64 --network none "$IMAGE" cat /opt/runner/libraries.txt >"$tmp/libraries.txt"
-  diff "$tmp/expected-libraries.txt" "$tmp/libraries.txt" >&2 || fail "the runner's libraries differ from the runtime image's"
+  echo "9. the runner has SPMS's jupyter-acro libraries, less the removed researcher-facing parts and the installers"
+  # Names compared as pip does: lowercase, with '-', '_' and '.' the same.
+  normalize() { sed -E 's/^([^=]+)==/\1 /' | awk '{ n = tolower($1); gsub(/[-_.]+/, "-", n); print n "==" $2 }'; }
+  { grep -v '^#' ../images/spe-runtime-jupyter-acro/removed-packages.txt | awk 'NF { print $1 "==x" }'
+    printf '%s\n' pip==x uv==x micropipenv==x virtualenv==x; } | normalize | sed 's/==x$//' >"$tmp/removed.txt"
+  docker run --rm -i --platform linux/amd64 --network none --entrypoint "" "$WORKBENCH" python3 - <list-libraries.py \
+    | normalize | awk -F'==' 'NR == FNR { removed[$1]; next } !($1 in removed)' "$tmp/removed.txt" - >"$tmp/expected-libraries.txt"
+  docker run --rm --platform linux/amd64 --network none "$IMAGE" cat /opt/runner/libraries.txt | normalize >"$tmp/runner-libraries.txt"
+  diff "$tmp/expected-libraries.txt" "$tmp/runner-libraries.txt" >&2 || fail "the runner's libraries differ from jupyter-acro's less the removed ones"
 
   echo "image checks passed"
 }
