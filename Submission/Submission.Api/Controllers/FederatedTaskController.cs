@@ -263,8 +263,8 @@ namespace Submission.Api.Controllers
                 var n = validation.AnalysisDocument!.Result.N;
                 apply = t =>
                 {
-                    t.ResultN = n;
                     t.MoveTo(FederatedTaskPhase.Released, DateTime.UtcNow);
+                    t.ResultN = n;
                     t.ResultBucket = bucket;
                     t.ResultKey = key;
                     t.ResultSha256 = sha;

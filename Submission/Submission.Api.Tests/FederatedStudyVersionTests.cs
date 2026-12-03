@@ -195,31 +195,49 @@ namespace Submission.Api.Tests
         }
 
         // Each released hospital's n is shown to DAAMS for the SPMS reviewer, as "<minimum" when below the minimum; nothing for a
-        // hospital that hasn't released, or whose n wasn't kept.
+        // hospital that hasn't released, or whose n wasn't kept. The pooled n is the sum of the released ones, so when exactly one
+        // is below the minimum, the next-smallest is also hidden ("masked"): subtraction then only gives the sum of two.
         [Theory]
-        [InlineData(10, "120", "<10", "10")]
-        [InlineData(5, "120", "<5", "10")]
-        public void Each_released_hospitals_n_is_shown_masked_below_the_minimum(int minimum, string big, string small, string atMinimum)
+        [InlineData(10, "120,50", "120,50")]
+        [InlineData(10, "120,4", "masked,<10")]
+        [InlineData(10, "120,50,4", "120,masked,<10")]
+        [InlineData(10, "120,10,50,4", "120,masked,50,<10")]   // 10 is at the minimum, not below it, and the next-smallest
+        [InlineData(10, "120,4,3", "120,<10,<10")]             // two below: subtraction only gives their sum
+        [InlineData(10, "4", "<10")]                           // one hospital: its result is released on its own anyway
+        [InlineData(5, "120,4,10", "120,<5,masked")]
+        public void Each_released_hospitals_n_is_shown_masked_below_the_minimum(int minimum, string ns, string expected)
+        {
+            var values = ns.Split(',').Select(long.Parse).ToList();
+            var sites = Enumerable.Range(0, values.Count).Select(i => $"h{i}").ToList();
+            var version = new FederatedStudyVersion
+            {
+                VersionId = Guid.NewGuid(), StudyId = "study-1", Version = 1, Sites = string.Join('|', sites), SubmittedAt = Submitted,
+                DeadlineAt = Submitted.AddDays(7), TesTaskJson = "{}",
+                Parts = sites.Select((tre, i) => new FederatedTask { TaskId = Guid.NewGuid(), TreName = tre, Phase = FederatedTaskPhase.Released, ResultN = values[i] }).ToList()
+            };
+
+            var metadata = FederatedStudyVersions.ToTesTask(version, minimum).Logs![0].Metadata!;
+
+            Assert.Equal(expected, string.Join(',', sites.Select(tre => metadata[$"hospital.{tre}.n"])));
+        }
+
+        [Fact]
+        public void No_n_is_shown_for_a_hospital_that_hasnt_released_or_whose_n_wasnt_kept()
         {
             FederatedTask Part(string tre, FederatedTaskPhase phase, long? n) =>
                 new() { TaskId = Guid.NewGuid(), TreName = tre, Phase = phase, ResultN = n };
             var version = new FederatedStudyVersion
             {
-                VersionId = Guid.NewGuid(), StudyId = "study-1", Version = 1, Sites = "a|b|c|d|e|f", SubmittedAt = Submitted,
+                VersionId = Guid.NewGuid(), StudyId = "study-1", Version = 1, Sites = "a|d|e|f", SubmittedAt = Submitted,
                 DeadlineAt = Submitted.AddDays(7), TesTaskJson = "{}",
-                Parts =
-                [
-                    Part("a", FederatedTaskPhase.Released, 120), Part("b", FederatedTaskPhase.Released, 4), Part("c", FederatedTaskPhase.Released, 10),
-                    Part("d", FederatedTaskPhase.Released, null), Part("e", FederatedTaskPhase.Running, 50), Part("f", FederatedTaskPhase.RejectedAtOutputApproval, 50)
-                ]
+                Parts = [Part("a", FederatedTaskPhase.Released, 120), Part("d", FederatedTaskPhase.Released, null),
+                    Part("e", FederatedTaskPhase.Running, 4), Part("f", FederatedTaskPhase.RejectedAtOutputApproval, 4)]
             };
 
-            var metadata = FederatedStudyVersions.ToTesTask(version, minimum).Logs![0].Metadata!;
+            var metadata = FederatedStudyVersions.ToTesTask(version).Logs![0].Metadata!;
 
-            Assert.Equal((big, small, atMinimum), (metadata["hospital.a.n"], metadata["hospital.b.n"], metadata["hospital.c.n"]));
-            Assert.False(metadata.ContainsKey("hospital.d.n"));
-            Assert.False(metadata.ContainsKey("hospital.e.n"));
-            Assert.False(metadata.ContainsKey("hospital.f.n"));
+            Assert.Equal("120", metadata["hospital.a.n"]);
+            Assert.False(metadata.ContainsKey("hospital.d.n") || metadata.ContainsKey("hospital.e.n") || metadata.ContainsKey("hospital.f.n"));
         }
     }
 }
