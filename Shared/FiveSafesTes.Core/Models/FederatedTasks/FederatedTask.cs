@@ -48,6 +48,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>Lowercase hex SHA-256 of the stored result file.</summary>
         [MaxLength(64)]
         public string? ResultSha256 { get; set; }
+
+        /// <summary>
+        /// The hospital's n (the result's n), kept when its result arrives so the study's metadata can show it to DAAMS for the
+        /// SPMS reviewer, masked below the minimum. Never the hospital's values.
+        /// </summary>
+        public long? ResultN { get; set; }
         public string? ErrorCode { get; set; }
         public string? ResultErrorMessage { get; set; }
 

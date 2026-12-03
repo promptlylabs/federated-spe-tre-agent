@@ -29,6 +29,14 @@ namespace Submission.Api.Models
         /// </summary>
         public int StudyTimeoutMinutes { get; set; } = 10080;
 
+        public const int DefaultSmallNumberMinimum = 10;
+
+        /// <summary>
+        /// A released hospital's n below this is shown to DAAMS as "&lt;minimum", never the number. Keep it equal to the aggregator's
+        /// SmallNumberMinimum and to SPMS's ACRO minimum (safe_threshold 10). A value below 1 is used as 1.
+        /// </summary>
+        public int SmallNumberMinimum { get; set; } = DefaultSmallNumberMinimum;
+
         /// <summary>How often the sweep decides study versions' outcomes. Deadlines are in days, so this need not be fast.</summary>
         public int StudySweepSeconds { get; set; } = 300;
 

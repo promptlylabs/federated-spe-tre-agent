@@ -1,6 +1,7 @@
 using FiveSafesTes.Core.Models.FederatedTasks;
 using FiveSafesTes.Core.Models.Tes;
 using Newtonsoft.Json;
+using Submission.Api.Models;
 
 namespace Submission.Api.Services
 {
@@ -73,7 +74,8 @@ namespace Submission.Api.Services
         /// (docs/federated-tasks.md, "Reading a study") and, in metadata, the outcome and each hospital's task id and phase in
         /// fed.sites order. The parts must be loaded. Never any result content: only the pooled result's hash.
         /// </summary>
-        public static TesTask ToTesTask(FederatedStudyVersion version)
+        /// <param name="smallNumberMinimum">A released hospital's n below it is shown as "&lt;minimum" (FederatedTaskSettings:SmallNumberMinimum).</param>
+        public static TesTask ToTesTask(FederatedStudyVersion version, int smallNumberMinimum = FederatedTaskSettings.DefaultSmallNumberMinimum)
         {
             var task = (string.IsNullOrEmpty(version.TesTaskJson) ? null : JsonConvert.DeserializeObject<TesTask>(version.TesTaskJson)) ?? new TesTask();
             task.Id = version.VersionId.ToString();
@@ -97,10 +99,19 @@ namespace Submission.Api.Services
             Add(metadata, "error_code", version.Outcome == FederatedStudyOutcome.Failed ? version.AggregationErrorCode : null);
             Add(metadata, "result_sha256", version.PooledResultSha256);
             var sites = version.Sites.Split('|').ToList();
+            // Only once the version has an outcome, when no other hospital can release: a figure shown earlier could be masked
+            // by a later release, and subtracting it from the pooled n would undo the masking.
+            var shownN = version.Outcome is null
+                ? new Dictionary<FederatedTask, string>()
+                : HospitalN(version.Parts.OrderBy(p => sites.IndexOf(p.TreName)).ToList(), smallNumberMinimum);
             foreach (var part in version.Parts.OrderBy(p => sites.IndexOf(p.TreName)))
             {
                 metadata[$"hospital.{part.TreName}.task_id"] = part.TaskId.ToString();
                 metadata[$"hospital.{part.TreName}.phase"] = FederatedTaskPhases.ToWire(part.Phase);
+                if (shownN.TryGetValue(part, out var n))
+                {
+                    metadata[$"hospital.{part.TreName}.n"] = n;
+                }
             }
 
             task.Logs = [new TesTaskLog { Metadata = metadata }];
@@ -187,6 +198,30 @@ namespace Submission.Api.Services
                     })
                     .ToList()
             };
+        }
+
+        /// <summary>Shown when a hospital's n is hidden so that a small one can't be worked out by subtraction.</summary>
+        public const string MaskedN = "masked";
+
+        /// <summary>
+        /// For the SPMS reviewer: how many people each released hospital's result is based on. Never the hospital's values, and
+        /// never to reach the researcher. A count below the minimum is shown as "&lt;minimum". The pooled result's n is the sum
+        /// of the released ones, so when exactly one is below the minimum the next-smallest is hidden too ("masked"):
+        /// subtraction then gives only the sum of two (secondary suppression). Parts in fed.sites order; ties go to the first.
+        /// </summary>
+        private static Dictionary<FederatedTask, string> HospitalN(IReadOnlyList<FederatedTask> parts, int smallNumberMinimum)
+        {
+            var minimum = Math.Max(1, smallNumberMinimum);
+            var released = parts.Where(p => p.Phase == FederatedTaskPhase.Released && p.ResultN != null).ToList();
+            var shown = released.ToDictionary(p => p, p => p.ResultN!.Value < minimum
+                ? $"<{minimum}"
+                : p.ResultN.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var small = released.Count(p => p.ResultN < minimum);
+            if (small == 1 && released.Where(p => p.ResultN >= minimum).OrderBy(p => p.ResultN).FirstOrDefault() is { } next)
+            {
+                shown[next] = MaskedN;
+            }
+            return shown;
         }
 
         private static DateTime? Utc(DateTime? at) => at is { } value ? DateTime.SpecifyKind(value, DateTimeKind.Utc) : null;

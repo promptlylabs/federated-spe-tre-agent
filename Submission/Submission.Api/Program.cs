@@ -115,6 +115,11 @@ if (federatedTaskSettingsProblems.Count > 0 && !Microsoft.EntityFrameworkCore.EF
     throw new InvalidOperationException("Federated task settings are wrong: " + string.Join("; ", federatedTaskSettingsProblems));
 }
 builder.Services.AddSingleton(federatedTaskSettings);
+if (federatedTaskSettings.SmallNumberMinimum < 1 && !Microsoft.EntityFrameworkCore.EF.IsDesignTime)
+{
+    Log.Warning("FederatedTaskSettings:SmallNumberMinimum is {Value}; 1 is used. Keep it equal to the aggregator's and SPMS's ACRO minimum",
+        federatedTaskSettings.SmallNumberMinimum);
+}
 builder.Services.AddSingleton<IFederatedResultStore>(_ => new RustFsFederatedResultStore(federatedResultsStorageSettings));
 builder.Services.AddSingleton<IFederatedTaskDispatch, AgentPollDispatch>();
 // Intake checks each study's data permit with DAAMS. Without an address every study is refused with permit_unavailable,
