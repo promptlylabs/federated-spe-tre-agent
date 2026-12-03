@@ -212,7 +212,7 @@ namespace Submission.Api.Tests
             var version = new FederatedStudyVersion
             {
                 VersionId = Guid.NewGuid(), StudyId = "study-1", Version = 1, Sites = string.Join('|', sites), SubmittedAt = Submitted,
-                DeadlineAt = Submitted.AddDays(7), TesTaskJson = "{}",
+                DeadlineAt = Submitted.AddDays(7), TesTaskJson = "{}", Outcome = FederatedStudyOutcome.ReadyForAggregation,
                 Parts = sites.Select((tre, i) => new FederatedTask { TaskId = Guid.NewGuid(), TreName = tre, Phase = FederatedTaskPhase.Released, ResultN = values[i] }).ToList()
             };
 
@@ -221,8 +221,12 @@ namespace Submission.Api.Tests
             Assert.Equal(expected, string.Join(',', sites.Select(tre => metadata[$"hospital.{tre}.n"])));
         }
 
+        /// <summary>
+        /// Shown only once the version has an outcome, when no other hospital can release: a figure shown earlier could be
+        /// masked by a later release, and subtracting it from the pooled n would undo the masking.
+        /// </summary>
         [Fact]
-        public void No_n_is_shown_for_a_hospital_that_hasnt_released_or_whose_n_wasnt_kept()
+        public void No_n_is_shown_before_the_outcome_or_for_a_hospital_that_hasnt_released_or_whose_n_wasnt_kept()
         {
             FederatedTask Part(string tre, FederatedTaskPhase phase, long? n) =>
                 new() { TaskId = Guid.NewGuid(), TreName = tre, Phase = phase, ResultN = n };
@@ -234,6 +238,9 @@ namespace Submission.Api.Tests
                     Part("e", FederatedTaskPhase.Running, 4), Part("f", FederatedTaskPhase.RejectedAtOutputApproval, 4)]
             };
 
+            Assert.DoesNotContain(FederatedStudyVersions.ToTesTask(version).Logs![0].Metadata!.Keys, k => k.EndsWith(".n"));
+
+            version.Outcome = FederatedStudyOutcome.ReadyForAggregation;
             var metadata = FederatedStudyVersions.ToTesTask(version).Logs![0].Metadata!;
 
             Assert.Equal("120", metadata["hospital.a.n"]);

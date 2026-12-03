@@ -99,7 +99,11 @@ namespace Submission.Api.Services
             Add(metadata, "error_code", version.Outcome == FederatedStudyOutcome.Failed ? version.AggregationErrorCode : null);
             Add(metadata, "result_sha256", version.PooledResultSha256);
             var sites = version.Sites.Split('|').ToList();
-            var shownN = HospitalN(version.Parts.OrderBy(p => sites.IndexOf(p.TreName)).ToList(), smallNumberMinimum);
+            // Only once the version has an outcome, when no other hospital can release: a figure shown earlier could be masked
+            // by a later release, and subtracting it from the pooled n would undo the masking.
+            var shownN = version.Outcome is null
+                ? new Dictionary<FederatedTask, string>()
+                : HospitalN(version.Parts.OrderBy(p => sites.IndexOf(p.TreName)).ToList(), smallNumberMinimum);
             foreach (var part in version.Parts.OrderBy(p => sites.IndexOf(p.TreName)))
             {
                 metadata[$"hospital.{part.TreName}.task_id"] = part.TaskId.ToString();
