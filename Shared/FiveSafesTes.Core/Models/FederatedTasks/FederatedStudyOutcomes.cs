@@ -113,11 +113,15 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             return true;
         }
 
-        /// <summary>Ends aggregation as failed with <paramref name="code"/>. No pooled result. Nothing is saved here.</summary>
-        public static void Fail(FederatedStudyVersion version, DateTime nowUtc, string code, string message)
+        /// <summary>
+        /// Ends aggregation as failed with <paramref name="code"/>, and <paramref name="line"/> when aggregate() failed at a known
+        /// line of analysis.py. No pooled result. Nothing is saved here.
+        /// </summary>
+        public static void Fail(FederatedStudyVersion version, DateTime nowUtc, string code, string message, int? line = null)
         {
             version.Outcome = FederatedStudyOutcome.Failed;
             version.AggregationErrorCode = code;
+            version.AggregationErrorLine = line;
             version.OutcomeMessage = message;
             version.OutcomeAt = nowUtc;
         }

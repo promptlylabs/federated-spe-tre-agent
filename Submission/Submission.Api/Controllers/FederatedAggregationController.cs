@@ -275,7 +275,8 @@ namespace Submission.Api.Controllers
                     case FederatedAggregationPhases.Failed:
                         // The line helps the researcher find the fault; it's the only detail taken, and it's a number.
                         FederatedStudyOutcomes.Fail(version, now, form.ErrorCode!,
-                            FailureMessages[form.ErrorCode!] + (form.ErrorLine is { } failedLine ? $" (analysis.py line {failedLine})" : ""));
+                            FailureMessages[form.ErrorCode!] + (form.ErrorLine is { } failedLine ? $" (analysis.py line {failedLine})" : ""),
+                            form.ErrorLine);
                         break;
                     default:
                         var released = version.Parts.Count(p => p.Phase == FederatedTaskPhase.Released);
@@ -376,6 +377,7 @@ namespace Submission.Api.Controllers
                 version.ReadyAt = now;
                 version.AggregationStartedAt = null;
                 version.AggregationErrorCode = null;
+                version.AggregationErrorLine = null;
                 version.OutcomeMessage = $"retried by an orchestrator admin after {code}";
                 version.OutcomeAt = now;
                 FederatedAudit.Add(_db, FiveSafesTes.Core.Models.LogType.FederatedAggregationRetried, User, HttpContext,

@@ -148,6 +148,23 @@ namespace Submission.Api.Tests
             AssertError(await Report(other, "failed", "code_error", errorLine: 0), 400, "invalid_task");
 
             Assert.EndsWith("(analysis.py line 7)", Reload(version).OutcomeMessage);
+            // In its own field too, next to error_code, so DAAMS can show the line in its own words.
+            var stored = Reload(version);
+            Assert.Equal(7, stored.AggregationErrorLine);
+            var metadata = FederatedStudyVersions.ToTesTask(stored).Logs![0].Metadata!;
+            Assert.Equal(("code_error", "7"), (metadata["error_code"], metadata["error_line"]));
+        }
+
+        [Fact]
+        public async Task A_code_error_without_a_line_has_no_error_line()
+        {
+            var version = Seed(FederatedStudyOutcome.ReadyForAggregation, "{\"n\":3}", "{\"n\":1}");
+
+            Assert.IsType<OkObjectResult>(await Report(version, "failed", "code_error"));
+
+            var stored = Reload(version);
+            Assert.Null(stored.AggregationErrorLine);
+            Assert.False(FederatedStudyVersions.ToTesTask(stored).Logs![0].Metadata!.ContainsKey("error_line"));
         }
 
         [Fact]
@@ -326,6 +343,7 @@ namespace Submission.Api.Tests
         {
             var version = Seed(outcome, "{\"n\":3}", "{\"n\":1}");
             version.AggregationErrorCode = code;
+            version.AggregationErrorLine = 7;
             version.AggregationStartedAt = Ready;
             version.ReadyAt = Ready;
             _db.SaveChanges();
@@ -338,6 +356,7 @@ namespace Submission.Api.Tests
                 Assert.IsType<OkObjectResult>(result);
                 Assert.Equal(FederatedStudyOutcome.ReadyForAggregation, stored.Outcome);
                 Assert.Null(stored.AggregationErrorCode);
+                Assert.Null(stored.AggregationErrorLine);
                 Assert.Null(stored.AggregationStartedAt);
                 Assert.True(stored.ReadyAt > Ready);
             }

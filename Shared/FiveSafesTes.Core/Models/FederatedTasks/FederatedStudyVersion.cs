@@ -82,6 +82,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>Why aggregation failed (outcome <see cref="FederatedStudyOutcome.Failed"/>).</summary>
         public string? AggregationErrorCode { get; set; }
 
+        /// <summary>
+        /// The line of analysis.py where the researcher's aggregate() failed, when pooling failed with code_error and the
+        /// aggregator knew it; null otherwise. Shown to DAAMS as error_line. A hospital's failure never carries a line.
+        /// </summary>
+        public int? AggregationErrorLine { get; set; }
+
         public string? PooledResultBucket { get; set; }
         public string? PooledResultKey { get; set; }
 

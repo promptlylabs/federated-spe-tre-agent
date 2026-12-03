@@ -84,6 +84,9 @@ namespace Submission.Api.Migrations
                     b.Property<string>("AggregationErrorCode")
                         .HasColumnType("text");
 
+                    b.Property<int?>("AggregationErrorLine")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime?>("AggregationStartedAt")
                         .HasColumnType("timestamp with time zone");
 
