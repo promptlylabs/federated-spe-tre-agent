@@ -93,7 +93,7 @@ namespace Submission.Api.Controllers
 
             // DAAMS's client cancels for the researcher; the orchestrator's own admin (a token with both roles too) for itself.
             var stop = FederatedCallers.IsAdmin(User)
-                ? FederatedStop.ByOrchestrator(User.FindFirst("preferred_username")?.Value)
+                ? FederatedStop.ByOrchestrator()
                 : FederatedStop.ByResearcher();
             var result = await new FederatedStudyCancel(_db).CancelAsync(id, stop, User, HttpContext, cancellationToken);
             return result.StatusCode switch

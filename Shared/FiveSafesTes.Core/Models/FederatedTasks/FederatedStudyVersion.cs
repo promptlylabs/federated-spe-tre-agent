@@ -62,8 +62,8 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         public string? OutcomeMessage { get; set; }
 
         /// <summary>
-        /// Who stopped the version, when a named person did: DAAMS's administrator (halted_by_administrator), or the orchestrator
-        /// admin's username (canceled_by_orchestrator). Null otherwise.
+        /// Who stopped the version: DAAMS's administrator's name (halted_by_administrator), or "orchestrator"
+        /// (canceled_by_orchestrator; the admin's username is in the audit only). Null otherwise.
         /// </summary>
         public string? StoppedBy { get; set; }
 

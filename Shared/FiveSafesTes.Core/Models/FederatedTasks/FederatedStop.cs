@@ -10,9 +10,15 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         public static FederatedStop ByResearcher() =>
             new(FederatedStudyOutcomeReasons.CanceledByResearcher, "the researcher cancelled the study");
 
-        /// <summary>The orchestrator's own admin (dare-control-admin), by their username.</summary>
-        public static FederatedStop ByOrchestrator(string? username) =>
-            new(FederatedStudyOutcomeReasons.CanceledByOrchestrator, "an orchestrator admin cancelled the study", username);
+        /// <summary>
+        /// The orchestrator's own admin (dare-control-admin). Shown as "orchestrator": the admin's username is kept in the audit
+        /// entry only, never shown to DAAMS.
+        /// </summary>
+        public static FederatedStop ByOrchestrator() =>
+            new(FederatedStudyOutcomeReasons.CanceledByOrchestrator, "an orchestrator admin cancelled the study", Orchestrator);
+
+        /// <summary>What <c>stopped_by</c> says when the orchestrator's own admin stopped the study.</summary>
+        public const string Orchestrator = "orchestrator";
 
         /// <summary>DAAMS's administrator halted the study, with their name and reason.</summary>
         public static FederatedStop ByAdministrator(string name, string reason) =>

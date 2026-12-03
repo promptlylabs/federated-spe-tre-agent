@@ -423,8 +423,8 @@ public class TesRoutesTests
     // admin the orchestrator's (a token with both roles is the admin).
     [Theory]
     [InlineData("submitter", "canceled_by_researcher", null)]
-    [InlineData("admin", "canceled_by_orchestrator", "control-admin")]
-    [InlineData("both", "canceled_by_orchestrator", "control-admin")]
+    [InlineData("admin", "canceled_by_orchestrator", "orchestrator")] // the admin's username is in the audit only
+    [InlineData("both", "canceled_by_orchestrator", "orchestrator")]
     public async Task A_TES_cancel_records_who_stopped_the_study(string caller, string reason, string? stoppedBy)
     {
         using var db = NewDb();

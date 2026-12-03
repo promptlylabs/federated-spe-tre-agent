@@ -1845,7 +1845,8 @@ namespace Submission.Api.Tests
             var view = ViewOf(await Cancel(db, version.VersionId));
 
             Assert.Equal("canceling", view.State);
-            Assert.Equal(("canceled", "canceled_by_orchestrator", "dare-admin"), (view.Outcome, view.OutcomeReason, view.StoppedBy));
+            Assert.Equal(("canceled", "canceled_by_orchestrator", "orchestrator"), (view.Outcome, view.OutcomeReason, view.StoppedBy));
+            Assert.Equal("dare-admin", db.AuditLogs.Single(a => a.LogType == FiveSafesTes.Core.Models.LogType.FederatedStudyCanceled).LoggedInUserName);
             Assert.NotNull(view.CanceledAt);
             Assert.Equal(view.OutcomeAt, view.CanceledAt);
             Assert.Equal(FederatedTaskPhase.Released, Reload(db, released.TaskId).Phase);
