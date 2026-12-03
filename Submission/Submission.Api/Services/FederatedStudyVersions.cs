@@ -97,6 +97,9 @@ namespace Submission.Api.Services
             Add(metadata, "stop_reason", version.StopReason);
             Add(metadata, "outcome_at", Utc(version.OutcomeAt)?.ToString("O"));
             Add(metadata, "error_code", version.Outcome == FederatedStudyOutcome.Failed ? version.AggregationErrorCode : null);
+            // The line of analysis.py where aggregate() failed, so DAAMS can show it in its own words.
+            Add(metadata, "error_line", version.Outcome == FederatedStudyOutcome.Failed
+                ? version.AggregationErrorLine?.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
             Add(metadata, "result_sha256", version.PooledResultSha256);
             var sites = version.Sites.Split('|').ToList();
             var shownN = HospitalN(version.Parts.OrderBy(p => sites.IndexOf(p.TreName)).ToList(), smallNumberMinimum);

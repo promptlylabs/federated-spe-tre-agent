@@ -92,6 +92,9 @@ public class AggregationTests
         Assert.Equal(("failed", "code_error"), (ended.Outcome, ended.AggregationErrorCode));
         // The line of aggregate() that raised (line 6 of Code.AggregateRaises), and nothing of the exception itself.
         Assert.Equal("aggregate() could not be imported, is missing, or raised an exception (analysis.py line 6)", ended.OutcomeMessage);
+        // And in its own field on TES, next to error_code, for DAAMS.
+        var (_, task) = await stack.Submission.TesAsync(HttpMethod.Get, $"/v1/tasks/{version.VersionId}?view=BASIC");
+        Assert.Equal("6", task!["logs"]![0]!["metadata"]!["error_line"]!.GetValue<string>());
         Assert.Null(ended.PooledResultSha256);
         Assert.Null(await stack.Results.GetPooledAsync(version.VersionId!));
     }
