@@ -125,16 +125,8 @@ namespace Submission.Api.Services
                     }
                 }
 
-                // The permit is checked once per call, after the replay check: a retry of an accepted submission gets its study
-                // back even if the permit has ended since. DAAMS's status is the only judge; no dates are compared.
-                permitStatus ??= await _permits.GetStatusAsync(spec.PermitId, cancellationToken);
-                if (PermitRefusal(permitStatus.Value) is { } refusal)
-                {
-                    return refusal;
-                }
-
-                // A submitter adds versions only to its own studies. Before the open-version rule, so a 409 never reveals another
-                // submitter's study.
+                // A submitter adds versions only to its own studies. Before the permit and the open-version rule, so the answer
+                // never depends on DAAMS and a 409 never reveals another submitter's study.
                 if (!FederatedCallers.IsAdmin(user))
                 {
                     var subject = FederatedCallers.SubjectOf(user);
@@ -142,6 +134,14 @@ namespace Submission.Api.Services
                     {
                         return Error(StatusCodes.Status404NotFound, FederatedTaskErrorCodes.StudyNotFound, $"study '{spec.StudyId}' was not found");
                     }
+                }
+
+                // The permit is checked once per call, after the replay check: a retry of an accepted submission gets its study
+                // back even if the permit has ended since. DAAMS's status is the only judge; no dates are compared.
+                permitStatus ??= await _permits.GetStatusAsync(spec.PermitId, cancellationToken);
+                if (PermitRefusal(permitStatus.Value) is { } refusal)
+                {
+                    return refusal;
                 }
 
                 // Only the latest version can block: an older one is either ended or was followed by a newer submission.

@@ -155,14 +155,14 @@ Every 4xx from these endpoints has the same JSON body. Its keys are the same as 
 | 400 | `invalid_result` | `ReportResult`: the result file is not valid, or does not match the task. |
 | 400 | `result_too_large` | `ReportResult`: the result file is over 65536 bytes. |
 | 404 | `task_not_found` | No such task. `ReportProgress` and `ReportResult` also return this for a task that belongs to another TRE. |
-| 404 | `study_not_found` | `GetStudy`, `GetStudyVersion` or `Cancel`: no such study, version or version ID. |
+| 404 | `study_not_found` | `GetStudy`, `GetStudyVersion`, `GetStudyResult` or `Cancel`: no such study, version or version ID, or one of another submitter. `Enqueue` and `POST /v1/tasks`: a new version of another submitter's study. |
 | 404 | `result_not_found` | `GetTaskResult`: the task is not `released`. |
 | 409 | `task_already_reported` | `ReportResult` or `ReportProgress` for a task that is already final. When the task is `released`, the body also has `result_sha256` and `result_key`. |
 | 409 | `invalid_transition` | `ReportProgress` asks to go back to an earlier phase. |
 | 409 | `study_version_open` | `Enqueue` for a study whose latest version is still open. The body also has `version_id`, the open version. Cancel it or wait for it to end. |
 | 409 | `task_busy` | `ReportProgress`, `ReportResult` or `Cancel` lost a race with other reports for the same task or version three times in a row; or `Enqueue` lost the version number to other submissions of the same study three times. Nothing was recorded. Send it again. |
 | 409 | `task_canceling` | `ReportResult` or `ReportProgress` for a task the orchestrator is cancelling. Only the cancel confirmation (`ReportProgress` with `canceled`) is accepted. See "Cancelling a study version". |
-| 409 | `task_already_finished` | `Cancel` for a version that already has an outcome other than `canceled`. |
+| 409 | `task_already_finished` | `Cancel` or `POST /v1/tasks/{id}:cancel` for a version that already has an outcome other than `canceled`; `ReportAggregation` for a version no longer `ready_for_aggregation`. |
 | 500 | `internal_error` | `GetTaskResult`: the stored file does not match its SHA-256. The file is not returned. |
 | 503 | `storage_unavailable` | The orchestrator bucket cannot be reached, or `ReportResult` lost a race and could not read the task again. For `ReportResult` the task keeps its phase and the Agent sends the report again at the next poll. |
 
@@ -429,7 +429,7 @@ DAAMS, or any GA4GH TES 1.1 client, submits, follows, lists and cancels studies 
 - **The orchestrator admin** (`dare-control-admin`) can call every route and sees every study.
 - **A submitter** (`dare-federated-submitter`; DAAMS's Keycloak client) can submit (`POST /v1/tasks`), read (`GET /v1/tasks/{id}`), list (`GET /v1/tasks`) and cancel (`POST /v1/tasks/{id}:cancel`) its own study versions and their hospitals' tasks, and fetch their pooled result (`GET /api/FederatedTask/GetStudyResult`). Every other route is the admin's: a hospital's own result (`GetTaskResult`), the audit, and the other `/api/FederatedTask` routes.
 - **Ownership** is recorded at intake as the token's Keycloak subject (`sub`), the account's fixed id, not its username. A version recorded before submitters existed has no owner and is the admin's only.
-- **Another submitter's study is not found:** a version, a hospital's task or a pooled result of another submitter gives 404 (`task_not_found`, or `study_not_found` on `/api/FederatedTask`), never 403, so a caller can't tell it exists. Submitting a new version of a study someone else owns also gives 404 `study_not_found`, checked before the open-version rule. A `fed.request_id` already used by another submitter gives 409 `request_id_conflict`, without the other version's ID.
+- **Another submitter's study is not found:** a version, a hospital's task or a pooled result of another submitter gives 404 (`task_not_found`, or `study_not_found` on `/api/FederatedTask`), never 403, so a caller can't tell it exists. Submitting a new version of a study someone else owns also gives 404 `study_not_found`, checked before the permit and the open-version rule, so the answer never depends on DAAMS. A `fed.request_id` already used by another submitter gives 409 `request_id_conflict`, without the other version's ID.
 - **A token with both roles** is the admin.
 - **A study keeps its owner:** a version the admin adds to a submitter's study stays the submitter's, so the submitter still sees it and can submit the next one.
 - **Not TES:** fetching the pooled result is a route of its own, and so will halting a study be (not built yet). TES has no call to fetch an output (it writes outputs to a URL the client names) and its cancel takes no body.
@@ -593,6 +593,9 @@ Besides the profile's own refusals, intake can answer:
 | 400 | `permit_revoked` | DAAMS reports the permit as revoked | "This data permit was revoked" |
 | 400 | `permit_not_started` | DAAMS reports the permit as active but not valid yet (its start date is in the future) | "This data permit has not started yet" |
 | 503 | `permit_unavailable` | The permit could not be checked with DAAMS | "Try again later"; nothing was submitted |
+| 404 | `study_not_found` | The study belongs to another submitter, or was created before submitters were recorded (checked before the permit) | "This study was not found" |
+| 409 | `study_version_open` | The study's latest version is still open; the body has its `version_id` | "A version of this study is still running" |
+| 409 | `request_id_conflict` | `fed.request_id` was already used for a different submission, by this submitter or another | "This submission was already used for different content" |
 
 Nothing is stored for a refused task, and no hospital receives anything. Every message is written for the researcher and repeats nothing submitted (no hospital names, permit IDs or code); DAAMS knows what it sent. A code DAAMS doesn't know: show a generic reason and the `error_message`.
 
@@ -794,12 +797,12 @@ TODO: researcher access scoped by study once study_id → project mapping exists
 | `result_too_large` | The result file is over 65536 bytes. Set by the Agent's follow-up report after a 400 from Submission. For a code run it is also set when `result.json` is over 65,536 bytes (message "the run produced a result file the TRE cannot accept"), or when the runner reports that the value from `site_analysis` is over 61,440 bytes (message "the result returned by site_analysis is larger than 61,440 bytes"). |
 | `result_not_found` | API only (`GetTaskResult`). The task has no result file. |
 | `task_not_found` | API only, 404. No such task (see "API errors"). |
-| `study_not_found` | API only, 404. No such study, version or version ID. |
+| `study_not_found` | API only, 404. No such study, version or version ID, or one of another submitter (also from intake, for a new version of another submitter's study). |
 | `task_already_reported` | API only, 409. A report for a task that is already final. |
 | `study_version_open` | Intake only, 409. The study's latest version is still open; the body has its `version_id`. |
 | `request_id_conflict` | Intake only, 409. `fed.request_id` was already used for a different submission. |
 | `task_canceling` | API only, 409. A report for a task the orchestrator is cancelling. |
-| `task_already_finished` | API only, 409. `Cancel` for a version that already has an outcome other than `canceled`. |
+| `task_already_finished` | API only, 409. A cancel for a version that already has an outcome other than `canceled`, or an aggregation report for a version no longer `ready_for_aggregation`. |
 | `aggregation_timeout` | A study's outcome: it was ready for aggregation but not pooled within `AggregationTimeoutMinutes` (see "Pooling the results"). |
 | `small_numbers` | A study's outcome: the pooled `n` is below `SmallNumberMinimum`, so nothing is pooled (see "Small numbers in the pooled result"). |
 | `invalid_signature` | A hospital refused the task before running it: its signature (`fed.signature`) is missing, from a key the hospital doesn't trust, or doesn't match the task (phase `rejected_by_input_checks`; see "Task signing"). The details are in the Agent's log. |
