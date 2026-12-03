@@ -249,6 +249,8 @@ public class FederatedCodeTaskProfileTests
     [InlineData("..", "ana", "invalid_task")]   // would change the lookup's path
     [InlineData(".", "ana", "invalid_task")]
     [InlineData("   ", "ana", "invalid_task")]
+    [InlineData(" P-1", "ana", "invalid_task")]  // a space before or after: DAAMS would answer 404 with no hint why
+    [InlineData("P-1 ", "ana", "invalid_task")]
     [InlineData("P\n1", "ana", "invalid_task")]
     [InlineData("", "ana", "invalid_task")]
     [InlineData("pppppppppppppppppppppppppppppppppppppppppppppppppp1", "ana", "invalid_task")]

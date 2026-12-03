@@ -57,13 +57,15 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         /// <summary>
         /// A permit number as DAAMS writes it: generated (PT-HDAB-YYYY-NNNNN) or typed by hand in Lake Admin, free text that may
-        /// hold a slash or a space. 1 to 50 UTF-16 code units, not only whitespace; no control, invisible or direction-changing
+        /// hold a slash or a space. 1 to 50 UTF-16 code units, with no whitespace at either end; no control, invisible or direction-changing
         /// characters (Unicode Cc, Cf, Zl, Zp) and no lone surrogates; and no "." or ".." between slashes. The number is escaped
         /// into one path segment of DAAMS's lookup, but a proxy that decodes %2F before routing would read those as path steps.
         /// </summary>
         private static bool IsValidPermitId(string? value)
         {
-            if (string.IsNullOrWhiteSpace(value) || value.Length > MaxPermitIdLength) return false;
+            // No space before or after: DAAMS would look the number up with it and answer 404, with no hint why.
+            if (string.IsNullOrWhiteSpace(value) || value.Length > MaxPermitIdLength
+                || char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1])) return false;
             for (var i = 0; i < value.Length; i++)
             {
                 if (char.IsHighSurrogate(value[i]) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
@@ -251,7 +253,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                     permitId = permit;
                 else if (intake is not null)
                     return Fail(FederatedTaskErrorCodes.InvalidTask,
-                        $"tag '{PermitIdTag}' must be 1 to {MaxPermitIdLength} characters, not only spaces, without control or invisible characters, and with no '.' or '..' between slashes");
+                        $"tag '{PermitIdTag}' must be 1 to {MaxPermitIdLength} characters, not starting or ending with a space, without control or invisible characters, and with no '.' or '..' between slashes");
             }
 
             string? requestedBy = null;
