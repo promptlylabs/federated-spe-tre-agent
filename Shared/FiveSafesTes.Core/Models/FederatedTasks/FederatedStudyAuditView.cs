@@ -21,6 +21,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         [JsonProperty("deadline_at")] public DateTime DeadlineAt { get; set; }
         [JsonProperty("outcome")] public string? Outcome { get; set; }
         [JsonProperty("outcome_reason")] public string? OutcomeReason { get; set; }
+        /// <summary>Who stopped the version and why, when a named person did (see FederatedStudyVersion.StoppedBy).</summary>
+        [JsonProperty("stopped_by")] public string? StoppedBy { get; set; }
+        [JsonProperty("stop_reason")] public string? StopReason { get; set; }
         [JsonProperty("outcome_message")] public string? OutcomeMessage { get; set; }
         [JsonProperty("outcome_at")] public DateTime? OutcomeAt { get; set; }
         [JsonProperty("ready_at")] public DateTime? ReadyAt { get; set; }

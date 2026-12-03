@@ -446,10 +446,6 @@ namespace Submission.Api.Controllers
         }
 
         /// <summary>
-        /// Cancels a study version. A queued part, which no hospital has picked up, is cancelled at once. A part a hospital
-        /// has picked up waits in canceling until that hospital confirms it withdrew the review and removed the result.
-        /// </summary>
-        /// <summary>
         /// DAAMS halts a study version through Lake Admin: as its administrator (a name and a reason, both required), or because
         /// the study's permit was revoked. The version stops as a cancel does, recorded as halted_by_administrator or
         /// permit_revoked. Not a TES route: TES cancel takes no body. A submitter halts only its own studies.
@@ -493,11 +489,18 @@ namespace Submission.Api.Controllers
             return await new FederatedStudyCancel(_DbContext).CancelAsync(id, stop, User, HttpContext, cancellationToken, FiveSafesTes.Core.Models.LogType.FederatedStudyHalted);
         }
 
-        /// <summary>Text for a halt: not only whitespace, at most <paramref name="max"/> characters, no control characters (line breaks in a reason).</summary>
+        /// <summary>
+        /// Text for a halt, held to the same characters as permit numbers: not only whitespace, at most <paramref name="max"/>
+        /// characters, nothing invisible or broken (line breaks allowed in a reason). A name has no space at either end.
+        /// </summary>
         private static bool IsHaltText(string? value, int max, bool allowLineBreaks) =>
-            !string.IsNullOrWhiteSpace(value) && value.Length <= max
-            && value.All(c => !char.IsControl(c) || (allowLineBreaks && c is '\n' or '\r'));
+            !string.IsNullOrWhiteSpace(value) && value.Length <= max && FederatedText.IsVisible(value, allowLineBreaks)
+            && (allowLineBreaks || (!char.IsWhiteSpace(value[0]) && !char.IsWhiteSpace(value[^1])));
 
+        /// <summary>
+        /// Cancels a study version. A queued part, which no hospital has picked up, is cancelled at once. A part a hospital
+        /// has picked up waits in canceling until that hospital confirms it withdrew the review and removed the result.
+        /// </summary>
         [Authorize(Roles = "dare-control-admin")]
         [HttpPost]
         [Route("Cancel")]

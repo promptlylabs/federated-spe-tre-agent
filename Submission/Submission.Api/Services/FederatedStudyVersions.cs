@@ -161,6 +161,8 @@ namespace Submission.Api.Services
                 DeadlineAt = DateTime.SpecifyKind(version.DeadlineAt, DateTimeKind.Utc),
                 Outcome = version.Outcome?.ToWire(),
                 OutcomeReason = version.OutcomeReason,
+                StoppedBy = version.StoppedBy,
+                StopReason = version.StopReason,
                 OutcomeMessage = version.OutcomeMessage,
                 OutcomeAt = Utc(version.OutcomeAt),
                 ReadyAt = Utc(version.ReadyAt),

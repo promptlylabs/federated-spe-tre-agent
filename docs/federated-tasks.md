@@ -253,7 +253,7 @@ On a `canceling` task, the Agent:
 3. deletes the saved result from `federated-outputs` (a store error stops here, and the next poll tries again);
 4. reports `ReportProgress` with `canceled`. Before Submission accepts it, it deletes any result file stored for the task (one can exist if a cancel raced a result report). A storage error answers 503 `storage_unavailable`, and the Agent confirms again at the next poll.
 
-Each part is safe to repeat, so if one fails the next poll does them again. The review record and its withdrawn marker stay in the TRE as the audit of what was reviewed; they hold no data. There is no standard TES cancel yet. `POST /tasks/{id}:cancel`, for DAAMS, is planned with the TES API task and will apply the same rules.
+Each part is safe to repeat, so if one fails the next poll does them again. The review record and its withdrawn marker stay in the TRE as the audit of what was reviewed; they hold no data.
 
 ### Halting a study version
 
@@ -262,7 +262,7 @@ Each part is safe to repeat, so if one fails the next poll does them again. The 
 - `{"type": "administrator", "administrator": "<name>", "reason": "<reason>"}`: the name (1 to 256 characters, no control characters) and the reason (1 to 2000 characters, no control characters except line breaks) are required, neither only spaces. The version gets reason `halted_by_administrator`, with `stopped_by` the name and `stop_reason` the reason.
 - `{"type": "permit_revoked"}`: the version gets reason `permit_revoked`; any name or reason sent is ignored.
 
-Another type, or missing or broken fields: 400 `invalid_task`, and nothing changes. (A body that isn't JSON gets ASP.NET's own 400.) Otherwise the version stops exactly as a cancel does: the outcome `canceled`, the same clean-up at each hospital, and an audit entry `study_halted` naming the caller (Lake Admin's account), the type, and the administrator's name and reason. A version that is already `canceled`, for any reason, answers 200 unchanged with no new audit entry; one that ended otherwise, 409 `task_already_finished`.
+Another type, or missing or broken fields: 400 `invalid_task`, and nothing changes. (A body that isn't JSON gets ASP.NET's own 400.) Otherwise the version stops exactly as a cancel does: the outcome `canceled`, the same clean-up at each hospital, and an audit entry `study_halted` naming the caller (Lake Admin's account), the outcome reason (`halted_by_administrator` or `permit_revoked`), and the administrator's name and reason. A version that is already `canceled`, for any reason, answers 200 unchanged with no new audit entry; one that ended otherwise, 409 `task_already_finished`.
 
 ### Pooling the results
 
@@ -344,7 +344,7 @@ Stuck or broken pooling. A version that waits longer than `AggregationTimeoutMin
 
 Without a stored result, `result_sha256` is null and `outcome`, `outcome_reason` and `aggregation_error_code` say why. Reviewer names are not included: they stay in each hospital's review record (`federated-outputs/<taskId>.review.json`); the orchestrator records the decision and its time. `submitted_by` is the submitter's `preferred_username`, recorded from versions submitted after this change.
 
-Audit log. Submission also writes an entry to its audit log (`AuditLogs`) in the same save as each change: `FederatedStudySubmitted` (Enqueue), `FederatedStudyCanceled` (Cancel), `FederatedPooledResultStored` (with the pooled hash) and `FederatedAggregationRetried`. Each has the user from the token (the aggregator's service account for a stored pooled result), the caller's IP, and the version ID, study and version number as JSON in `HistoricFormData`.
+Audit log. Submission also writes an entry to its audit log (`AuditLogs`) in the same save as each change: `FederatedStudySubmitted` (Enqueue and TES submit), `FederatedStudyCanceled` (Cancel and TES cancel), `FederatedStudyHalted` (Halt), `FederatedPooledResultStored` (with the pooled hash) and `FederatedAggregationRetried`. Each has the user from the token (the aggregator's service account for a stored pooled result), the caller's IP, and the version ID, study and version number as JSON in `HistoricFormData`; a stop also holds its `reason`, `stoppedBy` and `stopReason`.
 
 ### Reporting a result
 

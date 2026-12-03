@@ -83,6 +83,8 @@ public class FederatedHaltTests
         Assert.Equal((FederatedStudyOutcome.Canceled, "halted_by_administrator", "Ana Admin", "Misuse:\nexported data"),
             (v.Outcome, v.OutcomeReason, v.StoppedBy, v.StopReason));
         Assert.All(v.Parts, p => Assert.Equal(FederatedTaskPhase.Canceled, p.Phase));
+        var view = FederatedStudyVersions.ToAudit(_db.FederatedStudyVersions.Include(x => x.Parts).ThenInclude(p => p.PhaseChanges).Single(x => x.VersionId == id));
+        Assert.Equal(("Ana Admin", "Misuse:\nexported data"), (view.StoppedBy, view.StopReason));
         var audit = Assert.Single(_db.AuditLogs, a => a.LogType == LogType.FederatedStudyHalted);
         Assert.Contains("Ana Admin", audit.HistoricFormData);
         Assert.Contains("halted_by_administrator", audit.HistoricFormData);
@@ -113,7 +115,13 @@ public class FederatedHaltTests
         new FederatedHaltRequest { Type = "administrator", Administrator = new string('a', 257), Reason = "misuse" },
         new FederatedHaltRequest { Type = "administrator", Administrator = "Ana", Reason = new string('r', 2001) },
         new FederatedHaltRequest { Type = "administrator", Administrator = "Ana", Reason = "mis\tuse" },
-        new FederatedHaltRequest { Type = "administrator", Administrator = "A\nna", Reason = "misuse" }
+        new FederatedHaltRequest { Type = "administrator", Administrator = "A\nna", Reason = "misuse" },
+        // The same characters as for permit numbers: nothing invisible, direction-changing or broken, and no space around a name.
+        new FederatedHaltRequest { Type = "administrator", Administrator = "Ana\u202Enimda", Reason = "misuse" },
+        new FederatedHaltRequest { Type = "administrator", Administrator = "Ana\u200B", Reason = "misuse" },
+        new FederatedHaltRequest { Type = "administrator", Administrator = "Ana", Reason = "mis\u2028use" },
+        new FederatedHaltRequest { Type = "administrator", Administrator = "Ana", Reason = "mis" + (char)0xD800 + "use" },
+        new FederatedHaltRequest { Type = "administrator", Administrator = " Ana", Reason = "misuse" }
     };
 
     [Theory]
@@ -145,6 +153,20 @@ public class FederatedHaltTests
 
         Assert.Equal("permit_revoked", Stored(id).OutcomeReason);
         Assert.Single(_db.AuditLogs, a => a.LogType == LogType.FederatedStudyHalted);
+    }
+
+    [Fact]
+    public async Task A_study_its_permit_already_stopped_is_left_as_it_is()
+    {
+        var id = await Submit();
+        var v = _db.FederatedStudyVersions.Include(x => x.Parts).Single(x => x.VersionId == id);
+        FederatedStudyVersions.RequestCancel(v, DateTime.UtcNow, new FederatedStop(FederatedStudyOutcomeReasons.PermitEnded, "ended"));
+        _db.SaveChanges();
+
+        Assert.IsType<OkObjectResult>(await Studies(Daams()).Halt(id.ToString(), new FederatedHaltRequest { Type = "permit_revoked" }));
+
+        Assert.Equal("permit_ended", Stored(id).OutcomeReason);
+        Assert.DoesNotContain(_db.AuditLogs, a => a.LogType == LogType.FederatedStudyHalted);
     }
 
     [Fact]
