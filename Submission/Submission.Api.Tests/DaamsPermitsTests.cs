@@ -60,10 +60,11 @@ namespace Submission.Api.Tests
         {
             var handler = new ScriptedHandler("200 active");
 
-            await Client(handler).GetAsync("P 1", CancellationToken.None);
+            await Client(handler).GetAsync("Pedido 12/2026", CancellationToken.None);
 
+            // A hand-written number stays one path segment: the slash as %2F, the space as %20, and DAAMS's trailing slash.
             var request = Assert.Single(handler.Requests);
-            Assert.Equal("/api/permits/P%201/", request.RequestUri!.AbsolutePath);
+            Assert.Equal("/api/permits/Pedido%2012%2F2026/", request.RequestUri!.AbsolutePath);
             Assert.Equal("the-key", Assert.Single(request.Headers.GetValues("X-API-Key")));
         }
 

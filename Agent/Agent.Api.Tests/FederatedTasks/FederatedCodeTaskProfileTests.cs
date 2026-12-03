@@ -238,12 +238,14 @@ public class FederatedCodeTaskProfileTests
     [Theory]
     [InlineData("PERMIT-2026-000482", "ana.silva", null)]
     [InlineData(null, null, null)]
-    [InlineData("a/b", "ana", "invalid_task")]
-    [InlineData("../x", "ana", "invalid_task")]
-    [InlineData("..", "ana", "invalid_task")]
+    [InlineData("Pedido 12/2026", "ana", null)]  // written by hand in Lake Admin: free text, slash and spaces included
+    [InlineData("a/b", "ana", null)]
+    [InlineData("../x", "ana", null)]            // escaped in DAAMS's URL as ..%2Fx: one path segment
+    [InlineData("-x", "ana", null)]
+    [InlineData("..", "ana", "invalid_task")]   // would change the lookup's path
     [InlineData(".", "ana", "invalid_task")]
-    [InlineData("-x", "ana", "invalid_task")]
-    [InlineData("P 1", "ana", "invalid_task")]
+    [InlineData("   ", "ana", "invalid_task")]
+    [InlineData("P\n1", "ana", "invalid_task")]
     [InlineData("", "ana", "invalid_task")]
     [InlineData("pppppppppppppppppppppppppppppppppppppppppppppppppp1", "ana", "invalid_task")]
     [InlineData("P-1", "", "invalid_task")]
@@ -266,7 +268,7 @@ public class FederatedCodeTaskProfileTests
 
     // Informational at a hospital (no intake limits): a value it can't read is left out, never a reason to refuse the task.
     [Theory]
-    [InlineData("a/b", "ana")]
+    [InlineData("P\n1", "ana")]
     [InlineData("P-1", "ana\nx")]
     public void A_hospital_ignores_an_unreadable_permit_or_researcher(string permit, string researcher)
     {
@@ -277,7 +279,7 @@ public class FederatedCodeTaskProfileTests
         var result = FederatedTesProfile.Parse(task);
 
         Assert.True(result.IsSuccess, result.ErrorMessage);
-        Assert.Equal(permit == "a/b" ? null : permit, result.Spec!.PermitId);
+        Assert.Equal(permit.Contains('\n') ? null : permit, result.Spec!.PermitId);
         Assert.Equal(researcher.Contains('\n') ? null : researcher, result.Spec!.RequestedBy);
     }
 

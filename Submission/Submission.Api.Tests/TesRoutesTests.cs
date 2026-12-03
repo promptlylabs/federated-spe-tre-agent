@@ -374,6 +374,34 @@ public class TesRoutesTests
         Assert.Empty(db.FederatedStudyVersions);
     }
 
+    // A permit number written by hand in Lake Admin reaches DAAMS as it was typed, and listing by it ignores case.
+    [Fact]
+    public async Task A_hand_written_permit_number_is_accepted_and_listed()
+    {
+        using var db = NewDb();
+        var permits = new FakeDaamsPermits();
+
+        Assert.IsType<OkObjectResult>(await Tes(db, permits).CreateTaskAsync(Study(permit: "Pedido 12/2026"), default));
+
+        Assert.Equal("Pedido 12/2026", Assert.Single(permits.Lookups));
+        var listed = Json(await Tes(db).ListTasks(null, null, null, "MINIMAL", default, null, ["fed.permit_id"], ["pedido 12/2026"]))["tasks"]!;
+        Assert.Single(listed);
+    }
+
+    [Theory]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData("   ")]
+    public async Task A_permit_number_that_would_change_the_lookup_is_refused_without_asking_DAAMS(string permit)
+    {
+        using var db = NewDb();
+        var permits = new FakeDaamsPermits();
+
+        AssertError(await Tes(db, permits).CreateTaskAsync(Study(permit: permit), default), 400, "invalid_task");
+        Assert.Empty(permits.Lookups);
+        Assert.Empty(db.FederatedStudyVersions);
+    }
+
     [Fact]
     public async Task A_repeated_request_returns_its_version_without_a_new_permit_lookup()
     {
