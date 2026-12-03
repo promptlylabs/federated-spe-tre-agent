@@ -4,10 +4,11 @@
 set -eu
 cd "$(dirname "$0")"
 
+. ../images/versions.env
 REGISTRY=${FEDERATED_REGISTRY:-federated.local}
-WORKBENCH=$REGISTRY/spms-datalake/spe-workbench-jupyter-acro:1.0.0
-RUNTIME=$REGISTRY/spms-datalake/spe-runtime-jupyter-acro:1.0.0
-IMAGE=$REGISTRY/spms-datalake/federated-runner:2.0.0
+WORKBENCH=$REGISTRY/spms-datalake/spe-workbench-jupyter-acro:$SPMS_TAG
+RUNTIME=$REGISTRY/spms-datalake/spe-runtime-jupyter-acro:$SPMS_TAG
+IMAGE=$REGISTRY/spms-datalake/federated-runner:$RUNNER_VERSION
 
 # The runner's base: SPMS's jupyter-acro, then the runtime image without its researcher-facing parts.
 base() {
@@ -38,7 +39,7 @@ run_locked() {
 
 image() {
   base
-  docker build --platform linux/amd64 --build-arg "BASE_IMAGE=$RUNTIME" -t "$IMAGE" .
+  docker build --platform linux/amd64 --build-arg "BASE_IMAGE=$RUNTIME" --build-arg "RUNNER_VERSION=$RUNNER_VERSION" -t "$IMAGE" .
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   examples=$(pwd)/examples
@@ -67,12 +68,13 @@ image() {
     sh -c 'run-analysis /in/analysis.py /in/cohort /outputs/result.json && cat /outputs/result.json' \
     | grep -q '"status":"ok"' || fail "a random user in group 0 cannot run the example into /outputs"
 
-  echo "4. Python is 3.12, and ACRO uses SPMS's thresholds"
+  echo "4. Python is 3.12, and ACRO's default.yaml is SPMS's thresholds.yaml, byte for byte"
   docker run --rm --platform linux/amd64 "$IMAGE" python3 -c 'import sys; assert sys.version_info[:2] == (3, 12)' \
     || fail "Python is not 3.12"
-  docker run --rm --platform linux/amd64 "$IMAGE" sh -c \
-    'grep -qx "safe_threshold: 10" "$(python3 -c "import acro, os; print(os.path.dirname(acro.__file__))")/default.yaml"' \
-    || fail "ACRO's default.yaml does not have safe_threshold: 10"
+  docker run --rm --platform linux/amd64 -e MPLCONFIGDIR=/tmp "$IMAGE" sh -c \
+    'cat "$(python3 -c "import acro, os; print(os.path.dirname(acro.__file__))")/default.yaml"' \
+    | cmp -s - ../upstream/spms-spe-workbench-images/jupyter-acro/thresholds.yaml \
+    || fail "ACRO's default.yaml is not SPMS's thresholds.yaml"
 
   echo "5. code cannot open a network connection"
   mkdir -m 0777 "$tmp/5" "$tmp/5in"

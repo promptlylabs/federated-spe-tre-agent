@@ -406,7 +406,7 @@ namespace Submission.Api.Tests
             [
                 new TesExecutor
                 {
-                    Image = "federated.local/spms-datalake/federated-runner:2.0.0",
+                    Image = FederatedTesProfile.DevRunnerImage,
                     Command = ["run-analysis", "/code/analysis.py", "/data/cohort_2024", "/outputs/result.json"]
                 }
             ],
@@ -732,7 +732,7 @@ namespace Submission.Api.Tests
 
             foreach (var settings in new[] { new FederatedTaskSettings(), FederatedTaskSettings.FromConfiguration(empty) })
             {
-                Assert.Equal(["federated.local/spms-datalake/federated-runner:2.0.0"], settings.ApprovedRunnerImages);
+                Assert.Equal([FederatedTesProfile.DevRunnerImage], settings.ApprovedRunnerImages);
                 Assert.Equal(4, settings.MaxCpuCores);
                 Assert.Equal(16, settings.MaxRamGb);
                 Assert.Equal(20, settings.MaxDiskGb);
@@ -777,7 +777,7 @@ namespace Submission.Api.Tests
         {
             var settings = SettingsWithOverride("{}");
 
-            Assert.Equal(["federated.local/spms-datalake/federated-runner:2.0.0"], settings.ApprovedRunnerImages);
+            Assert.Equal([FederatedTesProfile.DevRunnerImage], settings.ApprovedRunnerImages);
         }
 
         [Fact]

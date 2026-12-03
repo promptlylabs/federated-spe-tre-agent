@@ -20,9 +20,10 @@ run python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
 echo "2. the data-science libraries and ACRO import"
 run python3 -c 'import pandas, numpy, scipy, statsmodels, matplotlib, pyarrow, acro' || fail "a library does not import"
 
-echo "3. ACRO uses SPMS's thresholds"
-run sh -c 'grep -qx "safe_threshold: 10" "$(python3 -c "import acro, os; print(os.path.dirname(acro.__file__))")/default.yaml"' \
-  || fail "ACRO's default.yaml does not have safe_threshold: 10"
+echo "3. ACRO uses SPMS's thresholds: its default.yaml is SPMS's thresholds.yaml, byte for byte"
+thresholds="$(dirname "$0")/../upstream/spms-spe-workbench-images/jupyter-acro/thresholds.yaml"
+run sh -c 'cat "$(python3 -c "import acro, os; print(os.path.dirname(acro.__file__))")/default.yaml"' 2>/dev/null \
+  | cmp -s - "$thresholds" || fail "ACRO's default.yaml is not SPMS's thresholds.yaml ($thresholds)"
 
 echo "4. no researcher-facing parts"
 for module in jupyter_server jupyterlab notebook ipykernel jupyter_server_terminals terminado elyra; do

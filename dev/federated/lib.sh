@@ -1,6 +1,9 @@
 # Shared helpers for the local federated stack (dev/federated/docker-compose.yml).
 # Sourced by task.sh and demo.sh; defines functions and URLs only.
 
+# The runner's version, from the one place it is set.
+. "$(dirname "$0")/../../images/versions.env"
+
 SUBMISSION=http://localhost:5034
 KEYCLOAK=http://localhost:8180/realms/Dare-Control
 EGRESS=http://localhost:5279
@@ -41,13 +44,14 @@ token() { cached_login submission "$KEYCLOAK" Dare-Control-API dev-dare-control-
 code_task_body() {
   local dataset=$1 file=$2
   [ -f "$file" ] || { echo "no such file: $file" >&2; return 1; }
-  python3 - "$dataset" "$file" "${SITES:-my-tre|other-tre}" "${STUDY_ID:-}" "${PERMIT_ID:-PERMIT-DEV-ACTIVE}" "${REQUESTED_BY:-researcher}" <<'PY'
+  python3 - "$dataset" "$file" "${SITES:-my-tre|other-tre}" "${STUDY_ID:-}" "${PERMIT_ID:-PERMIT-DEV-ACTIVE}" "${REQUESTED_BY:-researcher}" \
+    "federated.local/spms-datalake/federated-runner:$RUNNER_VERSION" <<'PY'
 import hashlib, json, sys, uuid
-dataset, path, sites, permit, researcher = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[5], sys.argv[6]
+dataset, path, sites, permit, researcher, image = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[5], sys.argv[6], sys.argv[7]
 study = sys.argv[4] or f"study-{uuid.uuid4().hex[:12]}"
 raw = open(path, "rb").read()
 print(json.dumps({
-    "executors": [{"image": "federated.local/spms-datalake/federated-runner:2.0.0",
+    "executors": [{"image": image,
                    "command": ["run-analysis", "/code/analysis.py", f"/data/{dataset}", "/outputs/result.json"]}],
     "inputs": [{"path": "/code/analysis.py", "type": "FILE", "content": raw.decode("utf-8")},
                {"url": f"dataset://{dataset}", "path": f"/data/{dataset}", "type": "DIRECTORY"}],

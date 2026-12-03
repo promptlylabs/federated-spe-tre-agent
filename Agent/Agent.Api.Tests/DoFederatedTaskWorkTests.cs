@@ -16,7 +16,7 @@ public class DoFederatedTaskWorkTests
 {
     private const string Csv = "person_id,age,sex\n1,34,F\n2,51,M\n3,47,F\n";
     private const string Code = "def site_analysis(df):\n    return {'n': len(df)}\n";
-    private const string RunnerImage = "federated.local/spms-datalake/federated-runner:2.0.0";
+    private const string RunnerImage = FederatedTesProfile.DevRunnerImage;
 
     private const string T1 = "11111111-1111-1111-1111-111111111111";
     private const string T2 = "22222222-2222-2222-2222-222222222222";

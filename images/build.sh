@@ -5,7 +5,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-SPMS_TAG=1.0.0
+. images/versions.env
 REGISTRY=${FEDERATED_REGISTRY:-federated.local}
 WORKBENCH=$REGISTRY/spms-datalake/spe-workbench-jupyter-acro:$SPMS_TAG
 RUNTIME=$REGISTRY/spms-datalake/spe-runtime-jupyter-acro:$SPMS_TAG

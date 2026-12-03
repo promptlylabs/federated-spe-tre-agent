@@ -6,7 +6,7 @@ SPMS's `jupyter-acro` workbench image without the parts that only a researcher a
 |---|---|
 | Name | `<registry>/spms-datalake/spe-runtime-jupyter-acro:<tag>`, with the same tag as the `jupyter-acro` it is built from |
 | Built from | `<registry>/spms-datalake/spe-workbench-jupyter-acro:<tag>`, built from SPMS's repo (`upstream/spms-spe-workbench-images`) |
-| Current tag | `1.0.0` (SPMS's repo at commit `f09537768dfcf882217cd26bd26e0dc96b9a6093`) |
+| Tag | `SPMS_TAG` in `images/versions.env`; the submodule must be at that tag |
 | Build | `images/build.sh` builds both images and runs `images/check-runtime.sh` on this one |
 
 ## What stays
@@ -42,6 +42,6 @@ This folder is meant to move to SPMS's repo, next to `jupyter-acro`, so that SPM
 ## Moving to a new SPMS tag
 
 1. In `upstream/spms-spe-workbench-images`, check out the new tag, and commit the submodule.
-2. Set `SPMS_TAG` in `images/build.sh` to the new tag, and the other places `runner/README.md` ("Moving to a new SPMS tag") names.
+2. Set `SPMS_TAG` and a new `RUNNER_VERSION` in `images/versions.env` (see `runner/README.md`, "Moving to a new SPMS tag").
 3. Run `images/build.sh`. If a package listed above is gone or renamed, the build stops: update `removed-packages.txt` and the table above.
 4. Give the runner a new version (see `runner/README.md`).

@@ -1,8 +1,9 @@
 # Base: the runtime image, SPMS's jupyter-acro without its researcher-facing parts (images/spe-runtime-jupyter-acro). It
 # has the SPE's Python 3.12, its data-science libraries and ACRO 1.1.0 with SPMS's thresholds, so code that runs in the
 # SPE runs the same here. Outside SPMS, images/build.sh builds it from SPMS's repo at the tag below; in production,
-# BASE_IMAGE is the runtime image SPMS publishes, by digest. See runner/README.md, "Base image".
-ARG BASE_IMAGE=federated.local/spms-datalake/spe-runtime-jupyter-acro:1.0.0
+# BASE_IMAGE is the runtime image SPMS publishes, by digest. See runner/README.md, "Base image". BASE_IMAGE and
+# RUNNER_VERSION have no default: runner/test.sh and the dev stack pass them from images/versions.env.
+ARG BASE_IMAGE
 FROM --platform=linux/amd64 ${BASE_IMAGE} AS base
 
 FROM base AS test
@@ -18,9 +19,13 @@ CMD ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"]
 
 FROM base AS runner
 ARG BASE_IMAGE
+# The base's name for the label, when BASE_IMAGE is a build context's name (the dev stack) rather than the image's.
+ARG BASE_NAME=${BASE_IMAGE}
+ARG RUNNER_VERSION
+RUN test -n "$RUNNER_VERSION" || { echo "RUNNER_VERSION is not set (see images/versions.env)" >&2; exit 1; }
 LABEL org.opencontainers.image.title="federated-runner" \
-      org.opencontainers.image.version="2.0.0" \
-      org.opencontainers.image.base.name="${BASE_IMAGE}"
+      org.opencontainers.image.version="${RUNNER_VERSION}" \
+      org.opencontainers.image.base.name="${BASE_NAME}"
 USER 0
 COPY src/run_analysis /tmp/run_analysis
 # Only run-analysis: check-analysis, convert-notebook and the templates (in the package) are for the researcher's SPE.

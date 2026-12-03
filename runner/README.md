@@ -1,4 +1,4 @@
-# Runner image (`federated-runner:2.0.0`)
+# Runner image (`federated-runner`)
 
 The image that a researcher's Python code runs in at the hospital. The
 researcher writes and tests the code in their SPE, a Jupyter notebook that
@@ -256,9 +256,10 @@ hospital.
 
 ```sh
 runner/test.sh image   # builds jupyter-acro, the runtime image and the runner, then checks the runner
+. images/versions.env
 docker run --rm --platform linux/amd64 --network none --read-only --tmpfs /tmp \
   -v "$PWD/runner/examples:/in:ro" -v "$PWD/out:/outputs" \
-  federated.local/spms-datalake/federated-runner:2.0.0 run-analysis /in/analysis.py /in/cohort /outputs/result.json
+  federated.local/spms-datalake/federated-runner:$RUNNER_VERSION run-analysis /in/analysis.py /in/cohort /outputs/result.json
 ```
 
 `out/` must exist and be writable by user 1001 (for example `chmod 0777 out`).
@@ -349,17 +350,18 @@ Three images, each built from the one before, each with a name it keeps:
 
 | Image | Name | Built from |
 |---|---|---|
-| SPMS's `jupyter-acro` | `<registry>/spms-datalake/spe-workbench-jupyter-acro:1.0.0` | SPMS's repo at tag `1.0.0` (submodule `upstream/spms-spe-workbench-images`): the Open Data Hub 2025b workbench image (Python 3.12) by digest, plus ACRO 1.1.0 with SPMS's thresholds. It is the image the researcher's SPE runs. |
-| The runtime image | `<registry>/spms-datalake/spe-runtime-jupyter-acro:1.0.0` | `jupyter-acro`, less the Jupyter server, JupyterLab, the kernel and their extensions (`images/spe-runtime-jupyter-acro/README.md` lists all 23 packages) |
-| The runner | `<registry>/spms-datalake/federated-runner:2.0.0` | the runtime image, plus `run-analysis`, less every package installer |
+| SPMS's `jupyter-acro` | `<registry>/spms-datalake/spe-workbench-jupyter-acro:<SPMS_TAG>` | SPMS's repo at that tag (submodule `upstream/spms-spe-workbench-images`): the Open Data Hub 2025b workbench image (Python 3.12) by digest, plus ACRO 1.1.0 with SPMS's thresholds. It is the image the researcher's SPE runs. |
+| The runtime image | `<registry>/spms-datalake/spe-runtime-jupyter-acro:<SPMS_TAG>` | `jupyter-acro`, less the Jupyter server, JupyterLab, the kernel and their extensions (`images/spe-runtime-jupyter-acro/README.md` lists all 23 packages) |
+| The runner | `<registry>/spms-datalake/federated-runner:<RUNNER_VERSION>` | the runtime image, plus `run-analysis`, less every package installer |
 
 `<registry>` is where the images are published, which SPMS decides. Until then
 it is `federated.local`: `FEDERATED_REGISTRY` in `images/build.sh` and
 `runner/test.sh`, fixed on the dev stack. Tasks, Submission's
 `ApprovedRunnerImages`, each hospital's `ApprovedImages` and the task
-signatures all use the runner's full name. A version is never reused: the
-runtime image takes `jupyter-acro`'s tag, and every change of the runner or of
-its base gives the runner a new version.
+signatures all use the runner's full name. `SPMS_TAG` and `RUNNER_VERSION` are
+set in one place, `images/versions.env`. A version is
+never reused: the runtime image takes `jupyter-acro`'s tag, and every change of
+the runner or of its base gives the runner a new version.
 
 The runner's `Dockerfile` takes its base as the build argument `BASE_IMAGE`:
 
@@ -373,8 +375,9 @@ The runner's `Dockerfile` takes its base as the build argument `BASE_IMAGE`:
   `--build-arg BASE_IMAGE=<registry>/spms-datalake/spe-runtime-jupyter-acro@sha256:<digest>`,
   and our build of the two base images is no longer used.
 
-ACRO's thresholds come from the base: SPMS's `thresholds.yaml`
-(`safe_threshold: 10`). `run-analysis` starts ACRO in federated mode, which
+ACRO's thresholds come from the base: ACRO's `default.yaml` is SPMS's
+`thresholds.yaml` (`safe_threshold: 10`), byte for byte, which the image
+checks compare. `run-analysis` starts ACRO in federated mode, which
 records the evidence and applies no rule, so SPMS's `federated: false` default
 changes nothing at the hospital. The aggregator applies the rules after
 pooling, with its own `SmallNumberMinimum`; keep it, and the orchestrator's
@@ -384,11 +387,13 @@ pooling, with its own `SmallNumberMinimum`; keep it, and the orchestrator's
 
 1. Check out the new tag in `upstream/spms-spe-workbench-images` and commit
    the submodule.
-2. Set the tag in `images/build.sh`, `runner/test.sh`, both Dockerfiles'
-   `BASE_IMAGE` defaults (`runner/` and `images/spe-runtime-jupyter-acro/`) and
-   `dev/federated/docker-compose.yml` (`git grep jupyter-acro:1.0.0`).
-3. Give the runner a new version, and change its name wherever it is set (see
-   above; `git grep federated-runner:`).
+2. Set `SPMS_TAG` and a new `RUNNER_VERSION` in `images/versions.env`.
+3. Set the runner's new name in the places that can't read that file:
+   `FederatedTesProfile.DevRunnerImage`, the Agent's `appsettings.Development*.json`,
+   `Tests/Federated.IntegrationTests/Stack.cs`,
+   `dev/federated/tes-conformance/proxy.py` and the task example in
+   `docs/federated-tasks.md` (with its copy in Submission's tests).
+   Submission's `RunnerImageVersionsTests` fails until they all match.
 4. Run `runner/test.sh`. It fails if a removed package is gone from the new
    tag, if an installer survives, or if the runner's libraries differ from the
    runtime image's.

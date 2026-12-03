@@ -1,3 +1,4 @@
+using FiveSafesTes.Core.Models.FederatedTasks;
 using System.Net;
 using Agent.Api.Models;
 using Docker.DotNet;
@@ -11,7 +12,7 @@ namespace Agent.Api.Tests;
 /// </summary>
 public sealed class DockerFactAttribute : FactAttribute
 {
-    public const string RunnerImage = "federated.local/spms-datalake/federated-runner:2.0.0";
+    public const string RunnerImage = FederatedTesProfile.DevRunnerImage;
 
     private static readonly Lazy<string?> SkipReason = new(Check);
 

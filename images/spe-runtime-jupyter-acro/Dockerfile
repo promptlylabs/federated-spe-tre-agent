@@ -1,7 +1,8 @@
 # The runtime image: SPMS's jupyter-acro without the parts only a researcher at a notebook uses. It keeps the same Python,
 # every data-science library at SPMS's versions, and ACRO with SPMS's thresholds, so code that runs in the SPE runs the
 # same here. It keeps pip: an image built on it (the federated runner) removes its own installers.
-ARG BASE_IMAGE=federated.local/spms-datalake/spe-workbench-jupyter-acro:1.0.0
+# BASE_IMAGE has no default: images/build.sh and the dev stack pass jupyter-acro of the tag in images/versions.env.
+ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 
 USER 0
