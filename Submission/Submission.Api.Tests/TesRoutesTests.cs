@@ -143,7 +143,10 @@ public class TesRoutesTests
         using var db = NewDb();
         await SubmitAs(db, Submitter("sub-a"), "study-1");
 
-        AssertError(await Tes(db, user: Submitter("sub-b")).CreateTaskAsync(Study("study-1"), default), 404, "study_not_found");
+        // Refused before DAAMS is asked: the same answer whatever the permit or DAAMS's health.
+        var permits = new FakeDaamsPermits(DaamsPermitStatus.Revoked);
+        AssertError(await Tes(db, permits, Submitter("sub-b")).CreateTaskAsync(Study("study-1"), default), 404, "study_not_found");
+        Assert.Empty(permits.Lookups);
         Assert.Single(db.FederatedStudyVersions);
     }
 
