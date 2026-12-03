@@ -25,16 +25,17 @@ Outcome. Every version ends with one outcome:
 | `incomplete` | `minimum_unreachable` | Too few parts are `released` or can still be. This is decided at once, not at the deadline: for example, in a study for A, B and C where A and B are rejected, C is cancelled. |
 | `incomplete` | `timeout_below_minimum` | The deadline passed with too few `released`. The parts still working are cancelled. |
 | `canceled` | `canceled` | An orchestrator admin cancelled the version (see "Cancelling a study version"). |
+| `canceled` | `permit_ended` | The version's data permit ended before it was pooled (its deadline is never later than the permit's end). Nothing is pooled, even if enough hospitals released, every part finished after the end and before the sweep ran, or the version was already `ready_for_aggregation`; the parts still working are cancelled. |
 | `result_ready` | (the ready reason) | The study's result is stored: the aggregator ran the researcher's `aggregate()`, or released a single hospital's result as it is (see "Pooling the results"). Called `aggregated` before single-hospital studies; stored under that name. |
 | `failed` | (the ready reason) | Pooling failed; `aggregation_error_code` says why. No pooled result. |
 
-A version is `ready_for_aggregation` first, then `result_ready` or `failed`. The only change back is an admin's `RetryAggregation` (see "Pooling the results").
+A version is `ready_for_aggregation` first, then `result_ready` or `failed`, or `canceled` with `permit_ended` when its data permit ends before it is pooled. The only change back is an admin's `RetryAggregation` (see "Pooling the results").
 
 `aggregate` for several hospitals. For a study with more than one hospital, intake refuses code with no top-level `def aggregate(` line (extra spaces and a byte-order mark are fine; 400 `invalid_task`): the orchestrator pools the hospitals' results with it, so without it every hospital would run and review the study for nothing. Code that defines it some other way still fails `code_error` at the aggregator. A study with one hospital may leave `aggregate` out: the aggregator then releases that hospital's result as it is.
 
 Only `released` counts. `rejected_by_input_checks`, `rejected_at_output_approval`, `failed` and `canceled` do not. An `incomplete` version releases nothing to researchers; researchers will only ever get pooled results, or, in a study with one hospital, that hospital's result after the same checks. Admins can still read a hospital's released result with `GetTaskResult`. The outcome also has a sentence for people, `outcome_message`, for example "only 1 hospital(s) released or can still release a result; a study with 2 hospital(s) needs at least 2".
 
-Deadline. Each version's deadline is its submission time plus `FederatedTaskSettings:StudyTimeoutMinutes` (default 7 days), fixed at intake: changing the setting does not move the deadline of versions already submitted. The deadline does not limit a run (the Agent's `MaxRunMinutes` does that). It limits how long one hospital, a reviewer who does not answer or an Agent that is gone, can hold up the others.
+Deadline. Each version's deadline is its submission time plus `FederatedTaskSettings:StudyTimeoutMinutes` (default 7 days), or the end of its data permit's last day if that comes first (see "The data permit check"), fixed at intake: changing the setting does not move the deadline of versions already submitted. The deadline does not limit a run (the Agent's `MaxRunMinutes` does that). It limits how long one hospital, a reviewer who does not answer or an Agent that is gone, can hold up the others.
 
 The sweep. A hospital that goes silent sends nothing, so Submission decides outcomes on a timer: at startup, then every `FederatedTaskSettings:StudySweepSeconds` (default 300). It decides each version that has no outcome yet, and saves each on its own. When it decides, it cancels every unfinished part as an admin cancel does (`queued` → `canceled`, picked up → `canceling` until the hospital confirms). If a hospital's report changes a part at the same moment, whichever saves first wins: if the report does, the sweep's save (outcome and cancels together) is rolled back and the next sweep decides again from the new phase; if the sweep does, the report gets 409 `task_canceling` and its result is never released. So an outcome can show up to one interval after the last hospital finished.
 
@@ -226,14 +227,14 @@ The Agent sends `running` when it picks a `queued` task up, `waiting_for_output_
 }
 ```
 
-- `state` is `open`, `canceling` or `ended`, and `outcome`, `outcome_reason`, `outcome_message` and `outcome_at` are set once the version is decided (see "Studies and versions"). `deadline_at` is fixed at intake. `canceled_at` is `outcome_at` when an admin cancelled the version. `ready_at`, `aggregation_started_at`, `aggregation_error_code` and `result_sha256` follow the pooling (see "Pooling the results").
+- `state` is `open`, `canceling` or `ended`, and `outcome`, `outcome_reason`, `outcome_message` and `outcome_at` are set once the version is decided (see "Studies and versions"). `deadline_at` is fixed at intake. `canceled_at` is `outcome_at` when an admin cancelled the version; it is not set for a version stopped because its permit ended (reason `permit_ended`). `ready_at`, `aggregation_started_at`, `aggregation_error_code` and `result_sha256` follow the pooling (see "Pooling the results").
 - None of this is a TES state. Each hospital's `state` is. When the TES API for studies comes (ANZE-6134), a version maps to the standard states without new ones: `open` → `RUNNING`, `canceling` → `CANCELING` (whatever the outcome, until every hospital has confirmed its cleanup; a hospital that never comes back leaves the version there, which blocks nothing), then by the outcome: `ready_for_aggregation` → `RUNNING`, `result_ready` → `COMPLETE`, `failed` → `EXECUTOR_ERROR` for a failure of the researcher's code or `SYSTEM_ERROR` (`invalid_task`, `image_not_approved`, `run_failed`, `internal_error`, `aggregation_timeout`), and `incomplete` or `canceled` → `CANCELED`, each with the reason or error code in metadata, as a rejected part is `CANCELED` with its `error_code` today.
 - `versions` lists every version number of the study; only `GetStudy` sends it.
 - `hospitals` is in `fed.sites` order. `phase`, `state` and `times` are each hospital's task phase, TES state and `<phase>_at` times, as in "Task phases and state". `error_code` is there for a rejected or failed part, `result_sha256` for a released one, and `scan_rules_version` and `scan_rules_sha256` for a part whose code was scanned (see "Code scan"). Result content never is; read it with `GetTaskResult` and the part's `task_id`.
 
 ### Cancelling a study version
 
-`POST /api/FederatedTask/Cancel?id=<versionId>` cancels a whole study version. It needs the `dare-control-admin` role. It gives the version the `canceled` outcome and cancels every unfinished part, in one save. A 200 response is the version, as `GetStudyVersion` returns it. There is no cancel of one hospital's part from the API.
+`POST /api/FederatedTask/Cancel?id=<versionId>` cancels a whole study version. It needs the `dare-control-admin` role. It gives the version the `canceled` outcome and cancels every unfinished part, in one save. A 200 response is the version, as `GetStudyVersion` returns it. There is no cancel of one hospital's part from the API. Cancelling a version that is already `canceled`, by an admin or because its permit ended, answers 200 with the version unchanged and no new audit entry.
 
 - A `queued` part, which no hospital has picked up, moves straight to `canceled`. If the Agent picked it up at the same moment, its `running` report is refused, and it does not run the task.
 - A `running` or `waiting_for_output_approval` part moves to `canceling`. It stays in `GetPendingTasksForTre` (listed first, even if the TRE was renamed since) until the hospital confirms. A TRE rename does not fail it. There is no give-up: the confirmation means the hospital closed the review and removed the result, so a hospital whose Agent never comes back leaves its part, and the version, `canceling`. That blocks nothing, and the part can never release.
@@ -294,7 +295,9 @@ The check protects against accidental disclosure. Code that pads the data it giv
 
 Results are values, never files: for a graph, `aggregate()` returns the data behind it (bins and counts, points), and the researcher draws it in the SPE. Learning over several rounds is not supported (`fed.round` is 1).
 
-Stuck or broken pooling. A version that waits longer than `AggregationTimeoutMinutes` (default 24 hours) from `ready_at` fails with `aggregation_timeout`, so an aggregator that is down or misconfigured can't leave it waiting for ever. `POST /api/FederatedAggregation/RetryAggregation?id=<versionId>` (`dare-control-admin`; on the dev stack, `./task.sh retry <version-id>`) puts a version that `failed` with `aggregation_timeout`, `run_failed` or `internal_error` back to `ready_for_aggregation`, with a new `ready_at`: the stored code and released results are the same, so a retry can only produce what the first run would have. Any other failure is the researcher's code, which would fail again, and gets 409.
+Stuck or broken pooling. A version that waits longer than `AggregationTimeoutMinutes` (default 24 hours) from `ready_at` fails with `aggregation_timeout`, so an aggregator that is down or misconfigured can't leave it waiting for ever. `POST /api/FederatedAggregation/RetryAggregation?id=<versionId>` (`dare-control-admin`; on the dev stack, `./task.sh retry <version-id>`) puts a version that `failed` with `aggregation_timeout`, `run_failed` or `internal_error` back to `ready_for_aggregation`, with a new `ready_at`: the stored code and released results are the same, so a retry can only produce what the first run would have. Any other failure is the researcher's code, which would fail again, and gets 409. So does a version whose data permit has ended.
+
+The permit's end. A version still `ready_for_aggregation` when its data permit ends is stopped (`canceled`, `permit_ended`) by the sweep or by the aggregator's next poll, whichever comes first. A report the aggregator sends after the end gets 409 `task_already_finished`, and nothing it sent is stored.
 
 **Known limitation:** `aggregate()` is researcher code, so it could pass one hospital's result through unchanged. The hospital's reviewer sees `aggregate()` before approving, and DAAMS export approval checks the pooled result; `result.value` is marked as not checked for small numbers.
 
@@ -437,7 +440,7 @@ DAAMS, or any GA4GH TES 1.1 client, submits, follows, lists and cancels studies 
 
 `view` (`MINIMAL`, the default; `BASIC`; `FULL`) works as TES defines it: MINIMAL is `id` and `state` only; BASIC leaves out `inputs[].content` (the code); FULL has everything. Another value: 400. Errors use the federated error body (`error_code`, `error_message`; see "API errors"), except a request ASP.NET cannot read at all (a body that is not a TES task, or a `page_size` that is not a number), which gets ASP.NET's own 400 problem details.
 
-A study version as a TES task: the task as submitted (name, tags, executors, inputs, resources), `id` the version ID, `creation_time` the submission time, and `state` from the version's state and outcome: `open` → `RUNNING`; `canceling` → `CANCELING`; then `ready_for_aggregation` → `RUNNING`, `result_ready` → `COMPLETE`, `failed` → `EXECUTOR_ERROR` when the researcher's code failed (`code_error`, `invalid_result`, `result_too_large`, `timeout`, `out_of_memory`, `unsafe_code`, `small_numbers`) or `SYSTEM_ERROR` otherwise (`invalid_task`, `image_not_approved`, `run_failed`, `internal_error`, `aggregation_timeout`), and `incomplete` or `canceled` → `CANCELED`. `logs[0].metadata` holds `study_id`, `version`, `version_state`, `deadline_at`, and when set `outcome`, `outcome_reason`, `outcome_message`, `outcome_at`, `error_code` (the aggregation's, when it failed) and `result_sha256`, then for each hospital in `fed.sites` order `hospital.<tre>.task_id` and `hospital.<tre>.phase`.
+A study version as a TES task: the task as submitted (name, tags, executors, inputs, resources), `id` the version ID, `creation_time` the submission time, and `state` from the version's state and outcome: `open` → `RUNNING`; `canceling` → `CANCELING`; then `ready_for_aggregation` → `RUNNING`, `result_ready` → `COMPLETE`, `failed` → `EXECUTOR_ERROR` when the researcher's code failed (`code_error`, `invalid_result`, `result_too_large`, `timeout`, `out_of_memory`, `unsafe_code`, `small_numbers`) or `SYSTEM_ERROR` otherwise (`invalid_task`, `image_not_approved`, `run_failed`, `internal_error`, `aggregation_timeout`), and `incomplete` or `canceled` → `CANCELED`. `logs[0].metadata` holds `study_id`, `version`, `version_state`, `deadline_at`, and when set `permit_ends_at`, `outcome`, `outcome_reason`, `outcome_message`, `outcome_at`, `error_code` (the aggregation's, when it failed) and `result_sha256`, then for each hospital in `fed.sites` order `hospital.<tre>.task_id` and `hospital.<tre>.phase`.
 
 Conformance. GA4GH's TES compliance suite, run against the dev stack (`dev/federated/tes-conformance/`): with each submitted task replaced by a valid federated study, 145 checks pass and 2 fail by design (a test that expects exactly its own tags, while a federated task also carries the `fed.*` tags; and one whose body the harness replaces). As published, every failure is the suite submitting a generic task, which this service refuses. So the claim is: GA4GH TES 1.1 for submission, status, listing and cancellation, restricted to a federated task profile. The service-info `id`, `organization` and `version` are `FederatedTaskSettings:ServiceId`, `OrganizationName`, `OrganizationUrl` and `ServiceVersion`; set them per deployment. `ListTasks` also takes TES 1.1's `state`, `tag_key` and `tag_value` filters (a key without a value matches any value; every pair must match). The TES 1.1 task fields `ignore_error`, `streamable` and `path_prefix` are refused by the profile.
 
@@ -452,6 +455,7 @@ This is the contract DAAMS builds against; tests fail when a field or code chang
 | Field | When |
 |---|---|
 | `study_id`, `version`, `version_state` (`open`, `canceling`, `ended`), `deadline_at` | always |
+| `permit_ends_at` | when the data permit has an end date: the end of its last day (UTC); the deadline is never later |
 | `hospital.<tre>.task_id`, `hospital.<tre>.phase` | always, one pair per hospital in `fed.sites` |
 | `outcome`, `outcome_reason`, `outcome_message`, `outcome_at` | once the version has an outcome |
 | `error_code` | when aggregation failed |
@@ -466,7 +470,7 @@ For a study summary, DAAMS reads the version's `outcome` first. Once a version h
 | Result ready | `result_ready`, with `result_sha256` | `canceling` or `ended` | `COMPLETE` |
 | Incomplete: no result | `incomplete` (`outcome_reason` says why, for example `minimum_unreachable` or `timeout_below_minimum`) | `canceling` or `ended` | `CANCELED` |
 | Failed | `failed`, with `error_code` | `canceling` or `ended` | `EXECUTOR_ERROR` or `SYSTEM_ERROR` |
-| Stopping, then stopped | `canceled` | `canceling`, then `ended` | `CANCELED` |
+| Stopping, then stopped | `canceled` (`outcome_reason` `canceled`: an admin stopped it; `permit_ended`: its data permit ended) | `canceling`, then `ended` | `CANCELED` |
 
 `outcome_message` is a sentence for people saying why the version ended. An outcome DAAMS doesn't know is shown with that message.
 
@@ -601,7 +605,9 @@ Nothing is stored for a refused task, and no hospital receives anything. Every m
 
 #### The data permit check
 
-Intake looks the permit up in DAAMS before it accepts a study, with DAAMS's permit validity endpoint, `GET {DaamsSettings:BaseUrl}/permits/{fed.permit_id}/` (the trailing slash is part of DAAMS's path), and the header `X-API-Key: {DaamsSettings:ApiKey}`. DAAMS's answer is the only judge of validity: the orchestrator compares no dates, so it never disagrees with DAAMS (for example while a renewal is in progress). DAAMS answers a permit past its end date as `expired` even before its daily job marks it so, and moves the end date when the environment is extended.
+Intake looks the permit up in DAAMS before it accepts a study, with DAAMS's permit validity endpoint, `GET {DaamsSettings:BaseUrl}/permits/{fed.permit_id}/` (the trailing slash is part of DAAMS's path), and the header `X-API-Key: {DaamsSettings:ApiKey}`. DAAMS's answer is the only judge of whether the permit is valid now: the orchestrator compares no dates for that, so it never disagrees with DAAMS (for example while a renewal is in progress). DAAMS answers a permit past its end date as `expired` even before its daily job marks it so, and moves the end date when the environment is extended.
+
+The permit's end. For an active permit, intake also reads `endDate` (`YYYY-MM-DD`, inclusive: the permit is valid until the end of that day). The version's deadline becomes midnight after that day in Lisbon (`Europe/Lisbon`, so summer time is handled), converted to UTC, when that comes before the usual deadline; the hospitals' signatures expire with it, so a hospital refuses the task afterwards. A version not yet pooled when the permit ends ends `canceled` with the reason `permit_ended`, and nothing is pooled. A permit DAAMS still calls valid but whose last day is already over in Lisbon refuses the study with `permit_expired`: it could never run. A permit with no `endDate` leaves the deadline as it is. An extended permit applies to versions submitted after the extension. An `endDate` that isn't `YYYY-MM-DD`, or a server without the `Europe/Lisbon` time zone (logged at startup), refuses the study with `permit_unavailable`. A revoked permit is stopped by Lake Admin's halt, not by a date.
 
 | DAAMS answers | Intake |
 |---|---|
@@ -610,12 +616,12 @@ Intake looks the permit up in DAAMS before it accepts a study, with DAAMS's perm
 | 200, `"state": "expired"` or `"revoked"` | `permit_expired` or `permit_revoked` |
 | 404 | `permit_missing` |
 | 401 or 403 (a wrong key) | `permit_unavailable` at once; Submission logs a configuration error |
-| a redirect (3xx, never followed, so the key isn't sent elsewhere), another 4xx, a `state` it doesn't know, no `valid`, or a body that isn't JSON | `permit_unavailable` at once |
+| a redirect (3xx, never followed, so the key isn't sent elsewhere), another 4xx, a `state` it doesn't know, no `valid`, an active permit's `endDate` that isn't `YYYY-MM-DD`, or a body that isn't JSON | `permit_unavailable` at once |
 | a timeout, a connection error or a 5xx | tried again twice, after 200 ms and 1 s; still failing: `permit_unavailable` |
 
 The whole check, retries included, stays under 5 seconds, so DAAMS's own call to the orchestrator doesn't time out first (DAAMS's client timeout is to be confirmed). A repeated submission (same `fed.request_id`, same task) gets its version back without a new check: the permit was checked when the study was accepted. The study version keeps the permit and the researcher: `permit_id` and `requested_by` on `GetStudy`, `GetStudyVersion` and `GetStudyAudit`, and in the `study_submitted` audit entry.
 
-The endpoint is DAAMS's existing permit validity API (Lake Admin `getPermitValidity`). It answers a `PermitValidity`: `number`, `state` (`active`, `revoked` or `expired`), `valid` (true only when the permit is active and inside its dates), `startDate` and `endDate`. The orchestrator reads only `state` and `valid`. DAAMS answers 404 for a permit that isn't a Portal Inovar Saúde permit; federated studies use the same kind of permit, so this is the same as an unknown permit. The orchestrator needs an API key of its own for this endpoint, not the Portal's. Later checks (that the permit covers the study's hospitals and datasets, and that the researcher is on its team) will also need `datasets` (each with its id and owning hospital) and `team` (usernames). No dates are needed.
+The endpoint is DAAMS's existing permit validity API (Lake Admin `getPermitValidity`). It answers a `PermitValidity`: `number`, `state` (`active`, `revoked` or `expired`), `valid` (true only when the permit is active and inside its dates), `startDate` and `endDate`. The orchestrator reads `state` and `valid`, and `endDate` for an active permit. DAAMS answers 404 for a permit that isn't a Portal Inovar Saúde permit; federated studies use the same kind of permit, so this is the same as an unknown permit. The orchestrator needs an API key of its own for this endpoint, not the Portal's. Later checks (that the permit covers the study's hospitals and datasets, and that the researcher is on its team) will also need `datasets` (each with its id and owning hospital) and `team` (usernames).
 
 What the hash check catches: code changed on the way or in storage without its tag. Someone who can write to Submission's database could change both the code and its tag, because they are stored together; the task's signature (below) catches that, since only Vault holds the signing key.
 
@@ -1019,7 +1025,7 @@ The section `DaamsSettings` says where intake checks each study's data permit (s
 | `ApiKey` | none | The orchestrator's key for that API, sent as `X-API-Key`. Never logged. |
 | `TimeoutSeconds` | `1` | The longest one attempt may take; the whole check stays under 5 seconds. |
 
-On the dev stack, a fake DAAMS answers for four permits (see `dev/federated/README.md`).
+On the dev stack, a fake DAAMS answers for five permits (see `dev/federated/README.md`).
 
 ### DAAMS's client
 

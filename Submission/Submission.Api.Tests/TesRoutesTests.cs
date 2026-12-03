@@ -322,6 +322,78 @@ public class TesRoutesTests
         }
     }
 
+    // A study version ends at the end of its permit's last day, if that comes before its usual deadline; the hospitals'
+    // signatures expire with it.
+    private static long SignatureExp(FederatedTask part)
+    {
+        var jws = JsonConvert.DeserializeObject<TesTask>(part.TesTaskJson)!.Tags![FederatedTesProfile.SignatureTag];
+        var payload = jws.Split('.')[1].Replace('-', '+').Replace('_', '/');
+        payload = payload.PadRight(payload.Length + (4 - payload.Length % 4) % 4, '=');
+        return (long)JObject.Parse(System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(payload)))["exp"]!;
+    }
+
+    [Fact]
+    public async Task A_permit_ending_before_the_usual_deadline_ends_the_version()
+    {
+        using var db = NewDb();
+        var tomorrow = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(1);
+        var permits = new FakeDaamsPermits { EndDate = tomorrow };
+
+        await Tes(db, permits).CreateTaskAsync(Study(), default);
+
+        var v = db.FederatedStudyVersions.Single();
+        var end = PermitEnd.EndUtc(tomorrow)!.Value;
+        Assert.Equal((end, end), (v.PermitEndsAt, v.DeadlineAt));
+        Assert.All(db.FederatedTasks, p => Assert.Equal(new DateTimeOffset(end).ToUnixTimeSeconds(), SignatureExp(p)));
+        var metadata = Json(await Tes(db).GetTaskAsync(v.VersionId.ToString(), "BASIC", default))["logs"]![0]!["metadata"]!;
+        Assert.Equal(end, ((DateTime)metadata["permit_ends_at"]!).ToUniversalTime());
+    }
+
+    [Theory]
+    [InlineData(30)]   // ends after the usual 7-day deadline
+    [InlineData(null)] // no end date
+    public async Task A_permit_ending_later_or_never_keeps_the_usual_deadline(int? daysAhead)
+    {
+        using var db = NewDb();
+        var lastDay = daysAhead is { } d ? DateOnly.FromDateTime(DateTime.UtcNow).AddDays(d) : (DateOnly?)null;
+        var permits = new FakeDaamsPermits { EndDate = lastDay };
+
+        await Tes(db, permits).CreateTaskAsync(Study(), default);
+
+        var v = db.FederatedStudyVersions.Single();
+        Assert.Equal(v.SubmittedAt.AddMinutes(new FederatedTaskSettings().StudyTimeoutMinutes), v.DeadlineAt);
+        Assert.Equal(lastDay is { } day ? PermitEnd.EndUtc(day) : null, v.PermitEndsAt);
+    }
+
+    // DAAMS may still call a permit valid when, in Lisbon, its last day is already over (it counts days differently):
+    // a study that could never run is refused as expired, and nothing is stored.
+    [Fact]
+    public async Task A_permit_whose_end_has_passed_is_refused_as_expired()
+    {
+        using var db = NewDb();
+        var permits = new FakeDaamsPermits { EndDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-1) };
+
+        AssertError(await Tes(db, permits).CreateTaskAsync(Study(), default), 400, "permit_expired");
+        Assert.Empty(db.FederatedStudyVersions);
+    }
+
+    [Fact]
+    public async Task A_repeated_request_returns_its_version_without_a_new_permit_lookup()
+    {
+        using var db = NewDb();
+        var permits = new FakeDaamsPermits { EndDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(1) };
+        var task = Study();
+        task.Tags!["fed.request_id"] = "r1";
+        var first = await Tes(db, permits).CreateTaskAsync(task, default);
+        permits.EndDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(2);
+
+        var again = await Tes(db, permits).CreateTaskAsync(task, default);
+
+        Assert.Equal(((TesCreateTaskResponse)((OkObjectResult)first).Value!).Id, ((TesCreateTaskResponse)((OkObjectResult)again).Value!).Id);
+        Assert.Single(permits.Lookups);
+        Assert.Single(db.FederatedStudyVersions);
+    }
+
     [Fact]
     public async Task The_admin_can_add_a_version_to_a_submitters_study()
     {

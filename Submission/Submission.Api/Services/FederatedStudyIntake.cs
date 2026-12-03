@@ -99,7 +99,7 @@ namespace Submission.Api.Services
             FederatedStudyFanOut.ClearServerOwnedFields(task);
             var tesTaskJson = JsonConvert.SerializeObject(task);
 
-            DaamsPermitStatus? permitStatus = null;
+            DaamsPermit? permit = null;
             for (var attempt = 0; attempt < MaxEnqueueAttempts; attempt++)
             {
                 // A repeated fed.request_id: the version it created, or a conflict if the content differs. Before the
@@ -137,11 +137,29 @@ namespace Submission.Api.Services
                 }
 
                 // The permit is checked once per call, after the replay check: a retry of an accepted submission gets its study
-                // back even if the permit has ended since. DAAMS's status is the only judge; no dates are compared.
-                permitStatus ??= await _permits.GetStatusAsync(spec.PermitId, cancellationToken);
-                if (PermitRefusal(permitStatus.Value) is { } refusal)
+                // back even if the permit has ended since. DAAMS's status judges validity; its end date only caps the version's deadline.
+                permit ??= await _permits.GetAsync(spec.PermitId, cancellationToken);
+                if (PermitRefusal(permit.Status) is { } refusal)
                 {
                     return refusal;
+                }
+
+                // The version can't outlive its permit: its deadline is the end of the permit's last day when that comes first.
+                DateTime? permitEndsAt = null;
+                if (permit.EndDate is { } lastDay)
+                {
+                    permitEndsAt = PermitEnd.EndUtc(lastDay);
+                    if (permitEndsAt is null)
+                    {
+                        return Error(StatusCodes.Status503ServiceUnavailable, FederatedTaskErrorCodes.PermitUnavailable,
+                            "the data permit could not be checked; try again later");
+                    }
+
+                    // DAAMS may still call a permit valid after its last day is over in Lisbon: a study that could never run.
+                    if (permitEndsAt <= DateTime.UtcNow)
+                    {
+                        return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.PermitExpired, "the data permit has expired");
+                    }
                 }
 
                 // Only the latest version can block: an older one is either ended or was followed by a newer submission.
@@ -176,7 +194,10 @@ namespace Submission.Api.Services
                     PermitId = spec.PermitId,
                     RequestedBy = spec.RequestedBy,
                     RequestId = spec.RequestId,
-                    DeadlineAt = submittedAt.AddMinutes(_settings.StudyTimeoutMinutes)
+                    PermitEndsAt = permitEndsAt,
+                    DeadlineAt = permitEndsAt is { } end && end < submittedAt.AddMinutes(_settings.StudyTimeoutMinutes)
+                        ? end
+                        : submittedAt.AddMinutes(_settings.StudyTimeoutMinutes)
                 };
                 // Each hospital's task is signed for that hospital before anything is stored: its Agent refuses a task without
                 // a valid signature. If the signer (Vault) can't sign, the study is refused and nothing is stored.

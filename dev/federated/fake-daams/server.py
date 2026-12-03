@@ -1,8 +1,10 @@
 """Stands in for DAAMS's permit read API (Lake Admin getPermitValidity) on the dev stack: GET /api/permits/<number>/ answers
 from permits.json, in DAAMS's PermitValidity shape (number, state, valid, startDate, endDate). Numbers match ignoring case.
 
-The orchestrator sends its key in X-API-Key; a wrong or missing key gets 401, an unknown permit 404.
+The orchestrator sends its key in X-API-Key; a wrong or missing key gets 401, an unknown permit 404. An endDate of
+"TOMORROW" is answered as tomorrow's date (UTC), so a permit ends the day after it is tested.
 """
+import datetime
 import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,6 +25,9 @@ class Handler(BaseHTTPRequestHandler):
         permit = next((p for n, p in PERMITS.items() if n.upper() == number), None)
         if permit is None:
             return self.answer(404, {"error": "unknown permit"})
+        if permit.get("endDate") == "TOMORROW":
+            tomorrow = datetime.datetime.now(datetime.timezone.utc).date() + datetime.timedelta(days=1)
+            permit = dict(permit, endDate=tomorrow.isoformat())
         return self.answer(200, permit)
 
     def answer(self, status, body):

@@ -34,6 +34,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// </summary>
         public string? SubmitterId { get; set; }
 
+        /// <summary>
+        /// When the version's data permit ends (UTC: midnight after its last day in Lisbon), from DAAMS at intake; null when the
+        /// permit has no end date. The deadline is never later. A version still open when it passes is stopped, permit_ended.
+        /// </summary>
+        public DateTime? PermitEndsAt { get; set; }
+
         /// <summary>The data permit the version runs under (fed.permit_id), active in DAAMS at intake.</summary>
         public string? PermitId { get; set; }
 

@@ -252,6 +252,7 @@ The Agent image installs Python and a pinned Semgrep (`ScanRules/requirements.tx
 | Hospital input checks (code scan, R1) | code that imports `socket`, on a dataset the hospital holds | `CANCELED`, `rejected_by_input_checks`, `unsafe_code` naming `import-not-allowed line 1`; `scan_rules_version` `2026-11-2`; no result |
 | Submission's task profile | a count task in the shape used before every task ran code, an image Submission does not accept, the old tag names, code that does not match `fed.code_sha256` | Enqueue refused with 400: `invalid_task` for the old task shape and tag names, `image_not_approved` for the image, `code_hash_mismatch` for the code; no task |
 | Data permit (checked with the fake DAAMS) | `PERMIT-DEV-EXPIRED`, `PERMIT-DEV-REVOKED`, `PERMIT-DEV-NOT-STARTED`, an unknown permit | Enqueue refused with 400 `permit_expired`, `permit_revoked`, `permit_not_started`, `permit_missing`; no task |
+| Data permit end (fake DAAMS `PERMIT-DEV-ENDS-TOMORROW`, whose `endDate` is tomorrow) | a study under that permit | Accepted; its `permit_ends_at` is midnight after tomorrow in Lisbon, and its `deadline_at` is never later |
 | Output approval | reviewer approves | `COMPLETE`, `released`, result stored with the reviewed SHA-256 |
 | Output approval | reviewer rejects | `CANCELED`, `rejected_at_output_approval`, `rejected_by_reviewer`, the reason; no result |
 | Output approval | result overwritten after it was registered, then approved | `SYSTEM_ERROR`, `result_changed_after_review`; no result |

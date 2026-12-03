@@ -24,7 +24,14 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             var minimum = FederatedStudyOutcomeReasons.RequiredReleases(parts);
 
             (FederatedStudyOutcome Outcome, string Reason, string Message) decision;
-            if (released + unfinished < minimum)
+            // Once the data permit has ended, nothing more is done under it: the version is stopped and nothing is pooled,
+            // even when every part finished, as a hospital may have released just after the end, before this sweep ran.
+            if (PermitEnded(version, nowUtc))
+            {
+                decision = (FederatedStudyOutcome.Canceled, FederatedStudyOutcomeReasons.PermitEnded,
+                    "the data permit ended; the study was stopped and nothing was pooled");
+            }
+            else if (released + unfinished < minimum)
             {
                 decision = (FederatedStudyOutcome.Incomplete, FederatedStudyOutcomeReasons.MinimumUnreachable,
                     $"only {released + unfinished} hospital(s) released or can still release a result; a study with {parts} hospital(s) needs at least {minimum}");
@@ -62,6 +69,29 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                 part.RequestCancel(nowUtc);
             }
 
+            return true;
+        }
+
+        /// <summary>True once the version's data permit has ended: nothing more is done under it.</summary>
+        public static bool PermitEnded(FederatedStudyVersion version, DateTime nowUtc) =>
+            version.PermitEndsAt is { } permitEnd && nowUtc.Ticks >= permitEnd.Ticks;
+
+        /// <summary>
+        /// Stops a version still waiting to be pooled once its data permit has ended: canceled with permit_ended, and
+        /// nothing is pooled. Its parts are final or already cancelling. Nothing is saved here.
+        /// </summary>
+        /// <returns>True when the version was stopped.</returns>
+        public static bool EndAtPermitEnd(FederatedStudyVersion version, DateTime nowUtc)
+        {
+            if (version.Outcome != FederatedStudyOutcome.ReadyForAggregation || !PermitEnded(version, nowUtc))
+            {
+                return false;
+            }
+
+            version.Outcome = FederatedStudyOutcome.Canceled;
+            version.OutcomeReason = FederatedStudyOutcomeReasons.PermitEnded;
+            version.OutcomeMessage = "the data permit ended before the results were pooled; nothing was pooled";
+            version.OutcomeAt = nowUtc;
             return true;
         }
 

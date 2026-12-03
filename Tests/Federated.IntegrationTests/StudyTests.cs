@@ -141,4 +141,37 @@ public class StudyTests
             await stack.Daams.TesAsync(HttpMethod.Post, $"/v1/tasks/{versionId}:cancel");
         }
     }
+
+    /// <summary>
+    /// A study under a permit that ends tomorrow (the fake DAAMS's PERMIT-DEV-ENDS-TOMORROW): the study records that its permit
+    /// ends at midnight after tomorrow in Lisbon, and its deadline is never later. (This stack's usual deadline is 30 minutes, so it is
+    /// usually the earlier one.)
+    /// </summary>
+    [SkippableFact]
+    public async Task A_study_ends_with_its_permit()
+    {
+        stack.EnsureReady();
+        var task = SubmissionClient.CodeTask("cohort_2024", Code.CountRows);
+        task["tags"]!["fed.permit_id"] = "PERMIT-DEV-ENDS-TOMORROW";
+        var (created, body) = await stack.Daams.TesAsync(HttpMethod.Post, "/v1/tasks", task);
+        Assert.Equal(200, created);
+        var versionId = body!["id"]!.GetValue<string>();
+        try
+        {
+            var (_, version) = await stack.Daams.TesAsync(HttpMethod.Get, $"/v1/tasks/{versionId}?view=BASIC");
+            var metadata = version!["logs"]![0]!["metadata"]!;
+            var deadline = DateTimeOffset.Parse(metadata["deadline_at"]!.GetValue<string>());
+            var permitEnds = DateTimeOffset.Parse(metadata["permit_ends_at"]!.GetValue<string>());
+
+            var lisbon = TimeZoneInfo.FindSystemTimeZoneById("Europe/Lisbon");
+            var tomorrow = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(1);
+            var endOfTomorrow = TimeZoneInfo.ConvertTimeToUtc(tomorrow.AddDays(1).ToDateTime(TimeOnly.MinValue), lisbon);
+            Assert.Equal(new DateTimeOffset(endOfTomorrow), permitEnds);
+            Assert.True(deadline <= permitEnds, $"deadline {deadline:O} is after the permit's end {permitEnds:O}");
+        }
+        finally
+        {
+            await stack.Daams.TesAsync(HttpMethod.Post, $"/v1/tasks/{versionId}:cancel");
+        }
+    }
 }

@@ -8,12 +8,14 @@ namespace Submission.Api.Tests
     public sealed class FakeDaamsPermits(DaamsPermitStatus status = DaamsPermitStatus.Active) : IDaamsPermits
     {
         public DaamsPermitStatus Status { get; set; } = status;
+        /// <summary>The permit's last day, when it has one; returned only while <see cref="Status"/> is active, as DAAMS does.</summary>
+        public DateOnly? EndDate { get; set; }
         public List<string> Lookups { get; } = new();
 
-        public Task<DaamsPermitStatus> GetStatusAsync(string permitId, CancellationToken ct)
+        public Task<DaamsPermit> GetAsync(string permitId, CancellationToken ct)
         {
             Lookups.Add(permitId);
-            return Task.FromResult(Status);
+            return Task.FromResult(new DaamsPermit(Status, Status == DaamsPermitStatus.Active ? EndDate : null));
         }
 
         /// <summary>The researcher and data permit intake requires on every study (the permit is active in this fake).</summary>
