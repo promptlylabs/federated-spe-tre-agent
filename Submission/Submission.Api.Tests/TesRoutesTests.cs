@@ -362,6 +362,18 @@ public class TesRoutesTests
         Assert.Equal(lastDay is { } day ? PermitEnd.EndUtc(day) : null, v.PermitEndsAt);
     }
 
+    // DAAMS may still call a permit valid when, in Lisbon, its last day is already over (it counts days differently):
+    // a study that could never run is refused as expired, and nothing is stored.
+    [Fact]
+    public async Task A_permit_whose_end_has_passed_is_refused_as_expired()
+    {
+        using var db = NewDb();
+        var permits = new FakeDaamsPermits { EndDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-1) };
+
+        AssertError(await Tes(db, permits).CreateTaskAsync(Study(), default), 400, "permit_expired");
+        Assert.Empty(db.FederatedStudyVersions);
+    }
+
     [Fact]
     public async Task A_repeated_request_returns_its_version_without_a_new_permit_lookup()
     {

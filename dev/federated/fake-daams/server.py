@@ -2,7 +2,7 @@
 from permits.json, in DAAMS's PermitValidity shape (number, state, valid, startDate, endDate). Numbers match ignoring case.
 
 The orchestrator sends its key in X-API-Key; a wrong or missing key gets 401, an unknown permit 404. An endDate of
-"TODAY" is answered as today's date (UTC), so a permit can end on the day it is tested.
+"TOMORROW" is answered as tomorrow's date (UTC), so a permit ends the day after it is tested.
 """
 import datetime
 import json
@@ -25,8 +25,9 @@ class Handler(BaseHTTPRequestHandler):
         permit = next((p for n, p in PERMITS.items() if n.upper() == number), None)
         if permit is None:
             return self.answer(404, {"error": "unknown permit"})
-        if permit.get("endDate") == "TODAY":
-            permit = dict(permit, endDate=datetime.datetime.now(datetime.timezone.utc).date().isoformat())
+        if permit.get("endDate") == "TOMORROW":
+            tomorrow = datetime.datetime.now(datetime.timezone.utc).date() + datetime.timedelta(days=1)
+            permit = dict(permit, endDate=tomorrow.isoformat())
         return self.answer(200, permit)
 
     def answer(self, status, body):

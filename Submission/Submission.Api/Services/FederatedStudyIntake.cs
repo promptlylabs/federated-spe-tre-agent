@@ -143,6 +143,12 @@ namespace Submission.Api.Services
                         return Error(StatusCodes.Status503ServiceUnavailable, FederatedTaskErrorCodes.PermitUnavailable,
                             "the data permit could not be checked; try again later");
                     }
+
+                    // DAAMS may still call a permit valid after its last day is over in Lisbon: a study that could never run.
+                    if (permitEndsAt <= DateTime.UtcNow)
+                    {
+                        return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.PermitExpired, "the data permit has expired");
+                    }
                 }
 
                 // A submitter adds versions only to its own studies. Before the open-version rule, so a 409 never reveals another

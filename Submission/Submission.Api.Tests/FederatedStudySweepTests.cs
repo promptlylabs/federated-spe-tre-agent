@@ -146,6 +146,35 @@ namespace Submission.Api.Tests
             Assert.Equal("timeout_below_minimum", Load(tooFew).OutcomeReason);
         }
 
+        // Once the permit has ended, nothing is pooled, even when every part finished: a hospital may have released just after
+        // the end, before the sweep ran.
+        [Fact]
+        public async Task A_version_all_final_only_after_its_permits_end_is_canceled()
+        {
+            var versionId = Seed(true, null, permitEndsAfterDeadline: 0, FederatedTaskPhase.Released, FederatedTaskPhase.Released);
+            using var db = Open();
+
+            await FederatedStudySweep.SweepOnceAsync(db, Now, 1440, CancellationToken.None);
+
+            var stored = Load(versionId);
+            Assert.Equal((FederatedStudyOutcome.Canceled, "permit_ended"), (stored.Outcome, stored.OutcomeReason));
+        }
+
+        // canceled_at says an admin cancelled the version; a permit's end is not that.
+        [Theory]
+        [InlineData("canceled", true)]
+        [InlineData("permit_ended", false)]
+        public void Canceled_at_is_only_for_an_admins_cancel(string reason, bool shown)
+        {
+            var version = new FederatedStudyVersion
+            {
+                VersionId = Guid.NewGuid(), StudyId = "s", Version = 1, Sites = "tre-a", TesTaskJson = "{}", SubmittedAt = Now, DeadlineAt = Now,
+                Outcome = FederatedStudyOutcome.Canceled, OutcomeReason = reason, OutcomeAt = Now
+            };
+
+            Assert.Equal(shown, FederatedStudyVersions.ToView(version).CanceledAt != null);
+        }
+
         [Fact]
         public async Task A_version_decided_before_its_permits_end_keeps_its_outcome()
         {

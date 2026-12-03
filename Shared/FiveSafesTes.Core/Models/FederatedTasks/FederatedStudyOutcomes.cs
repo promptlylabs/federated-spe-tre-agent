@@ -24,7 +24,14 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             var minimum = FederatedStudyOutcomeReasons.RequiredReleases(parts);
 
             (FederatedStudyOutcome Outcome, string Reason, string Message) decision;
-            if (released + unfinished < minimum)
+            // Once the data permit has ended, nothing more is done under it: the version is stopped and nothing is pooled,
+            // even when every part finished, as a hospital may have released just after the end, before this sweep ran.
+            if (version.PermitEndsAt is { } permitEnd && nowUtc.Ticks >= permitEnd.Ticks)
+            {
+                decision = (FederatedStudyOutcome.Canceled, FederatedStudyOutcomeReasons.PermitEnded,
+                    "the data permit ended; the study was stopped and nothing was pooled");
+            }
+            else if (released + unfinished < minimum)
             {
                 decision = (FederatedStudyOutcome.Incomplete, FederatedStudyOutcomeReasons.MinimumUnreachable,
                     $"only {released + unfinished} hospital(s) released or can still release a result; a study with {parts} hospital(s) needs at least {minimum}");
@@ -37,12 +44,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             // Compared on ticks, so the DateTime kind never shifts it: both hold UTC.
             else if (nowUtc.Ticks >= version.DeadlineAt.Ticks)
             {
-                // The deadline that passed was the permit's end: nothing more is done under an ended permit, so the version is
-                // stopped and nothing is pooled, however many hospitals released.
-                decision = version.PermitEndsAt is { } permitEnd && permitEnd.Ticks <= version.DeadlineAt.Ticks
-                    ? (FederatedStudyOutcome.Canceled, FederatedStudyOutcomeReasons.PermitEnded,
-                        "the data permit ended; the study was stopped and nothing was pooled")
-                    : released >= minimum
+                decision = released >= minimum
                     ? (FederatedStudyOutcome.ReadyForAggregation, FederatedStudyOutcomeReasons.Timeout,
                         $"the deadline passed with {released} released results; the hospitals still working were cancelled")
                     : (FederatedStudyOutcome.Incomplete, FederatedStudyOutcomeReasons.TimeoutBelowMinimum,

@@ -125,10 +125,8 @@ if (string.IsNullOrWhiteSpace(daamsSettings.BaseUrl) && !Microsoft.EntityFramewo
     Log.Error("DaamsSettings:BaseUrl is not set: every federated study is refused with permit_unavailable");
 }
 builder.Services.AddSingleton(daamsSettings);
-if (!PermitEnd.LisbonKnown && !Microsoft.EntityFrameworkCore.EF.IsDesignTime)
-{
-    Log.Error("The time zone Europe/Lisbon is not available: every study under a data permit with an end date is refused with permit_unavailable");
-}
+// Looks up Europe/Lisbon once at startup; PermitEnd logs an error if the server has no data for it.
+_ = PermitEnd.LisbonKnown;
 // Redirects are not followed: the handler would send X-API-Key to wherever DAAMS (or a proxy) points, and a 3xx answer is
 // read as DAAMS being unavailable.
 builder.Services.AddHttpClient<IDaamsPermits, DaamsPermitsClient>(client => client.Timeout = Timeout.InfiniteTimeSpan)

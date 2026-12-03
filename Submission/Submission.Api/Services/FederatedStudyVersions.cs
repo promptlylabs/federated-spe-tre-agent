@@ -29,7 +29,9 @@ namespace Submission.Api.Services
                 OutcomeMessage = version.OutcomeMessage,
                 OutcomeAt = Utc(version.OutcomeAt),
                 DeadlineAt = DateTime.SpecifyKind(version.DeadlineAt, DateTimeKind.Utc),
-                CanceledAt = version.Outcome == FederatedStudyOutcome.Canceled ? Utc(version.OutcomeAt) : null,
+                // An admin's cancel only: a version stopped because its permit ended has the same outcome, another reason.
+                CanceledAt = version.Outcome == FederatedStudyOutcome.Canceled && version.OutcomeReason != FederatedStudyOutcomeReasons.PermitEnded
+                    ? Utc(version.OutcomeAt) : null,
                 ReadyAt = Utc(version.ReadyAt),
                 AggregationStartedAt = Utc(version.AggregationStartedAt),
                 AggregationErrorCode = version.AggregationErrorCode,

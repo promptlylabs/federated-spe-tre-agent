@@ -31,7 +31,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         [JsonProperty("outcome")]
         public string? Outcome { get; set; }
 
-        /// <summary>all_final, timeout, minimum_unreachable, timeout_below_minimum or canceled.</summary>
+        /// <summary>all_final, timeout, minimum_unreachable, timeout_below_minimum, canceled or permit_ended.</summary>
         [JsonProperty("outcome_reason")]
         public string? OutcomeReason { get; set; }
 

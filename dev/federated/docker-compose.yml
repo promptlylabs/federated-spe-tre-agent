@@ -179,7 +179,7 @@ services:
       vault:
         condition: service_started
 
-  # Stands in for DAAMS's permit read API: PERMIT-DEV-ACTIVE, PERMIT-DEV-ENDS-TODAY, PERMIT-DEV-NOT-STARTED, PERMIT-DEV-EXPIRED and PERMIT-DEV-REVOKED (fake-daams/permits.json).
+  # Stands in for DAAMS's permit read API: PERMIT-DEV-ACTIVE, PERMIT-DEV-ENDS-TOMORROW, PERMIT-DEV-NOT-STARTED, PERMIT-DEV-EXPIRED and PERMIT-DEV-REVOKED (fake-daams/permits.json).
   fake-daams:
     image: python:3.12.7-alpine3.20
     command: ["python3", "/fake-daams/server.py"]

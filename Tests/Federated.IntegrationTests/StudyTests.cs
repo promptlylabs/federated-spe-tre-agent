@@ -143,8 +143,8 @@ public class StudyTests
     }
 
     /// <summary>
-    /// A study under a permit that ends today (the fake DAAMS's PERMIT-DEV-ENDS-TODAY): the study records that its permit ends
-    /// at midnight tonight in Lisbon, and its deadline is never later. (This stack's usual deadline is 30 minutes, so it is
+    /// A study under a permit that ends tomorrow (the fake DAAMS's PERMIT-DEV-ENDS-TOMORROW): the study records that its permit
+    /// ends at midnight after tomorrow in Lisbon, and its deadline is never later. (This stack's usual deadline is 30 minutes, so it is
     /// usually the earlier one.)
     /// </summary>
     [SkippableFact]
@@ -152,7 +152,7 @@ public class StudyTests
     {
         stack.EnsureReady();
         var task = SubmissionClient.CodeTask("cohort_2024", Code.CountRows);
-        task["tags"]!["fed.permit_id"] = "PERMIT-DEV-ENDS-TODAY";
+        task["tags"]!["fed.permit_id"] = "PERMIT-DEV-ENDS-TOMORROW";
         var (created, body) = await stack.Daams.TesAsync(HttpMethod.Post, "/v1/tasks", task);
         Assert.Equal(200, created);
         var versionId = body!["id"]!.GetValue<string>();
@@ -164,9 +164,9 @@ public class StudyTests
             var permitEnds = DateTimeOffset.Parse(metadata["permit_ends_at"]!.GetValue<string>());
 
             var lisbon = TimeZoneInfo.FindSystemTimeZoneById("Europe/Lisbon");
-            var today = DateOnly.FromDateTime(DateTime.UtcNow);
-            var endOfToday = TimeZoneInfo.ConvertTimeToUtc(today.AddDays(1).ToDateTime(TimeOnly.MinValue), lisbon);
-            Assert.Equal(new DateTimeOffset(endOfToday), permitEnds);
+            var tomorrow = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(1);
+            var endOfTomorrow = TimeZoneInfo.ConvertTimeToUtc(tomorrow.AddDays(1).ToDateTime(TimeOnly.MinValue), lisbon);
+            Assert.Equal(new DateTimeOffset(endOfTomorrow), permitEnds);
             Assert.True(deadline <= permitEnds, $"deadline {deadline:O} is after the permit's end {permitEnds:O}");
         }
         finally
