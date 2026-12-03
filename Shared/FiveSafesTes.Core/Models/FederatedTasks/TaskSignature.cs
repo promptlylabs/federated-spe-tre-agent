@@ -47,8 +47,10 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                     ["ram_gb"] = task.Resources?.RamGb,
                     ["disk_gb"] = task.Resources?.DiskGb
                 },
-                ["permit_id"] = spec.PermitId,
-                ["requested_by"] = spec.RequestedBy,
+                // As sent, not as parsed: they are informational at a node, so a node whose rule for them is stricter (it
+                // leaves them out of its spec) must still be able to check the signature. Intake has checked them already.
+                ["permit_id"] = TagAsSent(task, FederatedTesProfile.PermitIdTag),
+                ["requested_by"] = TagAsSent(task, FederatedTesProfile.RequestedByTag),
                 ["hospitals"] = hospitals
             };
         }
@@ -62,6 +64,10 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         /// <summary>The compact JWS: the signing input and the ES256 signature (r‖s, 64 bytes).</summary>
         public static string Compact(string signingInput, byte[] signature) => $"{signingInput}.{Base64Url(signature)}";
+
+        /// <summary>A tag's value exactly as the task carries it (its key in any case), or null when the task has none.</summary>
+        private static string? TagAsSent(TesTask task, string key) =>
+            task.Tags?.FirstOrDefault(t => t.Key.Equals(key, StringComparison.OrdinalIgnoreCase)).Value;
 
         /// <summary>
         /// Null when the task carries a valid signature from a trusted key, it has not expired at <paramref name="now"/> (exp

@@ -53,7 +53,32 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         private const int MaxRequestedByLength = 256;
 
-        private static readonly Regex PermitIdPattern = new(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,49}\z", RegexOptions.Compiled);
+        private const int MaxPermitIdLength = 50;
+
+        /// <summary>
+        /// A permit number as DAAMS writes it: generated (PT-HDAB-YYYY-NNNNN) or typed by hand in Lake Admin, free text that may
+        /// hold a slash or a space. 1 to 50 UTF-16 code units, with no whitespace at either end; no control, invisible or direction-changing
+        /// characters (Unicode Cc, Cf, Zl, Zp) and no lone surrogates; and no "." or ".." between slashes. The number is escaped
+        /// into one path segment of DAAMS's lookup, but a proxy that decodes %2F before routing would read those as path steps.
+        /// </summary>
+        private static bool IsValidPermitId(string? value)
+        {
+            // No space before or after: DAAMS would look the number up with it and answer 404, with no hint why.
+            if (string.IsNullOrWhiteSpace(value) || value.Length > MaxPermitIdLength
+                || char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1])) return false;
+            for (var i = 0; i < value.Length; i++)
+            {
+                if (char.IsHighSurrogate(value[i]) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+                {
+                    i++;
+                    continue;
+                }
+                if (char.IsSurrogate(value[i])) return false;
+                if (char.GetUnicodeCategory(value[i]) is UnicodeCategory.Control or UnicodeCategory.Format
+                    or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator) return false;
+            }
+            return !value.Split('/').Any(segment => segment is "." or "..");
+        }
 
         // Code tasks: the researcher's file, run by run-analysis in an approved runner image.
         public const string RunAnalysisCommand = "run-analysis";
@@ -224,11 +249,11 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             string? permitId = null;
             if (tags.TryGetValue(PermitIdTag, out var permit))
             {
-                if (permit is not null && PermitIdPattern.IsMatch(permit))
+                if (IsValidPermitId(permit))
                     permitId = permit;
                 else if (intake is not null)
                     return Fail(FederatedTaskErrorCodes.InvalidTask,
-                        $"tag '{PermitIdTag}' must be 1 to 50 letters, digits or the characters . _ -, starting with a letter or digit");
+                        $"tag '{PermitIdTag}' must be 1 to {MaxPermitIdLength} characters, not starting or ending with a space, without control or invisible characters, and with no '.' or '..' between slashes");
             }
 
             string? requestedBy = null;

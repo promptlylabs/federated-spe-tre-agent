@@ -185,4 +185,21 @@ public class TesApiTests
             await stack.DaamsB.TesAsync(HttpMethod.Post, $"/v1/tasks/{theirs}:cancel");
         }
     }
+
+    /// <summary>
+    /// A permit number written by hand in Lake Admin, with a space and a slash ("Pedido Dev 1/2026" in the fake DAAMS): the
+    /// orchestrator sends it to DAAMS as one path segment (the slash as %2F) and accepts the study.
+    /// </summary>
+    [SkippableFact]
+    public async Task A_hand_written_permit_number_is_checked_with_DAAMS()
+    {
+        stack.EnsureReady();
+        var task = SubmissionClient.CodeTask("cohort_2024", Code.CountRows);
+        task["tags"]!["fed.permit_id"] = "Pedido Dev 1/2026";
+
+        var (created, body) = await stack.Daams.TesAsync(HttpMethod.Post, "/v1/tasks", task);
+
+        Assert.Equal(200, created);
+        await stack.Daams.TesAsync(HttpMethod.Post, $"/v1/tasks/{body!["id"]!.GetValue<string>()}:cancel");
+    }
 }
