@@ -56,6 +56,17 @@ public class TaskSignatureTests
         Assert.Null(Verify(SignedPart(Key)));
     }
 
+    // The permit and the researcher are signed as sent, not as this node reads them: a node with a stricter rule for them
+    // (they are informational at a node) leaves them out of its spec and still accepts the orchestrator's signature.
+    [Fact]
+    public void A_node_that_cant_read_the_permit_or_researcher_still_accepts_the_signature()
+    {
+        var task = SignedPart(Key);
+        var spec = FederatedTesProfile.Parse(task).Spec! with { PermitId = null, RequestedBy = null };
+
+        Assert.Null(TaskSignature.Verify(task, spec, "tre-a", Trusted, Now));
+    }
+
     [Fact]
     public void The_tag_and_the_hospital_are_read_in_any_case()
     {

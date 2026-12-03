@@ -240,7 +240,11 @@ public class FederatedCodeTaskProfileTests
     [InlineData(null, null, null)]
     [InlineData("Pedido 12/2026", "ana", null)]  // written by hand in Lake Admin: free text, slash and spaces included
     [InlineData("a/b", "ana", null)]
-    [InlineData("../x", "ana", null)]            // escaped in DAAMS's URL as ..%2Fx: one path segment
+    [InlineData("../x", "ana", "invalid_task")]  // a proxy that decodes %2F before routing would read a path segment ".."
+    [InlineData("a/./b", "ana", "invalid_task")]
+    [InlineData("a/.../b", "ana", null)]
+    [InlineData("P\u202E1", "ana", "invalid_task")] // right-to-left override: shows the number reversed
+    [InlineData("P\u200B1", "ana", "invalid_task")] // zero-width space
     [InlineData("-x", "ana", null)]
     [InlineData("..", "ana", "invalid_task")]   // would change the lookup's path
     [InlineData(".", "ana", "invalid_task")]
@@ -264,6 +268,18 @@ public class FederatedCodeTaskProfileTests
             Assert.Equal(permit, result.Spec!.PermitId);
             Assert.Equal(researcher, result.Spec!.RequestedBy);
         }
+    }
+
+    // A lone surrogate is not text: it can't be escaped into DAAMS's URL or signed. Built here, as xUnit replaces it in
+    // InlineData before the test sees it.
+    [Fact]
+    public void A_permit_number_with_a_lone_surrogate_is_refused()
+    {
+        var task = ValidCodeTask();
+        task.Tags!["fed.permit_id"] = "P" + (char)0xD800 + "1";
+        task.Tags!["fed.requested_by"] = "ana";
+
+        Assert.Equal("invalid_task", FederatedTesProfile.Parse(task, Limits()).ErrorCode);
     }
 
     // Informational at a hospital (no intake limits): a value it can't read is left out, never a reason to refuse the task.

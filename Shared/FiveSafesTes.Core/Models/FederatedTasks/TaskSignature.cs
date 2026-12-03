@@ -47,8 +47,10 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                     ["ram_gb"] = task.Resources?.RamGb,
                     ["disk_gb"] = task.Resources?.DiskGb
                 },
-                ["permit_id"] = spec.PermitId,
-                ["requested_by"] = spec.RequestedBy,
+                // As sent, not as parsed: they are informational at a node, so a node whose rule for them is stricter (it
+                // leaves them out of its spec) must still be able to check the signature. Intake has checked them already.
+                ["permit_id"] = TagAsSent(task, FederatedTesProfile.PermitIdTag),
+                ["requested_by"] = TagAsSent(task, FederatedTesProfile.RequestedByTag),
                 ["hospitals"] = hospitals
             };
         }
@@ -68,6 +70,10 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// plus <see cref="ClockSkew"/>), and every signed claim matches the task as received for <paramref name="tre"/>;
         /// otherwise the reason, for the node's log only.
         /// </summary>
+        /// <summary>A tag's value exactly as the task carries it (its key in any case), or null when the task has none.</summary>
+        private static string? TagAsSent(TesTask task, string key) =>
+            task.Tags?.FirstOrDefault(t => t.Key.Equals(key, StringComparison.OrdinalIgnoreCase)).Value;
+
         public static string? Verify(TesTask task, FederatedTaskSpec spec, string tre, IReadOnlyDictionary<string, ECDsa> trustedKeys,
             DateTimeOffset now)
         {
