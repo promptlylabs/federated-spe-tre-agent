@@ -50,11 +50,11 @@ public class FederatedTaskSettingsTests
     {
         var settings = Bind(new Dictionary<string, string?>
         {
-            ["FederatedTaskSettings:ApprovedImages:0"] = " python-runner:1 ",
+            ["FederatedTaskSettings:ApprovedImages:0"] = " federated.local/spms-datalake/federated-runner:2.0.0 ",
             ["FederatedTaskSettings:ApprovedImages:1"] = "  ",
         });
 
-        Assert.Equal(["python-runner:1"], settings.ApprovedImages);
+        Assert.Equal(["federated.local/spms-datalake/federated-runner:2.0.0"], settings.ApprovedImages);
     }
 
     [Fact]
@@ -64,9 +64,9 @@ public class FederatedTaskSettingsTests
     [Fact]
     public void ApprovedImages_set_directly_are_trimmed_and_blank_entries_dropped()
     {
-        var settings = new FederatedTaskSettings { ApprovedImages = [" python-runner:1 ", "", "  "] };
+        var settings = new FederatedTaskSettings { ApprovedImages = [" federated.local/spms-datalake/federated-runner:2.0.0 ", "", "  "] };
 
-        Assert.Equal(["python-runner:1"], settings.ApprovedImages);
+        Assert.Equal(["federated.local/spms-datalake/federated-runner:2.0.0"], settings.ApprovedImages);
     }
 
     [Fact]
@@ -74,10 +74,10 @@ public class FederatedTaskSettingsTests
     {
         var settings = Bind(new Dictionary<string, string?>
         {
-            ["FederatedTaskSettings:ApprovedImages"] = "python-runner:1, other:2",
+            ["FederatedTaskSettings:ApprovedImages"] = "federated.local/spms-datalake/federated-runner:2.0.0, other:2",
         });
 
-        Assert.Equal(["python-runner:1", "other:2"], settings.ApprovedImages);
+        Assert.Equal(["federated.local/spms-datalake/federated-runner:2.0.0", "other:2"], settings.ApprovedImages);
     }
 
     [Fact]
@@ -96,29 +96,29 @@ public class FederatedTaskSettingsTests
     }
 
     [Theory]
-    [InlineData("python-runner:1")]
-    [InlineData("registry.example/spms/python-runner:1")]
+    [InlineData("federated.local/spms-datalake/federated-runner:2.0.0")]
+    [InlineData("registry.example/spms/federated-runner:2.0.0")]
     public void ApprovedImagesProblem_NullForKnownImageNames(string image) =>
         Assert.Null(new FederatedTaskSettings { ApprovedImages = [image] }.ApprovedImagesProblem());
 
     [Fact]
     public void ApprovedImagesProblem_FlagsTypo() =>
-        Assert.NotNull(new FederatedTaskSettings { ApprovedImages = ["pyhton-runner:1"] }.ApprovedImagesProblem());
+        Assert.NotNull(new FederatedTaskSettings { ApprovedImages = ["fedrated-runner:2.0.0"] }.ApprovedImagesProblem());
 
     [Fact]
     public void ApprovedImagesProblem_is_null_when_the_list_is_empty_or_has_the_runner_image()
     {
         Assert.Null(new FederatedTaskSettings().ApprovedImagesProblem());
-        Assert.Null(new FederatedTaskSettings { ApprovedImages = ["other:1", "python-runner:1"] }.ApprovedImagesProblem());
+        Assert.Null(new FederatedTaskSettings { ApprovedImages = ["other:1", "federated.local/spms-datalake/federated-runner:2.0.0"] }.ApprovedImagesProblem());
     }
 
     [Fact]
     public void ApprovedImagesProblem_names_the_runner_image_when_the_list_lacks_it()
     {
-        var warning = new FederatedTaskSettings { ApprovedImages = ["docker.io/spms/python-runnr:1"] }.ApprovedImagesProblem();
+        var warning = new FederatedTaskSettings { ApprovedImages = ["docker.io/spms/federated-runnr:2.0.0"] }.ApprovedImagesProblem();
 
         Assert.NotNull(warning);
-        Assert.Contains("python-runner", warning);
+        Assert.Contains("federated-runner", warning);
         Assert.Contains("image_not_approved", warning);
     }
 
@@ -127,7 +127,7 @@ public class FederatedTaskSettingsTests
     {
         // Names the old image on purpose: an upgraded hospital whose list still has only the old image must get the startup error.
         Assert.NotNull(new FederatedTaskSettings { ApprovedImages = ["5s-tes/federated-ops:1"] }.ApprovedImagesProblem());
-        Assert.Null(new FederatedTaskSettings { ApprovedImages = ["5s-tes/federated-ops:1", "python-runner:1"] }.ApprovedImagesProblem());
+        Assert.Null(new FederatedTaskSettings { ApprovedImages = ["5s-tes/federated-ops:1", "federated.local/spms-datalake/federated-runner:2.0.0"] }.ApprovedImagesProblem());
     }
 
     [Fact]
@@ -136,7 +136,7 @@ public class FederatedTaskSettingsTests
         // appsettings lists ApprovedImages:0; an environment variable FederatedTaskSettings__ApprovedImages overrides it.
         var settings = Bind(new Dictionary<string, string?>
         {
-            ["FederatedTaskSettings:ApprovedImages:0"] = "python-runner:1",
+            ["FederatedTaskSettings:ApprovedImages:0"] = "federated.local/spms-datalake/federated-runner:2.0.0",
             ["FederatedTaskSettings:ApprovedImages"] = "other:1",
         });
 
@@ -200,9 +200,9 @@ public class FederatedTaskSettingsTests
     [Theory]
     [InlineData(null, null, null)]
     [InlineData("Hospital", null, null)]
-    [InlineData("Aggregator", "python-runner:1", null)]
+    [InlineData("Aggregator", "federated.local/spms-datalake/federated-runner:2.0.0", null)]
     [InlineData("Aggregator", null, "FederatedTaskSettings:ApprovedImages must list the image aggregate() runs in when Role is Aggregator")]
-    [InlineData("aggregator", "python-runner:1", "FederatedTaskSettings:Role must be Hospital or Aggregator")]
+    [InlineData("aggregator", "federated.local/spms-datalake/federated-runner:2.0.0", "FederatedTaskSettings:Role must be Hospital or Aggregator")]
     public void Role_problems(string? role, string? image, string? problem)
     {
         var values = new Dictionary<string, string?>();
@@ -217,7 +217,7 @@ public class FederatedTaskSettingsTests
     [InlineData("Aggregator", "dare-federated-aggregator")]
     public void The_service_account_role_follows_the_Agent_s_role(string? role, string expected)
     {
-        var values = new Dictionary<string, string?> { ["FederatedTaskSettings:ApprovedImages:0"] = "python-runner:1" };
+        var values = new Dictionary<string, string?> { ["FederatedTaskSettings:ApprovedImages:0"] = "federated.local/spms-datalake/federated-runner:2.0.0" };
         if (role != null) values["FederatedTaskSettings:Role"] = role;
 
         Assert.Equal(expected, Bind(values).SubmissionRole);

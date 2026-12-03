@@ -430,7 +430,7 @@ public class DockerCodeRunnerTests
         {
             var request = Request(taskId, "def site_analysis(df):\n    return {'n': 0}\n") with
             {
-                Image = "python-runner:not-built-" + taskId[..8]
+                Image = "federated-runner:not-built-" + taskId[..8]
             };
 
             await Assert.ThrowsAnyAsync<DockerApiException>(() => runner.StartAsync(request, CancellationToken.None));

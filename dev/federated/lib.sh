@@ -47,7 +47,7 @@ dataset, path, sites, permit, researcher = sys.argv[1], sys.argv[2], sys.argv[3]
 study = sys.argv[4] or f"study-{uuid.uuid4().hex[:12]}"
 raw = open(path, "rb").read()
 print(json.dumps({
-    "executors": [{"image": "python-runner:1",
+    "executors": [{"image": "federated.local/spms-datalake/federated-runner:2.0.0",
                    "command": ["run-analysis", "/code/analysis.py", f"/data/{dataset}", "/outputs/result.json"]}],
     "inputs": [{"path": "/code/analysis.py", "type": "FILE", "content": raw.decode("utf-8")},
                {"url": f"dataset://{dataset}", "path": f"/data/{dataset}", "type": "DIRECTORY"}],

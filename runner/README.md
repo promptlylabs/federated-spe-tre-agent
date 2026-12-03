@@ -1,4 +1,4 @@
-# Runner image (`python-runner:1`)
+# Runner image (`federated-runner:2.0.0`)
 
 The image that a researcher's Python code runs in at the hospital. The
 researcher writes and tests the code in their SPE, a Jupyter notebook that
@@ -259,10 +259,10 @@ hospital.
 ## Try it
 
 ```sh
-docker build --platform linux/amd64 -t python-runner:1 runner
+runner/test.sh image   # builds jupyter-acro, the runtime image and the runner, then checks the runner
 docker run --rm --platform linux/amd64 --network none --read-only --tmpfs /tmp \
   -v "$PWD/runner/examples:/in:ro" -v "$PWD/out:/outputs" \
-  python-runner:1 run-analysis /in/analysis.py /in/cohort /outputs/result.json
+  federated.local/spms-datalake/federated-runner:2.0.0 run-analysis /in/analysis.py /in/cohort /outputs/result.json
 ```
 
 `out/` must exist and be writable by user 1001 (for example `chmod 0777 out`).

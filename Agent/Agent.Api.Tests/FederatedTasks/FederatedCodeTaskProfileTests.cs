@@ -13,7 +13,7 @@ public class FederatedCodeTaskProfileTests
     private static string Sha(string content) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
 
     private static FederatedIntakeLimits Limits(params string[] images) =>
-        new(images.Length == 0 ? ["python-runner:1"] : images, 4, 16, 20);
+        new(images.Length == 0 ? ["federated.local/spms-datalake/federated-runner:2.0.0"] : images, 4, 16, 20);
 
     private static TesTask ValidCodeTask(string code = Code) => new()
     {
@@ -21,7 +21,7 @@ public class FederatedCodeTaskProfileTests
         [
             new TesExecutor
             {
-                Image = "python-runner:1",
+                Image = "federated.local/spms-datalake/federated-runner:2.0.0",
                 Command = ["run-analysis", "/code/analysis.py", "/data/cohort_2024", "/outputs/result.json"]
             }
         ],
@@ -155,7 +155,7 @@ public class FederatedCodeTaskProfileTests
     public void Refusals_DAAMS_can_expect_have_their_own_code(string what, string code, string message)
     {
         var task = what == "size" ? ValidCodeTask(new string('a', 262145)) : ValidCodeTask();
-        if (what == "image") task.Executors[0].Image = "python-runner:2";
+        if (what == "image") task.Executors[0].Image = "federated.local/spms-datalake/federated-runner:2.0.1";
         if (what == "hash") task.Tags!["fed.code_sha256"] = Sha("print(1)\n");
 
         var result = FederatedTesProfile.Parse(task, Limits());
