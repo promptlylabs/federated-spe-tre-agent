@@ -82,6 +82,7 @@ namespace Submission.Api.Services
                 ["version_state"] = version.State.ToWire(),
                 ["deadline_at"] = DateTime.SpecifyKind(version.DeadlineAt, DateTimeKind.Utc).ToString("O")
             };
+            Add(metadata, "permit_ends_at", Utc(version.PermitEndsAt)?.ToString("O"));
             Add(metadata, "outcome", version.Outcome?.ToWire());
             Add(metadata, "outcome_reason", version.OutcomeReason);
             Add(metadata, "outcome_message", version.OutcomeMessage);

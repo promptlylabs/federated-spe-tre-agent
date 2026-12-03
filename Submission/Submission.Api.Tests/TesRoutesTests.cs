@@ -342,6 +342,8 @@ public class TesRoutesTests
         var end = PermitEnd.EndUtc(tomorrow)!.Value;
         Assert.Equal((end, end), (v.PermitEndsAt, v.DeadlineAt));
         Assert.All(db.FederatedTasks, p => Assert.Equal(new DateTimeOffset(end).ToUnixTimeSeconds(), SignatureExp(p)));
+        var metadata = Json(await Tes(db).GetTaskAsync(v.VersionId.ToString(), "BASIC", default))["logs"]![0]!["metadata"]!;
+        Assert.Equal(end, ((DateTime)metadata["permit_ends_at"]!).ToUniversalTime());
     }
 
     [Theory]

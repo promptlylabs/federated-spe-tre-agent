@@ -1,4 +1,5 @@
 {
+  "PERMIT-DEV-ENDS-TODAY": {"number": "PERMIT-DEV-ENDS-TODAY", "state": "active", "valid": true, "startDate": "2026-01-01", "endDate": "TODAY"},
   "PERMIT-DEV-ACTIVE": {"number": "PERMIT-DEV-ACTIVE", "state": "active", "valid": true, "startDate": "2026-01-01", "endDate": null},
   "PERMIT-DEV-NOT-STARTED": {"number": "PERMIT-DEV-NOT-STARTED", "state": "active", "valid": false, "startDate": "2099-01-01", "endDate": null},
   "PERMIT-DEV-EXPIRED": {"number": "PERMIT-DEV-EXPIRED", "state": "expired", "valid": false, "startDate": "2025-01-01", "endDate": "2025-12-31"},

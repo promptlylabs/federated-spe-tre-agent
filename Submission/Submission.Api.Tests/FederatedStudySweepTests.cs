@@ -19,7 +19,14 @@ namespace Submission.Api.Tests
             new(new DbContextOptionsBuilder<ApplicationDbContext>().UseInMemoryDatabase(_name, _root).AddInterceptors(interceptors).Options);
 
         /// <summary>Seeds a version with one part per phase (a part reaches its phase through running or the input checks).</summary>
-        private Guid Seed(bool deadlinePassed, FederatedStudyOutcome? outcome, params FederatedTaskPhase[] phases)
+        private Guid Seed(bool deadlinePassed, FederatedStudyOutcome? outcome, params FederatedTaskPhase[] phases) =>
+            Seed(deadlinePassed, outcome, permitEndsAfterDeadline: null, phases);
+
+        /// <summary>
+        /// As above, with the permit's end: null for a permit with no end date, 0 when the deadline is the permit's end, and a
+        /// positive number of days when the permit ends that long after the deadline.
+        /// </summary>
+        private Guid Seed(bool deadlinePassed, FederatedStudyOutcome? outcome, int? permitEndsAfterDeadline, params FederatedTaskPhase[] phases)
         {
             using var db = Open();
             if (!db.Tres.Any())
@@ -38,6 +45,7 @@ namespace Submission.Api.Tests
                 DeadlineAt = deadlinePassed ? Now.AddMinutes(-1) : Now.AddDays(6),
                 Outcome = outcome
             };
+            if (permitEndsAfterDeadline is { } days) version.PermitEndsAt = version.DeadlineAt.AddDays(days);
             foreach (var phase in phases)
             {
                 var part = new FederatedTask { TaskId = Guid.NewGuid(), TreId = 1, TreName = "tre-a", StudyId = version.StudyId, TesTaskJson = "{}", SubmittedAt = submitted };
@@ -99,6 +107,54 @@ namespace Submission.Api.Tests
             var stored = Load(versionId);
             Assert.Equal((FederatedStudyOutcome.Incomplete, "timeout_below_minimum"), (stored.Outcome, stored.OutcomeReason));
             Assert.Equal(new[] { FederatedTaskPhase.Released, FederatedTaskPhase.Canceled }, stored.Parts.OrderBy(p => p.Id).Select(p => p.Phase));
+        }
+
+        // A version still open when its permit ends is stopped, with nothing pooled, even with enough results released.
+        public static TheoryData<FederatedTaskPhase[]> OpenWithReleases => new()
+        {
+            new[] { FederatedTaskPhase.Released, FederatedTaskPhase.Running },
+            new[] { FederatedTaskPhase.Released, FederatedTaskPhase.Released, FederatedTaskPhase.Running }
+        };
+
+        [Theory]
+        [MemberData(nameof(OpenWithReleases))]
+        public async Task A_version_open_at_its_permits_end_is_canceled_and_not_pooled(FederatedTaskPhase[] phases)
+        {
+            var versionId = Seed(true, null, permitEndsAfterDeadline: 0, phases);
+            using var db = Open();
+
+            await FederatedStudySweep.SweepOnceAsync(db, Now, 1440, CancellationToken.None);
+
+            var stored = Load(versionId);
+            Assert.Equal((FederatedStudyOutcome.Canceled, "permit_ended", (DateTime?)null), (stored.Outcome, stored.OutcomeReason, stored.ReadyAt));
+            Assert.Equal(FederatedTaskPhase.Canceling, stored.Parts.Single(p => !FederatedTaskPhases.IsFinal(p.Phase)).Phase);
+        }
+
+        // A permit with no end date, or one ending after the deadline: the usual outcomes at the deadline.
+        [Theory]
+        [InlineData(null)]
+        [InlineData(3)]
+        public async Task A_deadline_before_the_permits_end_gives_the_usual_outcomes(int? permitEndsAfterDeadline)
+        {
+            var enough = Seed(true, null, permitEndsAfterDeadline, FederatedTaskPhase.Released, FederatedTaskPhase.Released, FederatedTaskPhase.Running);
+            var tooFew = Seed(true, null, permitEndsAfterDeadline, FederatedTaskPhase.Released, FederatedTaskPhase.Running);
+            using var db = Open();
+
+            await FederatedStudySweep.SweepOnceAsync(db, Now, 1440, CancellationToken.None);
+
+            Assert.Equal("timeout", Load(enough).OutcomeReason);
+            Assert.Equal("timeout_below_minimum", Load(tooFew).OutcomeReason);
+        }
+
+        [Fact]
+        public async Task A_version_decided_before_its_permits_end_keeps_its_outcome()
+        {
+            var versionId = Seed(false, null, permitEndsAfterDeadline: 0, FederatedTaskPhase.Released, FederatedTaskPhase.Released);
+            using var db = Open();
+
+            await FederatedStudySweep.SweepOnceAsync(db, Now, 1440, CancellationToken.None);
+
+            Assert.Equal("all_final", Load(versionId).OutcomeReason);
         }
 
         [Fact]

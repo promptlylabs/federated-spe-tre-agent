@@ -37,7 +37,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             // Compared on ticks, so the DateTime kind never shifts it: both hold UTC.
             else if (nowUtc.Ticks >= version.DeadlineAt.Ticks)
             {
-                decision = released >= minimum
+                // The deadline that passed was the permit's end: nothing more is done under an ended permit, so the version is
+                // stopped and nothing is pooled, however many hospitals released.
+                decision = version.PermitEndsAt is { } permitEnd && permitEnd.Ticks <= version.DeadlineAt.Ticks
+                    ? (FederatedStudyOutcome.Canceled, FederatedStudyOutcomeReasons.PermitEnded,
+                        "the data permit ended; the study was stopped and nothing was pooled")
+                    : released >= minimum
                     ? (FederatedStudyOutcome.ReadyForAggregation, FederatedStudyOutcomeReasons.Timeout,
                         $"the deadline passed with {released} released results; the hospitals still working were cancelled")
                     : (FederatedStudyOutcome.Incomplete, FederatedStudyOutcomeReasons.TimeoutBelowMinimum,

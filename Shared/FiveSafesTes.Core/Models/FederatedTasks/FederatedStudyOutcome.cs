@@ -48,6 +48,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         public const string TimeoutBelowMinimum = "timeout_below_minimum";
         public const string Canceled = "canceled";
 
+        /// <summary>The version's data permit ended while it was still open: it was stopped (outcome canceled) and nothing was pooled.</summary>
+        public const string PermitEnded = "permit_ended";
+
         /// <summary>
         /// Aggregation failures an admin may retry: the orchestrator's infrastructure, not the researcher's code, failed.
         /// The same code on the same results and limits would fail again for every other code.
