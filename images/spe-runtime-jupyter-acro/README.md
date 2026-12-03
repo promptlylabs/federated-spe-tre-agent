@@ -42,6 +42,6 @@ This folder is meant to move to SPMS's repo, next to `jupyter-acro`, so that SPM
 ## Moving to a new SPMS tag
 
 1. In `upstream/spms-spe-workbench-images`, check out the new tag, and commit the submodule.
-2. Set `SPMS_TAG` in `images/build.sh` to the new tag.
-3. Run `images/build.sh`. If a package listed above is gone or renamed, the uninstall stops: update the list here and in the Dockerfile.
+2. Set `SPMS_TAG` in `images/build.sh` to the new tag, and the other places `runner/README.md` ("Moving to a new SPMS tag") names.
+3. Run `images/build.sh`. If a package listed above is gone or renamed, the build stops: update the list here and in the Dockerfile.
 4. Give the runner a new version (see `runner/README.md`).
