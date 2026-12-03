@@ -1860,8 +1860,8 @@ namespace Submission.Api.Tests
         }
 
         [Theory]
-        [InlineData(FederatedStudyOutcome.ReadyForAggregation, 409)]
         [InlineData(FederatedStudyOutcome.Incomplete, 409)]
+        [InlineData(FederatedStudyOutcome.Aggregated, 409)]
         [InlineData(FederatedStudyOutcome.Canceled, 200)]
         public async Task Cancel_after_an_outcome(FederatedStudyOutcome outcome, int status)
         {
