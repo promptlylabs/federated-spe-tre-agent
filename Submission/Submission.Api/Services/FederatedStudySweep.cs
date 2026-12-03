@@ -41,7 +41,7 @@ namespace Submission.Api.Services
 
         /// <summary>
         /// Decides each undecided version, and fails each version that has waited for the aggregator longer than
-        /// <paramref name="aggregationTimeoutMinutes"/>, saving each on its own. A version that can't be saved (an Agent
+        /// <paramref name="aggregationTimeoutMinutes"/> (or stops it, when its data permit ended first), saving each on its own. A version that can't be saved (an Agent
         /// report, the aggregator or an admin changed it meanwhile, or the save failed) is left for the next sweep.
         /// </summary>
         /// <returns>The number of versions changed.</returns>
@@ -54,7 +54,7 @@ namespace Submission.Api.Services
         {
             var cutoff = nowUtc.AddMinutes(-timeoutMinutes);
             var ids = await db.FederatedStudyVersions
-                .Where(x => x.Outcome == FederatedStudyOutcome.ReadyForAggregation && x.ReadyAt <= cutoff)
+                .Where(x => x.Outcome == FederatedStudyOutcome.ReadyForAggregation && (x.ReadyAt <= cutoff || x.PermitEndsAt <= nowUtc))
                 .OrderBy(x => x.Id)
                 .Select(x => x.Id)
                 .ToListAsync(ct);
@@ -65,6 +65,15 @@ namespace Submission.Api.Services
                 try
                 {
                     var version = await db.FederatedStudyVersions.SingleAsync(x => x.Id == id, ct);
+                    if (FederatedStudyOutcomes.EndAtPermitEnd(version, nowUtc))
+                    {
+                        await db.SaveChangesAsync(ct);
+                        failed++;
+                        Log.Information("Federated study version {VersionId} ({StudyId} v{Version}) was not pooled before its data permit ended: canceled, permit_ended",
+                            version.VersionId, version.StudyId, version.Version);
+                        continue;
+                    }
+
                     if (!FederatedStudyOutcomes.TimeOutAggregation(version, nowUtc, timeoutMinutes))
                     {
                         continue;
