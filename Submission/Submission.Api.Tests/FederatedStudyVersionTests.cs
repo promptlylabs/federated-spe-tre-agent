@@ -193,5 +193,33 @@ namespace Submission.Api.Tests
             var error = Assert.Throws<InvalidOperationException>(() => db.SaveChanges());
             Assert.Contains("TesTaskJson", error.Message);
         }
+
+        // Each released hospital's n is shown to DAAMS for the SPMS reviewer, as "<minimum" when below the minimum; nothing for a
+        // hospital that hasn't released, or whose n wasn't kept.
+        [Theory]
+        [InlineData(10, "120", "<10", "10")]
+        [InlineData(5, "120", "<5", "10")]
+        public void Each_released_hospitals_n_is_shown_masked_below_the_minimum(int minimum, string big, string small, string atMinimum)
+        {
+            FederatedTask Part(string tre, FederatedTaskPhase phase, long? n) =>
+                new() { TaskId = Guid.NewGuid(), TreName = tre, Phase = phase, ResultN = n };
+            var version = new FederatedStudyVersion
+            {
+                VersionId = Guid.NewGuid(), StudyId = "study-1", Version = 1, Sites = "a|b|c|d|e|f", SubmittedAt = Submitted,
+                DeadlineAt = Submitted.AddDays(7), TesTaskJson = "{}",
+                Parts =
+                [
+                    Part("a", FederatedTaskPhase.Released, 120), Part("b", FederatedTaskPhase.Released, 4), Part("c", FederatedTaskPhase.Released, 10),
+                    Part("d", FederatedTaskPhase.Released, null), Part("e", FederatedTaskPhase.Running, 50), Part("f", FederatedTaskPhase.RejectedAtOutputApproval, 50)
+                ]
+            };
+
+            var metadata = FederatedStudyVersions.ToTesTask(version, minimum).Logs![0].Metadata!;
+
+            Assert.Equal((big, small, atMinimum), (metadata["hospital.a.n"], metadata["hospital.b.n"], metadata["hospital.c.n"]));
+            Assert.False(metadata.ContainsKey("hospital.d.n"));
+            Assert.False(metadata.ContainsKey("hospital.e.n"));
+            Assert.False(metadata.ContainsKey("hospital.f.n"));
+        }
     }
 }

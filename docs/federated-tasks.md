@@ -450,7 +450,7 @@ DAAMS, or any GA4GH TES 1.1 client, submits, follows, lists and cancels studies 
 
 `view` (`MINIMAL`, the default; `BASIC`; `FULL`) works as TES defines it: MINIMAL is `id` and `state` only; BASIC leaves out `inputs[].content` (the code); FULL has everything. Another value: 400. Errors use the federated error body (`error_code`, `error_message`; see "API errors"), except a request ASP.NET cannot read at all (a body that is not a TES task, or a `page_size` that is not a number), which gets ASP.NET's own 400 problem details.
 
-A study version as a TES task: the task as submitted (name, tags, executors, inputs, resources), `id` the version ID, `creation_time` the submission time, and `state` from the version's state and outcome: `open` → `RUNNING`; `canceling` → `CANCELING`; then `ready_for_aggregation` → `RUNNING`, `result_ready` → `COMPLETE`, `failed` → `EXECUTOR_ERROR` when the researcher's code failed (`code_error`, `invalid_result`, `result_too_large`, `timeout`, `out_of_memory`, `unsafe_code`, `small_numbers`) or `SYSTEM_ERROR` otherwise (`invalid_task`, `image_not_approved`, `run_failed`, `internal_error`, `aggregation_timeout`), and `incomplete` or `canceled` → `CANCELED`. `logs[0].metadata` holds `study_id`, `version`, `version_state`, `deadline_at`, and when set `permit_ends_at`, `outcome`, `outcome_reason`, `outcome_message`, `outcome_at`, `error_code` (the aggregation's, when it failed) and `result_sha256`, then for each hospital in `fed.sites` order `hospital.<tre>.task_id` and `hospital.<tre>.phase`.
+A study version as a TES task: the task as submitted (name, tags, executors, inputs, resources), `id` the version ID, `creation_time` the submission time, and `state` from the version's state and outcome: `open` → `RUNNING`; `canceling` → `CANCELING`; then `ready_for_aggregation` → `RUNNING`, `result_ready` → `COMPLETE`, `failed` → `EXECUTOR_ERROR` when the researcher's code failed (`code_error`, `invalid_result`, `result_too_large`, `timeout`, `out_of_memory`, `unsafe_code`, `small_numbers`) or `SYSTEM_ERROR` otherwise (`invalid_task`, `image_not_approved`, `run_failed`, `internal_error`, `aggregation_timeout`), and `incomplete` or `canceled` → `CANCELED`. `logs[0].metadata` holds `study_id`, `version`, `version_state`, `deadline_at`, and when set `permit_ends_at`, `outcome`, `outcome_reason`, `outcome_message`, `outcome_at`, `error_code` (the aggregation's, when it failed) and `result_sha256`, then for each hospital in `fed.sites` order `hospital.<tre>.task_id` and `hospital.<tre>.phase`, and `hospital.<tre>.n` once it has released (masked below the minimum).
 
 Conformance. GA4GH's TES compliance suite, run against the dev stack (`dev/federated/tes-conformance/`): with each submitted task replaced by a valid federated study, 145 checks pass and 2 fail by design (a test that expects exactly its own tags, while a federated task also carries the `fed.*` tags; and one whose body the harness replaces). As published, every failure is the suite submitting a generic task, which this service refuses. So the claim is: GA4GH TES 1.1 for submission, status, listing and cancellation, restricted to a federated task profile. The service-info `id`, `organization` and `version` are `FederatedTaskSettings:ServiceId`, `OrganizationName`, `OrganizationUrl` and `ServiceVersion`; set them per deployment. `ListTasks` also takes TES 1.1's `state`, `tag_key` and `tag_value` filters (a key without a value matches any value; every pair must match). The TES 1.1 task fields `ignore_error`, `streamable` and `path_prefix` are refused by the profile.
 
@@ -467,6 +467,7 @@ This is the contract DAAMS builds against; tests fail when a field or code chang
 | `study_id`, `version`, `version_state` (`open`, `canceling`, `ended`), `deadline_at` | always |
 | `permit_ends_at` | when the data permit has an end date: the end of its last day (UTC); the deadline is never later |
 | `hospital.<tre>.task_id`, `hospital.<tre>.phase` | always, one pair per hospital in `fed.sites` |
+| `hospital.<tre>.n` | once that hospital has released: how many people its result is based on, or `"<10"` when fewer than the minimum (`FederatedTaskSettings:SmallNumberMinimum`). For the SPMS reviewer in Lake Admin only: it must never reach the researcher or the SPE results folder, as each hospital approved its result to be combined, not released alone. Never a hospital's values. |
 | `outcome`, `outcome_reason`, `outcome_message`, `outcome_at` | once the version has an outcome |
 | `error_code` | when aggregation failed |
 | `result_sha256` | once the study's result is stored (pooled, or one hospital's released as it is); DAAMS checks the file `GetStudyResult` returns against it |
@@ -483,6 +484,8 @@ For a study summary, DAAMS reads the version's `outcome` first. Once a version h
 | Stopping, then stopped | `canceled`; `outcome_reason` says why: `canceled_by_researcher` (the researcher), `halted_by_administrator` (DAAMS's administrator, with `stopped_by` and `stop_reason`), `permit_revoked`, `permit_ended`, or `canceled_by_orchestrator` | `canceling`, then `ended` | `CANCELED` |
 
 `outcome_message` is a sentence for people saying why the version ended. An outcome DAAMS doesn't know is shown with that message.
+
+**A study with one hospital**: when the study's `fed.sites` names one hospital, its result is not pooled: `GetStudyResult` returns that hospital's result as its reviewer released it on its own (after the same checks as a pooled one). The SPMS review should say so. A study with several hospitals is always pooled from at least two released results.
 
 **By study**: `GET /v1/tasks?tag_key=fed.study_id&tag_value=<studyId>&view=BASIC` lists the study's versions, newest first, each with its metadata; the first is the current one.
 
@@ -1015,6 +1018,7 @@ What a code task may ask for is set in the section `FederatedTaskSettings`:
 | `MaxRamGb` | `16` | The largest `resources.ram_gb`. |
 | `MaxDiskGb` | `20` | The largest `resources.disk_gb`. |
 | `StudyTimeoutMinutes` | `10080` (7 days) | A study version's deadline, from intake (see "Studies and versions"). |
+| `SmallNumberMinimum` | `10` | A released hospital's n below it is shown to DAAMS as `"<10"` (`hospital.<tre>.n`). Keep it equal to the aggregator's `SmallNumberMinimum` and to SPMS's ACRO minimum. A value below 1 is used as 1. |
 | `StudySweepSeconds` | `300` | How often the sweep decides study versions' outcomes. |
 | `AggregationTimeoutMinutes` | `1440` (24 hours) | How long a version ready for aggregation may wait before it fails with `aggregation_timeout` (see "Pooling the results"). |
 

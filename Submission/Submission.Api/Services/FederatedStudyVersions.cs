@@ -1,6 +1,7 @@
 using FiveSafesTes.Core.Models.FederatedTasks;
 using FiveSafesTes.Core.Models.Tes;
 using Newtonsoft.Json;
+using Submission.Api.Models;
 
 namespace Submission.Api.Services
 {
@@ -73,7 +74,8 @@ namespace Submission.Api.Services
         /// (docs/federated-tasks.md, "Reading a study") and, in metadata, the outcome and each hospital's task id and phase in
         /// fed.sites order. The parts must be loaded. Never any result content: only the pooled result's hash.
         /// </summary>
-        public static TesTask ToTesTask(FederatedStudyVersion version)
+        /// <param name="smallNumberMinimum">A released hospital's n below it is shown as "&lt;minimum" (FederatedTaskSettings:SmallNumberMinimum).</param>
+        public static TesTask ToTesTask(FederatedStudyVersion version, int smallNumberMinimum = FederatedTaskSettings.DefaultSmallNumberMinimum)
         {
             var task = (string.IsNullOrEmpty(version.TesTaskJson) ? null : JsonConvert.DeserializeObject<TesTask>(version.TesTaskJson)) ?? new TesTask();
             task.Id = version.VersionId.ToString();
@@ -101,6 +103,15 @@ namespace Submission.Api.Services
             {
                 metadata[$"hospital.{part.TreName}.task_id"] = part.TaskId.ToString();
                 metadata[$"hospital.{part.TreName}.phase"] = FederatedTaskPhases.ToWire(part.Phase);
+                // For the SPMS reviewer: how many people each released hospital's result is based on, masked below the minimum
+                // so a small group is never named. Never the hospital's values; must not reach the researcher.
+                if (part.Phase == FederatedTaskPhase.Released && part.ResultN is { } n)
+                {
+                    var minimum = Math.Max(1, smallNumberMinimum);
+                    metadata[$"hospital.{part.TreName}.n"] = n < minimum
+                        ? $"<{minimum}"
+                        : n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                }
             }
 
             task.Logs = [new TesTaskLog { Metadata = metadata }];

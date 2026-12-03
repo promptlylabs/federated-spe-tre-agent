@@ -260,8 +260,10 @@ namespace Submission.Api.Controllers
 
                 var bucket = _resultStore.Bucket;
                 var datasetSha = validation.DatasetSha256;
+                var n = validation.AnalysisDocument!.Result.N;
                 apply = t =>
                 {
+                    t.ResultN = n;
                     t.MoveTo(FederatedTaskPhase.Released, DateTime.UtcNow);
                     t.ResultBucket = bucket;
                     t.ResultKey = key;

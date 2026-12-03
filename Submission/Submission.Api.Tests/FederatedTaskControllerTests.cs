@@ -1183,6 +1183,8 @@ namespace Submission.Api.Tests
             Assert.Equal(key, row.ResultKey);
             Assert.Equal(sha, row.ResultSha256);
             Assert.Equal(new string('b', 64), row.DatasetSha256);
+            // The hospital's n, kept for the SPMS reviewer (the study's metadata shows it once released).
+            Assert.Equal(2, row.ResultN);
             Assert.NotNull(row.CompletedAt);
         }
 

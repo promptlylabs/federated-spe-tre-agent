@@ -195,7 +195,7 @@ namespace Submission.Api.Controllers
                 .FirstOrDefaultAsync(v => v.VersionId == guid, cancellationToken);
             if (version != null)
             {
-                return FederatedCallers.CanSee(version, User) ? TesJson(FederatedStudyVersions.ToTesTask(version), viewEnum) : TaskNotFound();
+                return FederatedCallers.CanSee(version, User) ? TesJson(FederatedStudyVersions.ToTesTask(version, _settings.SmallNumberMinimum), viewEnum) : TaskNotFound();
             }
 
             var part = await _db.FederatedTasks.AsNoTracking().Include(t => t.PhaseChanges).Include(t => t.StudyVersion)
@@ -293,7 +293,7 @@ namespace Submission.Api.Controllers
             bool MatchesOther(TesTask t) =>
                 (stateFilter == null || t.State == stateFilter)
                 && otherTags.All(f => t.Tags != null && t.Tags.TryGetValue(f.Key, out var v) && (string.IsNullOrEmpty(f.Value) || v == f.Value));
-            var tasks = versions.Select(FederatedStudyVersions.ToTesTask)
+            var tasks = versions.Select(v => FederatedStudyVersions.ToTesTask(v, _settings.SmallNumberMinimum))
                 .Where(t => string.IsNullOrEmpty(namePrefix) || (t.Name ?? "").StartsWith(namePrefix, StringComparison.OrdinalIgnoreCase))
                 .Where(MatchesOther)
                 .ToList();

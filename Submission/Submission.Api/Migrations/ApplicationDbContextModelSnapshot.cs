@@ -228,6 +228,9 @@ namespace Submission.Api.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("character varying(256)");
 
+                    b.Property<long?>("ResultN")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("ResultSha256")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
