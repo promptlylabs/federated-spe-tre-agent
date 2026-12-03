@@ -1,0 +1,3 @@
+[submodule "upstream/spms-spe-workbench-images"]
+	path = upstream/spms-spe-workbench-images
+	url = https://github.com/promptlylabs/spms-spe-workbench-images.git
