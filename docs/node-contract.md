@@ -110,7 +110,7 @@ Our Agent (`Agent/Agent.Api`) does all of the above, except that its record of d
 | Fetch and report (sections 3 and 5) | `FederatedTaskClient` |
 | Signature (1) | `DoFederatedTaskWork` with `TaskSignature` and the keys in `TrustedTaskKeys` |
 | Profile and hash (2), images (3), code scan (4), dataset (5) | `DoFederatedTaskWork`, `SemgrepCodeScanner`, `FederatedInputChecks` |
-| Isolated run (6), no logs kept (7), result format (8) | `DockerCodeRunner` and the `python-runner:1` image (`runner/README.md`); in production, SPMS's SPE operator starts the same image with the same rules |
+| Isolated run (6), no logs kept (7), result format (8) | `DockerCodeRunner` and the runner image `<registry>/spms-datalake/federated-runner:<version>` (`runner/README.md`); in production, SPMS's SPE operator starts the same image with the same rules |
 | Review (9, 10) | Registration with the hospital's Egress app; the reviewer's decision bound to the result's SHA-256 |
 | Cancellation and clean-up (12, 13) | `DoFederatedTaskWork`, `CodeExecution` |
 | Evidence (14) | The phase history and result document at the orchestrator; the Agent's log |

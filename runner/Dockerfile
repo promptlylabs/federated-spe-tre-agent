@@ -1,21 +1,15 @@
-# Base: Open Data Hub 2025a data-science runtime (Python 3.11), tag
-# odh-pipeline-runtime-datascience-cpu-py311-ubi9:2025a-v1.35. PLACEHOLDER: the SPE
-# runs Open Data Hub 2025b with Python 3.12 (s2i-generic-data-science-notebook:2025.2)
-# plus ACRO 1.1.0 with SPMS's thresholds. Move to the 2025b py312 runtime image before
-# this image runs researcher code at a hospital (ACRO 1.1.0 is installed below); see
-# runner/README.md, "Base image".
-FROM --platform=linux/amd64 quay.io/opendatahub/odh-pipeline-runtime-datascience-cpu-py311-ubi9@sha256:62ceae2f54e06b7231027d1fed7392cfb7cbf5952929fc85b4342e3cb75fab75 AS base
+# Base: the runtime image, SPMS's jupyter-acro without its researcher-facing parts (images/spe-runtime-jupyter-acro). It
+# has the SPE's Python 3.12, its data-science libraries and ACRO 1.1.0 with SPMS's thresholds, so code that runs in the
+# SPE runs the same here. Outside SPMS, images/build.sh builds it from SPMS's repo at the tag below; in production,
+# BASE_IMAGE is the runtime image SPMS publishes, by digest. See runner/README.md, "Base image". BASE_IMAGE and
+# RUNNER_VERSION have no default: runner/test.sh and the dev stack pass them from images/versions.env.
+ARG BASE_IMAGE
+FROM --platform=linux/amd64 ${BASE_IMAGE} AS base
 
-FROM base AS acro
-# ACRO, for site_analysis(df, acro): installed with the base's versions as constraints, so no library the researcher
-# relies on moves. The test stage gets the same install.
-ARG ACRO_VERSION=1.1.0
-RUN python3 -m pip freeze > /tmp/constraints.txt \
-    && python3 -m pip install --no-cache-dir -q -c /tmp/constraints.txt "acro==${ACRO_VERSION}" \
-    && rm /tmp/constraints.txt
-
-FROM acro AS test
-RUN pip install pytest==8.3.3
+FROM base AS test
+USER 0
+RUN python3 -m pip install --no-cache-dir -q pytest==8.3.3
+USER 1001
 COPY src/run_analysis /opt/runner/src/run_analysis
 COPY tests /opt/runner/tests
 ENV PYTHONPATH=/opt/runner/src
@@ -23,10 +17,15 @@ WORKDIR /opt/runner
 ENTRYPOINT []
 CMD ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"]
 
-FROM acro AS runner
-LABEL org.opencontainers.image.title="python-runner" \
-      org.opencontainers.image.base.name="quay.io/opendatahub/odh-pipeline-runtime-datascience-cpu-py311-ubi9:2025a-v1.35" \
-      org.opencontainers.image.base.digest="sha256:62ceae2f54e06b7231027d1fed7392cfb7cbf5952929fc85b4342e3cb75fab75"
+FROM base AS runner
+ARG BASE_IMAGE
+# The base's name for the label, when BASE_IMAGE is a build context's name (the dev stack) rather than the image's.
+ARG BASE_NAME=${BASE_IMAGE}
+ARG RUNNER_VERSION
+RUN test -n "$RUNNER_VERSION" || { echo "RUNNER_VERSION is not set (see images/versions.env)" >&2; exit 1; }
+LABEL org.opencontainers.image.title="federated-runner" \
+      org.opencontainers.image.version="${RUNNER_VERSION}" \
+      org.opencontainers.image.base.name="${BASE_NAME}"
 USER 0
 COPY src/run_analysis /tmp/run_analysis
 # Only run-analysis: check-analysis, convert-notebook and the templates (in the package) are for the researcher's SPE.
@@ -36,11 +35,10 @@ RUN cp -r /tmp/run_analysis "$(python3 -c 'import sysconfig; print(sysconfig.get
     && rm -rf /tmp/run_analysis
 # Researcher code must not install packages. Remove every installer: the venv's
 # pip, uv, micropipenv and virtualenv (which carries its own pip wheel), the
-# system Python 3.11's pip, and the pip and setuptools wheels that ensurepip
+# system Python 3.12's pip, and the pip and setuptools wheels that ensurepip
 # installs from (RHEL ships them as rpm packages, not in ensurepip/_bundled).
 RUN python3 -m pip uninstall -y -q uv micropipenv virtualenv pip \
-    && rpm -e --nodeps python3.11-pip python3.11-pip-wheel python3-pip-wheel \
-         python3.11-setuptools-wheel python3-setuptools-wheel \
+    && rpm -e --nodeps python3.12-pip python3.12-pip-wheel python3-pip-wheel python3-setuptools-wheel \
     && rm -f /opt/app-root/bin/pip* /opt/app-root/bin/uv /opt/app-root/bin/uvx \
          /opt/app-root/bin/micropipenv /opt/app-root/bin/virtualenv \
     && chmod -R a-w "$(python3 -c 'import acro, os; print(os.path.dirname(acro.__file__))')" \

@@ -121,7 +121,7 @@ public class TaskSignatureTests
             case "dataset":
                 task.Inputs[1].Url = "dataset://other"; task.Inputs[1].Path = "/data/other";
                 task.Executors[0].Command = ["run-analysis", "/code/analysis.py", "/data/other", "/outputs/result.json"]; break;
-            case "image": task.Executors[0].Image = "python-runner:2"; break;
+            case "image": task.Executors[0].Image = "federated.local/spms-datalake/federated-runner:2.0.1"; break;
             case "code hash":
                 const string other = "def site_analysis(df):\n    return {'n': 0}\n";
                 task.Inputs[0].Content = other;
