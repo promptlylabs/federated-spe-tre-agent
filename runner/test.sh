@@ -17,7 +17,8 @@ base() {
 
 unit() {
   base
-  docker build --platform linux/amd64 --build-arg "BASE_IMAGE=$RUNTIME" --target test -t federated-runner:test .
+  docker build --platform linux/amd64 --build-arg "BASE_IMAGE=$RUNTIME" --build-context scanrules=../Agent/Agent.Api/ScanRules \
+    --target test -t federated-runner:test .
   docker run --rm --platform linux/amd64 --network none federated-runner:test \
     python3 -m pytest -q -p no:cacheprovider tests "$@"
 }

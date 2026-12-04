@@ -18,6 +18,6 @@ def test_untouched_templates_are_refused_as_template(tmp_path, capsys):
 def test_notebook_template_converts_to_the_functions_only():
     text = convert((TEMPLATE_DIR / "notebook_analysis.ipynb").read_text(encoding="utf-8"), "notebook_analysis.ipynb")
     assert "read_csv" not in text
-    assert "SYNTHETIC_DATA_PATH" not in text
+    assert "load_synthetic" not in text
     assert "def site_analysis(df):" in text
     assert "def aggregate(results):" in text
