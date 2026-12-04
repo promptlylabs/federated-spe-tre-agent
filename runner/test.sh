@@ -1,6 +1,7 @@
 #!/bin/sh
 # Usage: runner/test.sh [unit [pytest args] | image]
-# With no argument, runs the unit tests and then the image checks.
+# With no argument, checks the workbench's copy of the tools (images/check-workbench-copy.sh), then runs the unit
+# tests and the image checks.
 set -eu
 cd "$(dirname "$0")"
 

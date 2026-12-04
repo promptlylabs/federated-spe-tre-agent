@@ -275,15 +275,41 @@ run-analysis analysis.py ./synthetic/cohort ./result.json
 ## In the researcher's SPE
 
 The package also has two commands and two templates for the researcher's SPE.
-The workbench (PoC task 2.7) puts them there; the hospital image doesn't
-install the commands.
+The hospital image doesn't install the commands. A federated SPE runs the
+federated workbench, `spe-workbench-jupyter-acro-federated`, built in SPMS's
+image repo (`jupyter-acro-federated/`) on top of `jupyter-acro`:
+
+- **The same libraries as the runner**, plus the notebook parts the runner
+  leaves out, and **no package installation** (pip, uv, micropipenv,
+  virtualenv and ensurepip are removed), so code that needs a package the
+  hospitals don't have fails in the SPE too. The list is in
+  `/opt/app-root/share/federated/libraries.txt`.
+- **The task folder:** SPMS names the study's task folder in
+  `FEDERATED_TASK_DIR` and the synthetic data's folder (one subfolder per
+  dataset, each with its CSV and `schema.json`) in `FEDERATED_SYNTHETIC_DIR`.
+  Both names are placeholders until SPMS gives theirs; they are set only in
+  `src/run_analysis/workbench.py`. When JupyterLab starts, the templates are
+  copied into the task folder, and a file already there is never replaced.
+  Without the variables nothing is copied and the commands need their paths.
+- **How the tools get there:** `images/sync-workbench.sh <images repo>` copies
+  this package, the command wrappers, the library lister, the Agent's default
+  scan rules and its pinned Semgrep into the images repo's
+  `jupyter-acro-federated/federated/`. `images/check-workbench-copy.sh` (run by
+  `runner/test.sh`) fails when the copy at the submodule's tag differs from
+  this repo's, so a change here ships to SPEs only through an images-repo PR,
+  a new SPMS tag and the submodule moved to it. `images/check-workbench.sh
+  <image>` checks a built workbench against the runner: the same libraries
+  (less the notebook parts) and the same result on the example analysis.
 
 - `templates/analysis.py` and `templates/notebook_analysis.ipynb` (in
   `src/run_analysis/`): what every SPE starts with. Comments explain the flow
   and what the two functions get and return. Both functions raise
-  `NotImplementedError` until the researcher writes them; the notebook's path
-  to the synthetic data, `SYNTHETIC_DATA_PATH`, is set by the workbench.
-- `convert-notebook [--force] <notebook.ipynb> [<analysis.py>]` writes
+  `NotImplementedError` until the researcher writes them. The notebook's
+  exploration cell (tagged `spe-only`) loads the synthetic data with
+  `load_synthetic()`, the way a hospital loads its dataset, so `df` has the
+  columns and types `site_analysis` gets.
+- `convert-notebook [--force] [<notebook.ipynb> [<analysis.py>]]` (without a
+  path: `notebook_analysis.ipynb` in the task folder) writes
   `analysis.py` (by default next to the notebook) from the notebook, the same
   bytes every time:
   - only code cells are kept; cells tagged `spe-only`, markdown cells, outputs
@@ -304,10 +330,17 @@ install the commands.
   - after writing, it runs the code checks of `check-analysis` and prints any
     problem (exit 1, the file stays written), or that the code can only be used
   in a study with one hospital (no `aggregate`). It runs no code.
-- `check-analysis [--dataset <dir>] [--timeout <seconds>] <analysis.py>` is
-  what DAAMS runs before it submits (see `docs/federated-tasks.md`, "Before
-  submission"). It checks that the code defines `site_analysis` at the top
-  level, is at most 262,144 bytes and isn't the unfilled template. With
+- `check-analysis [--dataset <dir>] [--timeout <seconds>] [<analysis.py>]`
+  (without a path: `analysis.py` in the task folder) is what DAAMS runs before
+  it submits (see `docs/federated-tasks.md`, "Before submission"). It checks
+  that the code defines `site_analysis` at the top level, is at most 262,144
+  bytes and isn't the unfilled template. Then it runs the hospitals' default
+  code scan, the Agent's pinned Semgrep with `Agent/Agent.Api/ScanRules/default.yaml`
+  (`/opt/semgrep` and `/opt/app-root/share/federated/scan-rules.yaml` in the
+  workbench): a finding fails the check with the hospital's own words
+  (`the hospitals' code scan refuses this code: import-not-allowed line 1:
+  ...`). Where Semgrep isn't installed it prints `no code scan: ...` and goes
+  on. A hospital with its own rules can still refuse more. With
   `--dataset`, it runs `site_analysis` on that synthetic dataset with
   `run-analysis`, then, if the code defines `aggregate` at the top level,
   `aggregate` on the result given once and then twice, each within the
