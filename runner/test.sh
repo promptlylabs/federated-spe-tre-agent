@@ -148,6 +148,6 @@ EOF
 case "${1:-all}" in
   unit) shift; unit "$@" ;;
   image) image ;;
-  all) unit && image ;;
+  all) ../images/check-workbench-copy.sh && unit && image ;;
   *) echo "usage: $0 [unit [pytest args] | image]" >&2; exit 2 ;;
 esac
