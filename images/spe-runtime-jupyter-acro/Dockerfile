@@ -14,8 +14,9 @@ RUN set -e; packages=$(grep -v '^#' /tmp/removed-packages.txt); \
     python3 -c 'import importlib.metadata as m, sys; [m.version(p) for p in sys.argv[1:]]' $packages \
     && python3 -m pip uninstall -y -q $packages \
     && python3 -m pip check \
-    && rm -f /opt/app-root/bin/start-notebook.sh \
-    && rm -rf /opt/app-root/share/jupyter/kernels /tmp/removed-packages.txt
+    && rm -f /opt/app-root/bin/start-notebook.sh /opt/app-root/etc/jupyter/jupyter_server_config.py \
+    && rm -rf /opt/app-root/share/jupyter/kernels /opt/app-root/share/jupyter/lab \
+         /opt/app-root/share/jupyter/labextensions /opt/app-root/bin/utils /tmp/removed-packages.txt
 USER 1001
 ENTRYPOINT []
 CMD ["python3"]

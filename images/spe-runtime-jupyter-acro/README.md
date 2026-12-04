@@ -29,7 +29,7 @@ Only these 23 packages, by what they are for. `removed-packages.txt` is the list
 | `odh-elyra` | the pipeline editor |
 | `jupyter_bokeh`, `jupyter_packaging` | a JupyterLab extension, and the tool that builds them |
 
-The build also removes `start-notebook.sh` (the image's launcher) and the notebook kernel definitions.
+The build also removes what pip didn't install for those packages: `start-notebook.sh` (the image's launcher), the notebook kernel definitions, JupyterLab's assets and extensions (`share/jupyter/lab`, `share/jupyter/labextensions`), the image's Jupyter server configuration and Elyra's setup scripts (`bin/utils`).
 
 These stay, because they are libraries and not part of the notebook application: `ipython`, `ipywidgets` (with its widget assets; `codeflare-sdk` needs it), `jupyter_core`, `jupyter_client`, `nbformat`, `nbclient` and `nbconvert`. Their commands (`jupyter`, `jupyter-nbconvert` and others) can't start a server or a kernel, as neither is installed.
 

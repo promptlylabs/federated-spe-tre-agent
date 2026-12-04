@@ -37,8 +37,11 @@ for command in jupyter-lab jupyter-server jupyter-notebook jupyter-labextension 
     fail "$command is in the image"
   fi
 done
-if run sh -c 'ls /opt/app-root/share/jupyter/kernels/* >/dev/null 2>&1'; then
-  fail "a notebook kernel is installed"
-fi
+for leftover in /opt/app-root/share/jupyter/kernels /opt/app-root/share/jupyter/lab /opt/app-root/share/jupyter/labextensions \
+  /opt/app-root/etc/jupyter/jupyter_server_config.py /opt/app-root/bin/utils; do
+  if run test -e "$leftover"; then
+    fail "$leftover is still in the image"
+  fi
+done
 
 echo "runtime checks passed"
