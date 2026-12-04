@@ -32,3 +32,17 @@ def test_check_analysis_without_semgrep_says_so_and_goes_on(make_code, capsys, m
     monkeypatch.setattr(scan, "SEMGREP", tmp_path / "missing")
     assert check.main([str(make_code("def site_analysis(df):\n    return {'n': len(df)}\n"))]) == 0
     assert "no code scan:" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("code, line", [
+    (b"# -*- coding: utf-7 -*-\nx = 1  # +AAo-import socket\n", 1),
+    (b"#!/usr/bin/env python\n# vim: set fileencoding=latin-1 :\n", 2),
+    (b"x = 1\r# coding: utf-7\n", 2),
+])
+def test_an_encoding_other_than_utf8_is_refused_as_at_a_hospital(code, line):
+    assert scan.scan(code) == [f"encoding-not-utf8 line {line}: declares an encoding other than UTF-8, so the scan can't "
+                               "read the code Python would run"]
+
+
+def test_a_utf8_declaration_is_fine():
+    assert scan.scan(b"# -*- coding: utf-8 -*-\nimport pandas\n") == []

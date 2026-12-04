@@ -6,6 +6,7 @@ refuses is refused here first, with the same message. A hospital with its own ru
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -20,12 +21,33 @@ TIMEOUT_SECONDS = 60
 _PARSE_ERROR_TYPES = {"PartialParsing", "Syntax error", "Lexical error", "Other syntax error"}
 _PARSE_ERROR = ("parse-error", "the code could not be parsed")
 
+# SemgrepCodeScanner.NonUtf8EncodingLine and CodeScanMessages.Encoding*: Python decodes the file with the encoding a
+# comment on line 1 or 2 declares, while Semgrep reads UTF-8, so under another encoding code can hide from the scan.
+_ENCODING_DECLARATION = re.compile(r"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
+_UTF8_NAME = re.compile(r"^utf[-_]?8$", re.IGNORECASE)
+_ENCODING = ("encoding-not-utf8", "declares an encoding other than UTF-8, so the scan can't read the code Python would run")
+
+
+def non_utf8_encoding_line(code: str) -> int | None:
+    """The line (1 or 2) of an encoding declaration other than UTF-8, or None. Lines are split both on "\n" alone and
+    on any line ending, so the check holds whichever way Python splits them."""
+    for lines in (code.split("\n", 2), re.split(r"\r\n|\r|\n", code, maxsplit=2)):
+        for number, line in enumerate(lines[:2], start=1):
+            match = _ENCODING_DECLARATION.match(line)
+            if match and not _UTF8_NAME.match(match.group(1)):
+                return number
+    return None
+
 
 def scan(source: bytes, name: str = "analysis.py") -> list[str] | None:
     """The findings, each "<rule-id> line <n>: <message>", sorted by line; [] when the code is clean; None when
     Semgrep or the rules are not installed here."""
     if not SEMGREP.is_file() or not RULES.is_file():
         return None
+    # As the Agent: refused before Semgrep runs, whose result could not be trusted.
+    line = non_utf8_encoding_line(source.decode("utf-8", errors="replace"))
+    if line is not None:
+        return [f"{_ENCODING[0]} line {line}: {_ENCODING[1]}"]
     with tempfile.TemporaryDirectory(prefix="code-scan-") as tmp:
         code = Path(tmp) / name
         code.write_bytes(source)
