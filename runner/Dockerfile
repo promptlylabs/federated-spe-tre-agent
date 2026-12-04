@@ -10,6 +10,13 @@ FROM --platform=linux/amd64 ${BASE_IMAGE} AS base
 FROM base AS test
 USER 0
 RUN python3 -m pip install --no-cache-dir -q pytest==8.3.3
+# The hospitals' code scan, as the workbench has it, for check-analysis's tests: the Agent's pinned Semgrep in its own
+# venv and the Agent's default rules (runner/test.sh passes them as the build context scanrules).
+COPY --from=scanrules requirements.txt /tmp/semgrep-requirements.txt
+COPY --from=scanrules default.yaml /opt/app-root/share/federated/scan-rules.yaml
+RUN python3 -m venv /opt/semgrep \
+    && /opt/semgrep/bin/pip install --no-cache-dir -q --require-hashes -r /tmp/semgrep-requirements.txt \
+    && rm /tmp/semgrep-requirements.txt
 USER 1001
 COPY src/run_analysis /opt/runner/src/run_analysis
 COPY tests /opt/runner/tests

@@ -124,12 +124,12 @@ def test_passes_without_dataset(make_code, capsys):
         (SITE_OK, "    return [1]\n", "dry run on dataset, one hospital: aggregate must return a dict, not list"),
         (SITE_OK, "    assert len(results) == 1\n    return results[0]\n",
          "dry run on dataset, two hospitals: aggregate raised AssertionError at analysis.py line"),
-        ("    import time\n    time.sleep(30)\n", AGG_OK, "dry run on dataset: site_analysis did not finish within 1 seconds"),
+        ("    while True:\n        pass\n", AGG_OK, "dry run on dataset: site_analysis did not finish within 1 seconds"),
     ],
     ids=["site-raises", "aggregate-raises", "aggregate-bad-result", "aggregate-needs-one", "timeout"],
 )
 def test_dry_run_blocks(make_code, make_dataset, capsys, site_body, agg_body, expected):
-    timeout = ["--timeout", "1"] if "sleep" in site_body else []
+    timeout = ["--timeout", "1"] if "while True" in site_body else []
     code = make_code(analysis(site_body, agg_body))
     assert main([*timeout, "--dataset", str(make_dataset(AGES, AGE_SCHEMA)), str(code)]) == 1
     out = capsys.readouterr().out.splitlines()
@@ -152,7 +152,7 @@ def test_invalid_code_blocks_before_dry_run(make_code, tmp_path, capsys):
 
 
 def test_dry_run_output_is_only_ours(make_code, make_dataset, capsys):
-    noisy = "import sys\nprint('x\\n' * 1000)\nprint('oops', file=sys.stderr)\n"
+    noisy = "import warnings\nprint('x\\n' * 1000)\nwarnings.warn('oops')\n"
     assert main(["--dataset", str(make_dataset(AGES, AGE_SCHEMA)), str(make_code(analysis(prelude=noisy)))]) == 0
     captured = capsys.readouterr()
     assert len(captured.out.splitlines()) == 2 and captured.err == ""

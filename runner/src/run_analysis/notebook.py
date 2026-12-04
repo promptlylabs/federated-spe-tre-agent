@@ -15,13 +15,15 @@ from pathlib import Path
 
 from run_analysis.check import ONE_HOSPITAL_ONLY, check_code
 from run_analysis.errors import AnalysisError
+from run_analysis.workbench import TASK_DIR_VAR, task_dir
 
 MARKER = "# Generated from {name} by convert-notebook. Edit the notebook, not this file."
 _MARKER_START, _MARKER_END = MARKER.split("{name}")
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 SPE_ONLY = "spe-only"
 
-USAGE = "usage: convert-notebook [--force] <notebook.ipynb> [<analysis.py>]"
+USAGE = ("usage: convert-notebook [--force] [<notebook.ipynb> [<analysis.py>]]\n"
+         f"without <notebook.ipynb>: notebook_analysis.ipynb in the folder ${TASK_DIR_VAR} names")
 
 # Cell magics whose body is still Python: the magic line is dropped, the body kept.
 _KEEP_BODY = {"%%time", "%%timeit", "%%capture"}
@@ -148,6 +150,10 @@ def main(argv: list[str] | None = None) -> int:
     force = bool(args) and args[0] == "--force"
     if force:
         args = args[1:]
+    if not args:
+        folder = task_dir()
+        if folder is not None:
+            args = [str(folder / "notebook_analysis.ipynb")]
     if len(args) not in (1, 2) or any(a.startswith("--") for a in args):
         print(USAGE, file=sys.stderr)
         return 2
