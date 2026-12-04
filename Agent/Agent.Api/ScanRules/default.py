@@ -11,6 +11,14 @@ from numpy import mean
 import scipy.stats
 # ok: import-not-allowed
 import warnings
+# ok: import-not-allowed
+import statsmodels.api as sm
+# ok: import-not-allowed
+from statsmodels.formula.api import ols
+# ruleid: import-not-allowed
+import sklearn
+# ruleid: import-not-allowed
+from sklearn.linear_model import LinearRegression
 # ruleid: import-not-allowed
 import socket
 # ruleid: import-not-allowed
