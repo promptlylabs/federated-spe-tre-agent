@@ -12,8 +12,11 @@ cd "$(dirname "$0")/.."
 dest="$checkout/jupyter-acro-federated/federated"
 rm -rf "$dest"
 mkdir -p "$dest/bin"
-cp -R runner/src/run_analysis "$dest/run_analysis"
-find "$dest/run_analysis" \( -name __pycache__ -o -name '*.pyc' \) -prune -exec rm -rf {} +
+# Only the files git tracks, so nothing local (.DS_Store, __pycache__, a scratch file) reaches the images repo.
+(cd runner/src && git ls-files run_analysis) | while IFS= read -r file; do
+  mkdir -p "$dest/$(dirname "$file")"
+  cp "runner/src/$file" "$dest/$file"
+done
 for command in run-analysis check-analysis convert-notebook; do
   cp "runner/bin/$command" "$dest/bin/$command"
 done
