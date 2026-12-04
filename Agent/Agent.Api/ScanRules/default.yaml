@@ -1,4 +1,4 @@
-# version: 2026-11-2
+# version: 2026-12-1
 #
 # The hospital's code-scan rules: the Agent runs Semgrep with this file over the researcher's Python file before any
 # data is touched, and refuses the task if any rule finds something. Keep the version line above first: the Agent
@@ -8,7 +8,7 @@
 # import-not-allowed (submodules are then allowed too).
 rules:
   # Only these modules (and their submodules) may be imported. Anything else is refused.
-  # Every module listed must exist in the runner image. statsmodels is not in it yet: add it here once it is.
+  # Every module listed must exist in the runner image. Statistics only: no machine learning (sklearn) in the PoC.
   - id: import-not-allowed
     languages: [python]
     severity: ERROR
@@ -23,7 +23,7 @@ rules:
       # [\w.]+ because Semgrep also matches "import $MOD" against "from a import b", with $MOD = "a import b".
       - metavariable-regex:
           metavariable: $MOD
-          regex: ^(?!(pandas|numpy|scipy|math|statistics|collections|itertools|functools|operator|datetime|decimal|fractions|re|json|typing|dataclasses|enum|warnings)(\.|$))[\w.]+$
+          regex: ^(?!(pandas|numpy|scipy|statsmodels|math|statistics|collections|itertools|functools|operator|datetime|decimal|fractions|re|json|typing|dataclasses|enum|warnings)(\.|$))[\w.]+$
 
   # Code that builds or runs other code while it runs: what it does can't be checked in advance.
   - id: dynamic-code
