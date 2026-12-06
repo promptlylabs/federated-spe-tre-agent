@@ -18,7 +18,7 @@ namespace Submission.Api.Tests
             {
               "executors": [
                 {
-                  "image": "federated.local/spms-datalake/federated-runner:2.0.0",
+                  "image": "federated.local/spms-datalake/federated-runner:2.0.1",
                   "command": ["run-analysis", "/code/analysis.py", "/data/cohort_2024", "/outputs/result.json"]
                 }
               ],
