@@ -863,7 +863,7 @@ The input checks run on every poll until the task's result file is saved, so a r
 
 Before the dataset is touched, the Agent scans the researcher's code with [Semgrep](https://semgrep.dev) and the hospital's rule file. It is an automatic, explainable refusal on top of the locked-down run (no network, read-only file system, no capabilities; see "Running a code task"), not the only barrier: static analysis of Python can't prove code harmless. No LLM takes part.
 
-The rules belong to the hospital. The Agent ships a default rule file (`Agent/Agent.Api/ScanRules/default.yaml`, version `2026-12-1`): an allowed list of imports, and forbidden calls even through allowed modules (code made from text, starting processes, file access, and back doors in allowed packages). `dev/federated/README.md` ("Code-scan rules") lists what the default rules cover and what they don't, and how to test a rule file. A hospital may use its own file, so the same code may pass at one hospital and be refused at another.
+The rules belong to the hospital. The Agent ships a default rule file (`Agent/Agent.Api/ScanRules/default.yaml`, version `2026-12-2`): an allowed list of imports, and forbidden calls even through allowed modules (code made from text, starting processes, file access, and back doors in allowed packages). `dev/federated/README.md` ("Code-scan rules") lists what the default rules cover and what they don't, and how to test a rule file. A hospital may use its own file, so the same code may pass at one hospital and be refused at another.
 
 Settings (`FederatedTaskSettings`):
 

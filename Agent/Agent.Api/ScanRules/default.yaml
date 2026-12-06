@@ -1,4 +1,4 @@
-# version: 2026-12-1
+# version: 2026-12-2
 #
 # The hospital's code-scan rules: the Agent runs Semgrep with this file over the researcher's Python file before any
 # data is touched, and refuses the task if any rule finds something. Keep the version line above first: the Agent
@@ -77,14 +77,15 @@ rules:
           - metavariable-regex:
               metavariable: $ATTR
               regex: ^["']?((gi|cr|ag)_(frame|code|await|yieldfrom)|f_(back|builtins|code|globals|locals|generator)|tb_(frame|next))["']?$
-      # Text that other libraries run as code (formulas, queries) must not reach Python's internals or the system.
+      # Text that other libraries run as code (formulas, queries) must not reach Python's internals or the system, nor
+      # read or write files: patsy runs a formula's I(...) with the caller's names, pd and df included.
       - patterns:
           - pattern: '"$TEXT"'
           # if __name__ == "__main__": is plain Python, not internals.
           - pattern-not: '"__main__"'
           - metavariable-regex:
               metavariable: $TEXT
-              regex: .*(__\w+__|\b(os|sys|subprocess|builtins|importlib|ctypes|socket|shutil|pickle|marshal|pathlib|tempfile|urllib|multiprocessing|pty|runpy|inspect|linecache)\s*\.|\b(eval|exec|compile|getattr|setattr|vars|globals|locals|open|breakpoint)\s*\(|\.\s*((gi|cr|ag)_(frame|code)|f_(back|builtins|globals|locals)|tb_frame)\b)
+              regex: .*(__\w+__|\b(os|sys|subprocess|builtins|importlib|ctypes|socket|shutil|pickle|marshal|pathlib|tempfile|urllib|multiprocessing|pty|runpy|inspect|linecache)\s*\.|\b(eval|exec|compile|getattr|setattr|vars|globals|locals|open|breakpoint)\s*\(|\b(read_\w+|to_(csv|json|pickle|parquet|excel|hdf|feather|stata|sql|html|xml|latex|clipboard|markdown|orc|string)|load|loads|save|savez\w*|fromfile|tofile|loadtxt|savetxt|genfromtxt)\s*\(|\.\s*((gi|cr|ag)_(frame|code)|f_(back|builtins|globals|locals)|tb_frame)\b)
 
   # Starting another program or reaching the operating system.
   - id: process-call
@@ -216,6 +217,11 @@ rules:
           - pattern-not-inside: statsmodels.api.formula.$FN(..., formula="...", ...)
           - pattern-not-inside: $X.from_formula("...", ...)
           - pattern-not-inside: $X.from_formula(..., formula="...", ...)
+      # The same functions reached by getattr, whatever the name: getattr(smf, "ols")(text, data=df).
+      - pattern: getattr(statsmodels.formula.api, ...)
+      - pattern: getattr(statsmodels.api.formula, ...)
+      - pattern: getattr(statsmodels.api, "formula", ...)
+      - pattern: getattr($X, "from_formula", ...)
       # Queries run their text as code: fine when called directly with written-out text; refused with text made at
       # run time, and when the query function itself is kept in a name (f = pd.eval; f(expr)).
       - patterns:

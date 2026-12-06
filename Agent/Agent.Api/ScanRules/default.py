@@ -195,6 +195,23 @@ sm.GLM.from_formula(formula_text, data=df)
 sm.formula.ols(formula_text, data=df)
 # ruleid: back-door
 fit = smf.ols
+# ruleid: back-door
+getattr(smf, "ols")(formula_text, data=df)
+# ruleid: back-door
+getattr(sm.OLS, "from_formula")(formula_text, data=df)
+# ruleid: back-door
+getattr(sm, "formula").ols(formula_text, data=df)
+# A written-out formula runs as Python too: it must not read or write files.
+# ruleid: dynamic-code
+smf.ols("age ~ I(pd.read_csv('/etc/hostname').shape[0])", data=df)
+# ruleid: dynamic-code
+smf.ols("age ~ I(df.to_csv('/tmp/x'))", data=df)
+# ruleid: dynamic-code
+smf.ols("age ~ I(pd.DataFrame.to_pickle(df, '/tmp/x'))", data=df)
+# ruleid: dynamic-code
+smf.ols("age ~ I(np.save('/tmp/x', age))", data=df)
+# ok: dynamic-code
+smf.ols("age ~ np.log(weight) + C(sex)", data=df)
 # ruleid: back-door, file-access
 sm.iolib.smpickle.load_pickle("/tmp/x")
 # ruleid: back-door
