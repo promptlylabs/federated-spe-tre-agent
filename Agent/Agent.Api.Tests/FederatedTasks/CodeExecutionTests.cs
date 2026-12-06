@@ -19,7 +19,7 @@ public class CodeExecutionTests
     private const string Csv = "age,sex\n41,F\n52,M\n";
     private const string Schema = """{"columns":[{"name":"age","type":"integer"},{"name":"sex","type":"string"}]}""";
     private const string Code = "def site_analysis(df):\n    return {'n': len(df)}\n";
-    private const string Image = "registry.example/python-runner:1";
+    private const string Image = "registry.example/spms-datalake/federated-runner:2.0.0";
     private const long GiB = 1024L * 1024 * 1024;
 
     private static readonly DateTimeOffset Now = new(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);

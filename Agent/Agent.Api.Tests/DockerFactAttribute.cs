@@ -1,3 +1,4 @@
+using FiveSafesTes.Core.Models.FederatedTasks;
 using System.Net;
 using Agent.Api.Models;
 using Docker.DotNet;
@@ -7,11 +8,11 @@ namespace Agent.Api.Tests;
 
 /// <summary>
 /// A test that needs Docker and the runner image. It is skipped when the Docker socket cannot be reached or the image
-/// is not present (build it with <c>docker build --platform linux/amd64 -t python-runner:1 runner</c>).
+/// is not present (build it, with its base images, with <c>runner/test.sh image</c>).
 /// </summary>
 public sealed class DockerFactAttribute : FactAttribute
 {
-    public const string RunnerImage = "python-runner:1";
+    public const string RunnerImage = FederatedTesProfile.DevRunnerImage;
 
     private static readonly Lazy<string?> SkipReason = new(Check);
 
@@ -37,7 +38,7 @@ public sealed class DockerFactAttribute : FactAttribute
         }
         catch (DockerApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {
-            return $"The image {RunnerImage} is not present: docker build --platform linux/amd64 -t {RunnerImage} runner";
+            return $"The image {RunnerImage} is not present: build it with runner/test.sh image";
         }
         catch (Exception ex)
         {

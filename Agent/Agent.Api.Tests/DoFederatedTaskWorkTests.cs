@@ -16,7 +16,7 @@ public class DoFederatedTaskWorkTests
 {
     private const string Csv = "person_id,age,sex\n1,34,F\n2,51,M\n3,47,F\n";
     private const string Code = "def site_analysis(df):\n    return {'n': len(df)}\n";
-    private const string RunnerImage = "python-runner:1";
+    private const string RunnerImage = FederatedTesProfile.DevRunnerImage;
 
     private const string T1 = "11111111-1111-1111-1111-111111111111";
     private const string T2 = "22222222-2222-2222-2222-222222222222";
@@ -990,7 +990,7 @@ public class DoFederatedTaskWorkTests
         const string command = "run-analysis /code/analysis.py /data/cohort_2024 /outputs/result.json";
         // The researcher's own code under the command, so the reviewer can read it, aggregate() included.
         var code = client.Pending[0].Inputs!.Single(i => i.Path == "/code/analysis.py").Content;
-        Assert.Equal($"python-runner:1 {command}\n\n{code}", r.Code);
+        Assert.Equal($"{RunnerImage} {command}\n\n{code}", r.Code);
         Assert.Equal($"Federated task {T1}: {command} code sha256 {client.Pending[0].Tags!["fed.code_sha256"]}", r.Name);
         Assert.Equal(Encoding.UTF8.GetString(outputs.Files[T1]), r.ResultContent);
         Assert.Equal(new FederatedTaskSettings().OutputBucket, r.OutputBucket);

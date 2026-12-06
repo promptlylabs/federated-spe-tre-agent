@@ -8,7 +8,7 @@ namespace Agent.Api.Tests.FederatedTasks;
 
 public class FederatedInputChecksTests
 {
-    private const string RunnerImage = "python-runner:1";
+    private const string RunnerImage = FederatedTesProfile.DevRunnerImage;
     private const string Code = "def site_analysis(df):\n    return {}\n";
 
     /// <summary>A dataset with its data file and the schema.json its uploader puts next to it.</summary>
@@ -59,7 +59,7 @@ public class FederatedInputChecksTests
 
         Assert.Equal(InputCheckKind.Rejected, outcome.Kind);
         Assert.Equal("image_not_approved", outcome.ErrorCode);
-        Assert.Equal("image 'python-runner:1' is not approved at this TRE", outcome.ErrorMessage);
+        Assert.Equal($"image '{RunnerImage}' is not approved at this TRE", outcome.ErrorMessage);
         Assert.Equal(0, store.ListCalls);
     }
 

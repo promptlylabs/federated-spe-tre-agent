@@ -84,7 +84,7 @@ namespace Agent.Api.Models
 
         /// <summary>
         /// A message for the site admin when the list is set but holds no image the Agent runs: an entry whose image name
-        /// (the last '/' segment, before the ':' tag) is python-runner. Every task is then rejected with
+        /// (the last '/' segment, before the ':' tag or '@' digest) is federated-runner. Every task is then rejected with
         /// image_not_approved. That can be a deliberate refusal or a typo. The Agent cannot tell them apart, so it logs
         /// this as an error at startup but still applies the list. Null otherwise, and when the list is empty.
         /// </summary>
@@ -94,11 +94,14 @@ namespace Agent.Api.Models
                 : $"FederatedTaskSettings:ApprovedImages does not list '{RunnerImageName}', the image federated tasks use, " +
                   "so every federated task will be rejected with image_not_approved. If that is not intended, check the list for a typo.";
 
-        private const string RunnerImageName = "python-runner";
+        private const string RunnerImageName = "federated-runner";
 
-        private static string ImageName(string image)
+        public static string ImageName(string image)
         {
-            var lastSegment = image[(image.LastIndexOf('/') + 1)..];
+            // A digest (name@sha256:...) holds a ':' too, so drop it first.
+            var digest = image.IndexOf('@');
+            var name = digest < 0 ? image : image[..digest];
+            var lastSegment = name[(name.LastIndexOf('/') + 1)..];
             var tag = lastSegment.IndexOf(':');
             return tag < 0 ? lastSegment : lastSegment[..tag];
         }
@@ -129,10 +132,13 @@ namespace Agent.Api.Models
 
         /// <summary>
         /// Aggregator only: the fewest people a pooled result, and each pooled ACRO table cell, may be based on. A study whose
-        /// hospitals' n add up to less fails with small_numbers; a pooled cell below it is withheld. Default 10, ACRO's
-        /// default threshold, until SPMS sets its own. A value below 1 is used as 1 (see <see cref="PooledMinimum"/>).
+        /// hospitals' n add up to less fails with small_numbers; a pooled cell below it is withheld. The default is SPMS's ACRO
+        /// minimum cell count (SPMS_SAFE_THRESHOLD in images/versions.env, checked by a test). A value below 1 is used as 1
+        /// (see <see cref="PooledMinimum"/>).
         /// </summary>
-        public int SmallNumberMinimum { get; set; } = 10;
+        public int SmallNumberMinimum { get; set; } = DefaultSmallNumberMinimum;
+
+        public const int DefaultSmallNumberMinimum = 10;
 
         /// <summary>The minimum the aggregator applies: <see cref="SmallNumberMinimum"/>, at least 1.</summary>
         public int PooledMinimum => Math.Max(1, SmallNumberMinimum);

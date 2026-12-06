@@ -1,4 +1,4 @@
-# Runner image (`python-runner:1`)
+# Runner image (`federated-runner`)
 
 The image that a researcher's Python code runs in at the hospital. The
 researcher writes and tests the code in their SPE, a Jupyter notebook that
@@ -7,14 +7,10 @@ on OpenShift, starts a locked-down pod from this image to run the code. The
 image must have the same Python and libraries as the SPE notebook, plus one
 command, `run-analysis`, and no package installers.
 
-**The base is a placeholder and does not match the SPE yet.** This image is
-built on Open Data Hub 2025a with Python 3.11. The SPE actually runs Open Data
-Hub 2025b with Python 3.12 (`s2i-generic-data-science-notebook:2025.2`, public
-build `odh-workbench-jupyter-datascience-cpu-py312-ubi9:2025b-v1.40`), plus
-ACRO 1.1.0. This image has ACRO 1.1.0 too (see "ACRO"), but the move to the
-2025b base is still to do. Code tasks already run on the placeholder base, so
-until it is done, code that works in the SPE may fail at the hospital. See "Base
-image" below.
+The image is built on SPMS's `jupyter-acro`, the SPE's own image, without
+the parts only a researcher at a notebook uses: the same Python 3.12, the same
+libraries at the same versions, and ACRO 1.1.0 with SPMS's thresholds. See
+"Base image" below.
 
 The Agent runs this image for a federated code task. On the dev stack it
 starts a Docker container with the restrictions under "Isolation" (see
@@ -259,10 +255,11 @@ hospital.
 ## Try it
 
 ```sh
-docker build --platform linux/amd64 -t python-runner:1 runner
+runner/test.sh image   # builds jupyter-acro, the runtime image and the runner, then checks the runner
+. images/versions.env
 docker run --rm --platform linux/amd64 --network none --read-only --tmpfs /tmp \
   -v "$PWD/runner/examples:/in:ro" -v "$PWD/out:/outputs" \
-  python-runner:1 run-analysis /in/analysis.py /in/cohort /outputs/result.json
+  federated.local/spms-datalake/federated-runner:$RUNNER_VERSION run-analysis /in/analysis.py /in/cohort /outputs/result.json
 ```
 
 `out/` must exist and be writable by user 1001 (for example `chmod 0777 out`).
@@ -339,48 +336,113 @@ runner/test.sh image    # build the image and check isolation
 The unit tests run in a `test` stage of the Dockerfile, on the image's own
 Python and pandas. The image checks run the example locked down, and check
 that the installers are gone, the user is 1001, a random user in group 0 can
-write `/outputs`, Python is 3.11, code can neither open a network connection
-nor change the dataset, and matplotlib, numpy, scipy and scikit-learn import
-under a read-only root file system.
+write `/outputs`, Python is 3.12, ACRO has SPMS's thresholds, code can neither
+open a network connection nor change the dataset, matplotlib, numpy, scipy and
+scikit-learn import under a read-only root file system, and the library list
+equals `images/expected-libraries.txt`. Both first build the runner's
+base with `images/build.sh` (see "Base image").
 
 The image is amd64 only. On Apple silicon, Docker runs it under emulation.
 
 ## Base image
 
-Today: `quay.io/opendatahub/odh-pipeline-runtime-datascience-cpu-py311-ubi9:2025a-v1.35`,
-pinned by digest in the `Dockerfile`. It is the Open Data Hub data-science
-runtime image, which has the notebook's libraries without Jupyter. It was
-chosen before the SPE's image was known, and is a placeholder.
+Three images, each built from the one before, each with a name it keeps:
 
-The SPE's notebook image is Open Data Hub 2025b with Python 3.12, which the
-cluster offers as `s2i-generic-data-science-notebook:2025.2`:
-`quay.io/opendatahub/odh-workbench-jupyter-datascience-cpu-py312-ubi9@sha256:ac55e1d640664318b4d6a5d4bf76557a7c9f2e805d91266e103e0e9459dbb4ca`
-(`2025b-v1.40`). SPMS's build adds ACRO 1.1.0, installed with the base's
-package versions as constraints, with SPMS's thresholds applied and its
-folder made read-only.
+| Image | Name | Built from |
+|---|---|---|
+| `jupyter-acro` | `<registry>/spms-datalake/spe-workbench-jupyter-acro:<SPMS_TAG>` | `jupyter-acro/` in Promptly's `spms-spe-workbench-images` at that tag (submodule `upstream/spms-spe-workbench-images`): the Open Data Hub 2025b workbench image (Python 3.12) by digest, plus ACRO 1.1.0 with SPMS's thresholds. It is the image the researcher's SPE runs. |
+| The runtime image | `<registry>/spms-datalake/spe-runtime-jupyter-acro:<SPMS_TAG>` | `jupyter-acro-runtime/` in the same repo: `jupyter-acro` less the Jupyter server, JupyterLab, the kernel and their extensions (its `removed-packages.txt` lists all 23 packages) |
+| The runner | `<registry>/spms-datalake/federated-runner:<RUNNER_VERSION>` | the runtime image, plus `run-analysis`, less every package installer |
 
-To match it (still to do; code tasks run on the placeholder base until then):
+`<registry>` is where the images are published, which SPMS decides. Until then
+it is `federated.local`: `FEDERATED_REGISTRY` in `images/build.sh` and
+`runner/test.sh`, fixed on the dev stack. Tasks, Submission's
+`ApprovedRunnerImages`, each hospital's `ApprovedImages` and the task
+signatures all use the runner's full name. Outside Development, Submission
+logs a warning while `ApprovedRunnerImages` still holds the `federated.local`
+image, which no hospital can pull. `SPMS_TAG`, the thresholds and
+`RUNNER_VERSION` are set in one place, `images/versions.env`. A version is
+never reused: the runtime image takes `jupyter-acro`'s tag, and every change of
+the runner or of its base gives the runner a new version.
 
-1. Change `FROM` to the 2025b runtime image with Python 3.12:
-   `quay.io/opendatahub/odh-pipeline-runtime-datascience-cpu-py312-ubi9@sha256:293512b01037b87ed095a56f1bebdc45ed1c6025ed55ff6f3517e59f95a16fa3`
-   (`2025b-v1.40`).
-2. Keep the ACRO install (the `acro` stage of the `Dockerfile`: `acro==1.1.0`
-   with the base's versions as constraints, its folder read-only). If SPMS sets
-   thresholds, they do not matter here: the hospital runs ACRO in federated
-   mode, which applies no rules (the aggregator does).
-3. Update the Python check in `runner/test.sh` to 3.12, check that the
-   installer removal still covers the new image, and redo the library
-   comparison below against the 2025b notebook image.
+The runner's `Dockerfile` takes its base as the build argument `BASE_IMAGE`:
 
-For the placeholder: the runtime image has the same data-science libraries as
-the Open Data Hub 2025a notebook image (`odh-workbench-jupyter-datascience-cpu-py311-ubi9:2025a-v1.35`):
-pandas 2.2.3, numpy 2.2.6, scipy 1.15.3, scikit-learn 1.6.1, matplotlib
-3.10.5, pyarrow 21.0.0. seaborn is in neither. ACRO adds statsmodels, patsy,
-lifelines, rdflib and tabulate (its dependencies); no library that was already
-there changes version. The packages
-that differ are Jupyter and infrastructure packages (ipython, ipykernel,
-pyzmq, kubernetes, protobuf, psutil, urllib3, click, opentelemetry-proto),
-and onnx (1.19.0 here, 1.18.0 in the notebook).
+- Locally (the dev stack, the tests), `images/build.sh` builds `jupyter-acro`
+  and the runtime image from the submodule, after `images/check-source.sh` has
+  checked that the submodule is at `SPMS_TAG` with no local changes. The
+  runner is built on that with `ALLOW_UNPINNED_BASE=1`. These are the same
+  inputs as the SPE's image, not the same bytes: the published images have
+  other digests.
+- A runner that is published is built on the published runtime image by
+  digest:
+  `--build-arg BASE_IMAGE=<registry>/spms-datalake/spe-runtime-jupyter-acro@sha256:<digest>`.
+  The build refuses a `BASE_IMAGE` without `@sha256:` unless
+  `ALLOW_UNPINNED_BASE=1`.
+
+ACRO's thresholds come from the base. `images/versions.env` holds the SHA-256
+of `jupyter-acro/thresholds.yaml` at `SPMS_TAG` (`SPMS_THRESHOLDS_SHA256`) and
+its `safe_threshold` (`SPMS_SAFE_THRESHOLD`, 10). `images/check-source.sh`
+checks both against the submodule, and the image checks compare ACRO's
+`default.yaml` in the image with the SHA-256. `run-analysis` starts ACRO in
+federated mode, which records the evidence and applies no rule, so SPMS's
+`federated: false` default changes nothing at the hospital. The aggregator
+applies the rules after pooling, with its own `SmallNumberMinimum`; its
+default, and the orchestrator's, equal `SPMS_SAFE_THRESHOLD` (the Agent's and
+Submission's tests check it). A deployment that sets `SmallNumberMinimum` must
+keep it equal too.
+
+### Moving to a new SPMS tag
+
+1. Check out the new tag in `upstream/spms-spe-workbench-images` and commit
+   the submodule.
+2. In `images/versions.env`, set `SPMS_TAG`, a new `RUNNER_VERSION`, and
+   `SPMS_THRESHOLDS_SHA256` and `SPMS_SAFE_THRESHOLD` from the tag's
+   `jupyter-acro/thresholds.yaml`. Copy the file to `dev/federated/.env`.
+   If `safe_threshold` changed, change both `DefaultSmallNumberMinimum`
+   constants (the Agent's and Submission's `FederatedTaskSettings`).
+3. Set the runner's new name in the places that can't read that file:
+   `FederatedTesProfile.DevRunnerImage`, the Agent's `appsettings.Development*.json`,
+   `Tests/Federated.IntegrationTests/Stack.cs`,
+   `dev/federated/tes-conformance/proxy.py` and the task example in
+   `docs/federated-tasks.md` (with its copy in Submission's tests).
+   Submission's `RunnerImageVersionsTests` fails until they all match.
+4. Run `images/build.sh`, then `images/list-expected-libraries.sh`, and
+   commit `images/expected-libraries.txt`: `jupyter-acro`'s libraries less
+   the removed packages and the installers. Pass the image the SPE runs, by
+   digest, to take the list from it instead of the local build.
+5. Run `runner/test.sh`. It fails if a removed package is gone from the new
+   tag, if an installer survives, or if the runner's libraries differ from
+   `images/expected-libraries.txt`.
+
+### Moving to a new runtime image digest
+
+When a runtime image is published, or republished under the same tag, build
+the runner with `BASE_IMAGE=<name>@sha256:<new digest>` and a new
+`RUNNER_VERSION`, then run `runner/test.sh image` against it. The image's
+library list must still equal `images/expected-libraries.txt`.
+
+### Renamed from `python-runner`
+
+The runner was `python-runner:1` before 2.0.0. A hospital whose
+`FederatedTaskSettings:ApprovedImages` still lists only `python-runner` logs
+an error at startup and rejects every task with `image_not_approved`. Set
+`ApprovedImages` to the new name, and Submission's `ApprovedRunnerImages` to
+the same, before sending tasks that use it.
+
+### Libraries
+
+The runner has exactly the libraries in `images/expected-libraries.txt`:
+`jupyter-acro`'s less the removed packages and pip, uv, micropipenv and
+virtualenv (`runner/test.sh` checks it). The same list is in
+`/opt/runner/libraries.txt` in the image. Among them, at tag `1.2.0`: pandas
+2.3.3, numpy 2.3.5, scipy 1.16.3, statsmodels 0.15.0, scikit-learn 1.7.2,
+matplotlib 3.10.8, plotly 6.3.1, pyarrow 21.0.0, lifelines 0.30.3 and ACRO
+1.1.0. seaborn is not in the SPE's image, so not here either. The code scan
+allows fewer than this (see "Code scan" in `docs/federated-tasks.md`).
+
+The images are large: the runtime image and the runner are about 7 GB each,
+nearly all of it the Open Data Hub workbench image. A hospital pulls it once
+per version.
 
 Researcher code must use only these libraries. A package that the researcher
 installs in the SPE notebook does not exist at the hospital.

@@ -14,7 +14,7 @@ namespace Agent.Api.Tests;
 [Collection(GlobalLoggerCollection.Name)]
 public class DoFederatedAggregationWorkTests
 {
-    private const string Image = "python-runner:1";
+    private const string Image = FederatedTesProfile.DevRunnerImage;
     private const string Code = "def site_analysis(df):\n    return {'n': len(df)}\n\n\ndef aggregate(results):\n    return {'n': sum(r['n'] for r in results)}\n";
     // A single-hospital study may leave aggregate() out.
     private const string NoAggregate = "def site_analysis(df):\n    return {'n': len(df)}\n";

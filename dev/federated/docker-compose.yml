@@ -238,8 +238,8 @@ services:
       MinioTRESettings__Url: http://rustfs:9000
       MinioTRESettings__AccessKey: rustfsadmin
       MinioTRESettings__SecretKey: rustfsadmin123
-      # Every task runs in python-runner:1 (built by the python-runner service).
-      FederatedTaskSettings__ApprovedImages: "python-runner:1"
+      # Every task runs in the runner image (built by the federated-runner service).
+      FederatedTaskSettings__ApprovedImages: "federated.local/spms-datalake/federated-runner:${RUNNER_VERSION}"
       # Short, so the timeout path can be tried by hand in a few minutes.
       FederatedTaskSettings__MaxRunMinutes: "5"
       JobSettings__federatedTaskSchedule: "1"
@@ -296,7 +296,7 @@ services:
       TreKeyCloakSettings__Authority: http://localhost:8180/realms/tre-test
       TreKeyCloakSettings__MetadataAddress: http://keycloak:8080/realms/tre-test/.well-known/openid-configuration
       FederatedTaskSettings__Role: Aggregator
-      FederatedTaskSettings__ApprovedImages: "python-runner:1"
+      FederatedTaskSettings__ApprovedImages: "federated.local/spms-datalake/federated-runner:${RUNNER_VERSION}"
       # Pooled results and pooled ACRO cells based on fewer people are withheld.
       FederatedTaskSettings__SmallNumberMinimum: "10"
       FederatedTaskSettings__MaxRunMinutes: "5"
@@ -439,11 +439,41 @@ services:
         condition: service_started
     restart: "no"
 
-  # Build-only: puts the runner image python-runner:1 on the host's Docker daemon, where the Agent starts code runs.
-  # The container itself exits at once. The runner Dockerfile pins linux/amd64 (emulated on Apple silicon).
-  python-runner:
-    build: ../../runner
-    image: python-runner:1
+  # Build-only, in this order: jupyter-acro and jupyter-acro-runtime from the submodule (upstream/spms-spe-workbench-images,
+  # built as checked out: run images/check-source.sh first), then the runner on the runtime image. The last is on the host's Docker daemon, where the
+  # Agent starts code runs. Each container exits at once. All are linux/amd64 (emulated on Apple silicon). SPMS_TAG and
+  # RUNNER_VERSION come from .env, a copy of images/versions.env. Each base is matched to the service that builds it by
+  # a build context named after the image without its tag (compose fills in no variables in those names).
+  spe-workbench-jupyter-acro:
+    build: ../../upstream/spms-spe-workbench-images/jupyter-acro
+    image: federated.local/spms-datalake/spe-workbench-jupyter-acro:${SPMS_TAG}
+    platform: linux/amd64
+    entrypoint: ["true"]
+    restart: "no"
+
+  spe-runtime-jupyter-acro:
+    build:
+      context: ../../upstream/spms-spe-workbench-images/jupyter-acro-runtime
+      args:
+        BASE_IMAGE: federated.local/spms-datalake/spe-workbench-jupyter-acro
+      additional_contexts:
+        federated.local/spms-datalake/spe-workbench-jupyter-acro: "service:spe-workbench-jupyter-acro"
+    image: federated.local/spms-datalake/spe-runtime-jupyter-acro:${SPMS_TAG}
+    platform: linux/amd64
+    entrypoint: ["true"]
+    restart: "no"
+
+  federated-runner:
+    build:
+      context: ../../runner
+      args:
+        BASE_IMAGE: federated.local/spms-datalake/spe-runtime-jupyter-acro
+        BASE_NAME: federated.local/spms-datalake/spe-runtime-jupyter-acro:${SPMS_TAG}
+        RUNNER_VERSION: ${RUNNER_VERSION}
+        ALLOW_UNPINNED_BASE: "1"  # built here from the submodule, not pulled by digest
+      additional_contexts:
+        federated.local/spms-datalake/spe-runtime-jupyter-acro: "service:spe-runtime-jupyter-acro"
+    image: federated.local/spms-datalake/federated-runner:${RUNNER_VERSION}
     platform: linux/amd64
     entrypoint: ["true"]
     restart: "no"

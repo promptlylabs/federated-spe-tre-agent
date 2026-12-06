@@ -368,7 +368,13 @@ namespace Agent.Api.FederatedTasks
             }
 
             await using var stream = archive.Stream;
-            await using var reader = new TarReader(stream);
+            return await ReadResultArchiveAsync(stream, maxBytes, ct);
+        }
+
+        /// <summary>Reads the one file in the tar archive Docker returns for <see cref="ResultPath"/>.</summary>
+        internal static async Task<ResultFileRead> ReadResultArchiveAsync(Stream archive, int maxBytes, CancellationToken ct)
+        {
+            await using var reader = new TarReader(archive);
             var entry = await reader.GetNextEntryAsync(copyData: false, ct);
             if (entry == null)
             {
@@ -386,15 +392,11 @@ namespace Agent.Api.FederatedTasks
                 return new ResultFileRead(null, true);
             }
 
-            var buffer = new byte[maxBytes + 1];
-            var read = 0;
-            int count;
-            while (read < buffer.Length && (count = await entry.DataStream.ReadAsync(buffer.AsMemory(read), ct)) > 0)
-            {
-                read += count;
-            }
-
-            return read > maxBytes ? new ResultFileRead(null, true) : new ResultFileRead(buffer[..read], false);
+            // Exactly Length bytes: a read past the end becomes a zero-length read of Docker.DotNet's chunked response
+            // stream, which throws EndOfStreamException.
+            var buffer = new byte[entry.Length];
+            await entry.DataStream.ReadExactlyAsync(buffer, ct);
+            return new ResultFileRead(buffer, false);
         }
 
         public async Task RemoveAsync(string taskId, CancellationToken ct)

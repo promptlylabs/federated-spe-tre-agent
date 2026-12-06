@@ -10,7 +10,7 @@ namespace Submission.Api.Models
     {
         public const string SectionName = "FederatedTaskSettings";
 
-        public static readonly IReadOnlyList<string> DefaultRunnerImages = ["python-runner:1"];
+        public static readonly IReadOnlyList<string> DefaultRunnerImages = [FederatedTesProfile.DevRunnerImage];
 
         /// <summary>
         /// Executor images a code task may use. Exact, case-sensitive match. Empty rejects every code task. The default
@@ -33,7 +33,8 @@ namespace Submission.Api.Models
 
         /// <summary>
         /// A released hospital's n below this is shown to DAAMS as "&lt;minimum", never the number. Keep it equal to the aggregator's
-        /// SmallNumberMinimum and to SPMS's ACRO minimum (safe_threshold 10). A value below 1 is used as 1.
+        /// SmallNumberMinimum and to SPMS's ACRO minimum: the default is SPMS_SAFE_THRESHOLD in images/versions.env, checked by
+        /// RunnerImageVersionsTests. A value below 1 is used as 1.
         /// </summary>
         public int SmallNumberMinimum { get; set; } = DefaultSmallNumberMinimum;
 
@@ -56,6 +57,16 @@ namespace Submission.Api.Models
 
         /// <summary>TES service-info: the version of this deployment.</summary>
         public string ServiceVersion { get; set; } = "0.1.0";
+
+        /// <summary>
+        /// A warning when intake still approves the development runner image outside Development: its registry
+        /// (federated.local) exists only on a developer's machine, so hospitals could not pull tasks that use it. Null otherwise.
+        /// </summary>
+        public string? DevRunnerImageProblem(bool isDevelopment) =>
+            !isDevelopment && ApprovedRunnerImages.Contains(FederatedTesProfile.DevRunnerImage, StringComparer.Ordinal)
+                ? $"{SectionName}:{nameof(ApprovedRunnerImages)} approves the development image {FederatedTesProfile.DevRunnerImage}, " +
+                  "which hospitals cannot pull. Set it to the published runner image."
+                : null;
 
         /// <summary>Settings that would make intake behave wrongly; Submission refuses to start with any.</summary>
         public IReadOnlyList<string> Problems()
