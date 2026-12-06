@@ -92,8 +92,11 @@ meta() {
     python3 -c 'import sys, json; print((json.load(sys.stdin).get("logs") or [{}])[0].get("metadata", {}).get(sys.argv[1], ""))' "$2" 2>/dev/null
 }
 
-# wait_parts <version-id> <limit seconds> <label> <phase>...: waits until every hospital's part is in one of the phases;
-# on timeout names each hospital that isn't, with its phase.
+# A part's phases that never change again.
+FINAL_PHASES="released rejected_by_input_checks rejected_at_output_approval failed canceled"
+
+# wait_parts <version-id> <limit seconds> <label> <phase>...: waits until every hospital's part is in one of the phases.
+# Returns 1 at once, naming the hospital, when a part ends in another phase; on timeout names each hospital still waiting.
 wait_parts() {
   local version=$1 limit=$2 label=$3 start=$SECONDS h phase late
   shift 3
@@ -101,7 +104,18 @@ wait_parts() {
     late=""
     for h in $DEMO_HOSPITALS; do
       phase=$(meta "$version" "hospital.$h.phase")
-      case " $* " in *" $phase "*) ;; *) late="$late $h ($phase)" ;; esac
+      case " $* " in
+        *" $phase "*) ;;
+        *) case " $FINAL_PHASES " in
+             *" $phase "*) printf '\r\033[K'
+                           echo "$h ended $phase: $(task_json "$(meta "$version" "hospital.$h.task_id")" | python3 -c '
+import json, sys
+m = (json.load(sys.stdin).get("logs") or [{}])[0].get("metadata", {})
+print(m.get("error_code", ""), m.get("error_message", ""))' 2>/dev/null)"
+                           return 1 ;;
+           esac
+           late="$late $h ($phase)" ;;
+      esac
     done
     [ -z "$late" ] && { printf '\r\033[K'; return 0; }
     if [ $((SECONDS - start)) -ge "$limit" ]; then
@@ -244,7 +258,7 @@ main_path
 refusal_r1
 
 heading "Summary"
-for line in "${SUMMARY[@]}"; do say "  ✓ $line"; done
+for line in ${SUMMARY[@]+"${SUMMARY[@]}"}; do say "  ✓ $line"; done
 if [ "$FAILURES" -gt 0 ]; then
   echo "${R}$FAILURES step(s) ended unexpectedly${X}"
   [ "$MODE" = unattended ] && exit 1
