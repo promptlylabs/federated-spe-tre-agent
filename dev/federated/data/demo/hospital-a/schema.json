@@ -1,0 +1,24 @@
+{
+  "columns": [
+    {
+      "name": "age",
+      "type": "integer"
+    },
+    {
+      "name": "sex",
+      "type": "string"
+    },
+    {
+      "name": "t2d",
+      "type": "boolean"
+    },
+    {
+      "name": "hba1c",
+      "type": "number"
+    },
+    {
+      "name": "bmi",
+      "type": "number"
+    }
+  ]
+}
