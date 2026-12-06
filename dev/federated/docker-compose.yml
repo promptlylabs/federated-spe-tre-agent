@@ -439,10 +439,10 @@ services:
         condition: service_started
     restart: "no"
 
-  # Build-only, in this order: SPMS's jupyter-acro from the submodule (upstream/spms-spe-workbench-images), the runtime
-  # image without its researcher-facing parts, then the runner on it. The last is on the host's Docker daemon, where the
+  # Build-only, in this order: jupyter-acro and jupyter-acro-runtime from the submodule (upstream/spms-spe-workbench-images,
+  # built as checked out: run images/check-source.sh first), then the runner on the runtime image. The last is on the host's Docker daemon, where the
   # Agent starts code runs. Each container exits at once. All are linux/amd64 (emulated on Apple silicon). SPMS_TAG and
-  # RUNNER_VERSION come from .env, a link to images/versions.env. Each base is matched to the service that builds it by
+  # RUNNER_VERSION come from .env, a copy of images/versions.env. Each base is matched to the service that builds it by
   # a build context named after the image without its tag (compose fills in no variables in those names).
   spe-workbench-jupyter-acro:
     build: ../../upstream/spms-spe-workbench-images/jupyter-acro
@@ -453,7 +453,7 @@ services:
 
   spe-runtime-jupyter-acro:
     build:
-      context: ../../images/spe-runtime-jupyter-acro
+      context: ../../upstream/spms-spe-workbench-images/jupyter-acro-runtime
       args:
         BASE_IMAGE: federated.local/spms-datalake/spe-workbench-jupyter-acro
       additional_contexts:
@@ -470,6 +470,7 @@ services:
         BASE_IMAGE: federated.local/spms-datalake/spe-runtime-jupyter-acro
         BASE_NAME: federated.local/spms-datalake/spe-runtime-jupyter-acro:${SPMS_TAG}
         RUNNER_VERSION: ${RUNNER_VERSION}
+        ALLOW_UNPINNED_BASE: "1"  # built here from the submodule, not pulled by digest
       additional_contexts:
         federated.local/spms-datalake/spe-runtime-jupyter-acro: "service:spe-runtime-jupyter-acro"
     image: federated.local/spms-datalake/federated-runner:${RUNNER_VERSION}
