@@ -6,11 +6,11 @@ cd "$(dirname "$0")"
 
 . ../images/versions.env
 REGISTRY=${FEDERATED_REGISTRY:-federated.local}
-WORKBENCH=$REGISTRY/spms-datalake/spe-workbench-jupyter-acro:$SPMS_TAG
 RUNTIME=$REGISTRY/spms-datalake/spe-runtime-jupyter-acro:$SPMS_TAG
 IMAGE=$REGISTRY/spms-datalake/federated-runner:$RUNNER_VERSION
 
-# The runner's base: SPMS's jupyter-acro, then the runtime image without its researcher-facing parts.
+# The runner's base: jupyter-acro, then its runtime image without the researcher-facing parts. Built locally from the
+# submodule, so not by digest: the runner's build is told to accept that (ALLOW_UNPINNED_BASE).
 base() {
   ../images/build.sh
 }
@@ -39,7 +39,8 @@ run_locked() {
 
 image() {
   base
-  docker build --platform linux/amd64 --build-arg "BASE_IMAGE=$RUNTIME" --build-arg "RUNNER_VERSION=$RUNNER_VERSION" -t "$IMAGE" .
+  docker build --platform linux/amd64 --build-arg "BASE_IMAGE=$RUNTIME" --build-arg ALLOW_UNPINNED_BASE=1 \
+    --build-arg "RUNNER_VERSION=$RUNNER_VERSION" -t "$IMAGE" .
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   examples=$(pwd)/examples
@@ -68,13 +69,12 @@ image() {
     sh -c 'run-analysis /in/analysis.py /in/cohort /outputs/result.json && cat /outputs/result.json' \
     | grep -q '"status":"ok"' || fail "a random user in group 0 cannot run the example into /outputs"
 
-  echo "4. Python is 3.12, and ACRO's default.yaml is SPMS's thresholds.yaml, byte for byte"
+  echo "4. Python is 3.12, and ACRO's default.yaml has SPMS_THRESHOLDS_SHA256 (images/versions.env)"
   docker run --rm --platform linux/amd64 "$IMAGE" python3 -c 'import sys; assert sys.version_info[:2] == (3, 12)' \
     || fail "Python is not 3.12"
-  docker run --rm --platform linux/amd64 -e MPLCONFIGDIR=/tmp "$IMAGE" sh -c \
-    'cat "$(python3 -c "import acro, os; print(os.path.dirname(acro.__file__))")/default.yaml"' \
-    | cmp -s - ../upstream/spms-spe-workbench-images/jupyter-acro/thresholds.yaml \
-    || fail "ACRO's default.yaml is not SPMS's thresholds.yaml"
+  sum=$(docker run --rm --platform linux/amd64 -e MPLCONFIGDIR=/tmp "$IMAGE" sh -c \
+    'cat "$(python3 -c "import acro, os; print(os.path.dirname(acro.__file__))")/default.yaml"' | shasum -a 256 | cut -d' ' -f1)
+  [ "$sum" = "$SPMS_THRESHOLDS_SHA256" ] || fail "ACRO's default.yaml has SHA-256 $sum, not SPMS_THRESHOLDS_SHA256"
 
   echo "5. code cannot open a network connection"
   mkdir -m 0777 "$tmp/5" "$tmp/5in"
@@ -131,15 +131,12 @@ EOF
   run_locked "$tmp/8in" "$tmp/8" run-analysis /in/analysis.py /in/cohort /outputs/result.json
   grep -q '"acro":{"tables":\[{"method":"pivot_table"' "$tmp/8/result.json" || fail "ACRO evidence: $(cat "$tmp/8/result.json")"
 
-  echo "9. the runner has SPMS's jupyter-acro libraries, less the removed researcher-facing parts and the installers"
-  # Names compared as pip does: lowercase, with '-', '_' and '.' the same.
-  normalize() { sed -E 's/^([^=]+)==/\1 /' | awk '{ n = tolower($1); gsub(/[-_.]+/, "-", n); print n "==" $2 }'; }
-  { grep -v '^#' ../images/spe-runtime-jupyter-acro/removed-packages.txt | awk 'NF { print $1 "==x" }'
-    printf '%s\n' pip==x uv==x micropipenv==x virtualenv==x; } | normalize | sed 's/==x$//' >"$tmp/removed.txt"
-  docker run --rm -i --platform linux/amd64 --network none --entrypoint "" "$WORKBENCH" python3 - <list-libraries.py \
-    | normalize | awk -F'==' 'NR == FNR { removed[$1]; next } !($1 in removed)' "$tmp/removed.txt" - >"$tmp/expected-libraries.txt"
-  docker run --rm --platform linux/amd64 --network none "$IMAGE" cat /opt/runner/libraries.txt | normalize >"$tmp/runner-libraries.txt"
-  diff "$tmp/expected-libraries.txt" "$tmp/runner-libraries.txt" >&2 || fail "the runner's libraries differ from jupyter-acro's less the removed ones"
+  echo "9. the runner has the libraries in images/expected-libraries.txt: jupyter-acro's, less the removed ones"
+  ../images/normalize-libraries.sh <../images/expected-libraries.txt >"$tmp/expected-libraries.txt"
+  docker run --rm --platform linux/amd64 --network none "$IMAGE" cat /opt/runner/libraries.txt \
+    | ../images/normalize-libraries.sh >"$tmp/runner-libraries.txt"
+  diff "$tmp/expected-libraries.txt" "$tmp/runner-libraries.txt" >&2 \
+    || fail "the runner's libraries differ from images/expected-libraries.txt (after a new SPMS_TAG, run images/list-expected-libraries.sh)"
 
   echo "image checks passed"
 }

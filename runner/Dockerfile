@@ -1,8 +1,9 @@
-# Base: the runtime image, SPMS's jupyter-acro without its researcher-facing parts (images/spe-runtime-jupyter-acro). It
-# has the SPE's Python 3.12, its data-science libraries and ACRO 1.1.0 with SPMS's thresholds, so code that runs in the
-# SPE runs the same here. Outside SPMS, images/build.sh builds it from SPMS's repo at the tag below; in production,
-# BASE_IMAGE is the runtime image SPMS publishes, by digest. See runner/README.md, "Base image". BASE_IMAGE and
-# RUNNER_VERSION have no default: runner/test.sh and the dev stack pass them from images/versions.env.
+# Base: the runtime image, jupyter-acro without its researcher-facing parts (jupyter-acro-runtime in the submodule
+# upstream/spms-spe-workbench-images). It has the SPE's Python 3.12, its data-science libraries and ACRO 1.1.0 with SPMS's
+# thresholds, so code that runs in the SPE runs the same here. images/build.sh builds it from the submodule at SPMS_TAG;
+# a published runner is built on the runtime image by digest (BASE_IMAGE=<name>@sha256:...), and the build refuses any
+# other base unless ALLOW_UNPINNED_BASE=1, which only local builds (runner/test.sh, the dev stack) pass. See
+# runner/README.md, "Base image". BASE_IMAGE and RUNNER_VERSION have no default.
 ARG BASE_IMAGE
 FROM --platform=linux/amd64 ${BASE_IMAGE} AS base
 
@@ -22,7 +23,10 @@ ARG BASE_IMAGE
 # The base's name for the label, when BASE_IMAGE is a build context's name (the dev stack) rather than the image's.
 ARG BASE_NAME=${BASE_IMAGE}
 ARG RUNNER_VERSION
+ARG ALLOW_UNPINNED_BASE
 RUN test -n "$RUNNER_VERSION" || { echo "RUNNER_VERSION is not set (see images/versions.env)" >&2; exit 1; }
+RUN case "$BASE_IMAGE" in *@sha256:*) ;; *) test "$ALLOW_UNPINNED_BASE" = 1 || { \
+      echo "BASE_IMAGE $BASE_IMAGE is not pinned by digest (<name>@sha256:...); see runner/README.md" >&2; exit 1; } ;; esac
 LABEL org.opencontainers.image.title="federated-runner" \
       org.opencontainers.image.version="${RUNNER_VERSION}" \
       org.opencontainers.image.base.name="${BASE_NAME}"
