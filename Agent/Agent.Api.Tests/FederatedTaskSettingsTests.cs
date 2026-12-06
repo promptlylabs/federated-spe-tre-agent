@@ -98,6 +98,8 @@ public class FederatedTaskSettingsTests
     [Theory]
     [InlineData("federated.local/spms-datalake/federated-runner:2.0.0")]
     [InlineData("registry.example/spms/federated-runner:2.0.0")]
+    [InlineData("registry.example/spms/federated-runner@sha256:0f92a44d9f739c0feaf8e6e86fe4269d7a4f2c7a78034a0cb7f70a314702f75f")]
+    [InlineData("registry.example:5000/spms/federated-runner:2.0.0@sha256:0f92a44d9f739c0feaf8e6e86fe4269d7a4f2c7a78034a0cb7f70a314702f75f")]
     public void ApprovedImagesProblem_NullForKnownImageNames(string image) =>
         Assert.Null(new FederatedTaskSettings { ApprovedImages = [image] }.ApprovedImagesProblem());
 
@@ -221,5 +223,30 @@ public class FederatedTaskSettingsTests
         if (role != null) values["FederatedTaskSettings:Role"] = role;
 
         Assert.Equal(expected, Bind(values).SubmissionRole);
+    }
+
+    [Fact]
+    public void Default_SmallNumberMinimum_is_SPMSs_ACRO_minimum_from_images_versions_env()
+    {
+        Assert.Equal(VersionsEnv.Read()["SPMS_SAFE_THRESHOLD"], FederatedTaskSettings.DefaultSmallNumberMinimum.ToString());
+        Assert.Equal(FederatedTaskSettings.DefaultSmallNumberMinimum, new FederatedTaskSettings().SmallNumberMinimum);
+    }
+}
+
+/// <summary>images/versions.env, found above the test's output folder.</summary>
+internal static class VersionsEnv
+{
+    public static Dictionary<string, string> Read()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+        {
+            var file = Path.Combine(dir.FullName, "images", "versions.env");
+            if (File.Exists(file))
+                return File.ReadAllLines(file)
+                    .Where(l => l.Contains('=') && !l.TrimStart().StartsWith('#'))
+                    .ToDictionary(l => l[..l.IndexOf('=')].Trim(), l => l[(l.IndexOf('=') + 1)..].Trim());
+        }
+
+        throw new FileNotFoundException("images/versions.env was not found above " + AppContext.BaseDirectory);
     }
 }

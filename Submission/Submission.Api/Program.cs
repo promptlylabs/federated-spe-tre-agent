@@ -115,6 +115,11 @@ if (federatedTaskSettingsProblems.Count > 0 && !Microsoft.EntityFrameworkCore.EF
     throw new InvalidOperationException("Federated task settings are wrong: " + string.Join("; ", federatedTaskSettingsProblems));
 }
 builder.Services.AddSingleton(federatedTaskSettings);
+if (federatedTaskSettings.DevRunnerImageProblem(environment.IsDevelopment()) is { } devRunnerImageProblem
+    && !Microsoft.EntityFrameworkCore.EF.IsDesignTime)
+{
+    Log.Warning("{Problem}", devRunnerImageProblem);
+}
 if (federatedTaskSettings.SmallNumberMinimum < 1 && !Microsoft.EntityFrameworkCore.EF.IsDesignTime)
 {
     Log.Warning("FederatedTaskSettings:SmallNumberMinimum is {Value}; 1 is used. Keep it equal to the aggregator's and SPMS's ACRO minimum",
