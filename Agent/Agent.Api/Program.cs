@@ -439,7 +439,8 @@ void AddDependencies(WebApplicationBuilder builder, ConfigurationManager configu
     // Code tasks run in containers through the Docker socket.
     builder.Services.AddSingleton<IDockerClient>(sp =>
         new DockerClientConfiguration(new Uri(sp.GetRequiredService<FederatedTaskSettings>().DockerEndpoint)).CreateClient());
-    builder.Services.AddScoped<ICodeRunner, DockerCodeRunner>();
+    builder.Services.AddScoped<ICodeRunner>(sp => new DockerCodeRunner(sp.GetRequiredService<IDockerClient>(),
+        sp.GetRequiredService<FederatedTaskSettings>(), configuration["TreName"]));
     builder.Services.AddSingleton<ICodeScanner, SemgrepCodeScanner>();
     builder.Services.AddScoped<IFederatedTaskExecution, CodeExecution>();
     builder.Services.AddScoped<IResultOutputStore, MinioResultOutputStore>();

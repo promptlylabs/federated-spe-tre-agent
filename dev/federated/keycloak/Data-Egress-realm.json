@@ -35,9 +35,9 @@
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
-      "redirectUris": ["http://localhost:5280/*"],
-      "webOrigins": ["http://localhost:5280"],
-      "attributes": { "post.logout.redirect.uris": "http://localhost:5280/*" },
+      "redirectUris": ["http://localhost:5280/*", "http://localhost:5281/*", "http://localhost:5282/*", "http://localhost:5283/*"],
+      "webOrigins": ["http://localhost:5280", "http://localhost:5281", "http://localhost:5282", "http://localhost:5283"],
+      "attributes": { "post.logout.redirect.uris": "http://localhost:5280/*##http://localhost:5281/*##http://localhost:5282/*##http://localhost:5283/*" },
       "protocolMappers": [
         {
           "name": "realm-roles-in-id-token",
@@ -86,6 +86,36 @@
       "email": "reviewer@example.local",
       "firstName": "Output",
       "lastName": "Reviewer",
+      "credentials": [{ "type": "password", "value": "Reviewer1!", "temporary": false }],
+      "realmRoles": ["data-egress-admin"]
+    },
+    {
+      "username": "reviewer-a",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "reviewer-a@example.local",
+      "firstName": "Output",
+      "lastName": "Reviewer, hospital A",
+      "credentials": [{ "type": "password", "value": "Reviewer1!", "temporary": false }],
+      "realmRoles": ["data-egress-admin"]
+    },
+    {
+      "username": "reviewer-b",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "reviewer-b@example.local",
+      "firstName": "Output",
+      "lastName": "Reviewer, hospital B",
+      "credentials": [{ "type": "password", "value": "Reviewer1!", "temporary": false }],
+      "realmRoles": ["data-egress-admin"]
+    },
+    {
+      "username": "reviewer-c",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "reviewer-c@example.local",
+      "firstName": "Output",
+      "lastName": "Reviewer, hospital C",
       "credentials": [{ "type": "password", "value": "Reviewer1!", "temporary": false }],
       "realmRoles": ["data-egress-admin"]
     },

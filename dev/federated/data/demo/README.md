@@ -25,9 +25,9 @@ of diabetics by age band. Each hospital's numbers, from `check.sh`:
 | SPE copy | 33 | 66.0 | 2 | 8 | 18 | 5 |
 | **Pooled A + B** (the demo's main path: C's reviewer rejects) | **229** | **64.5** | **7** | 72 | 115 | 35 |
 
-The pooled 18–39 band (7) is below the small-number minimum (10), so the aggregator withholds it. Its secondary
-suppression may withhold one more band, so the withheld one can't be worked out from the total (see "Small numbers in
-the pooled result" in `docs/federated-tasks.md`).
+The pooled 18–39 band (7) is below the small-number minimum (10), so the aggregator withholds it, and with it the
+smallest released band, 80+ (35), so the withheld one can't be worked out from the total (secondary suppression; see
+"Small numbers in the pooled result" in `docs/federated-tasks.md`). The demo checks this result.
 
 To make the files again (they don't change: the seeds are fixed) and check them in the runner:
 

@@ -54,16 +54,29 @@ namespace Agent.Api.FederatedTasks
         private readonly string _owner;
         private readonly int _runSeconds;
 
-        public DockerCodeRunner(IDockerClient docker, FederatedTaskSettings settings)
+        /// <param name="treName">The hospital's TRE name (configuration "TreName"): it goes in the owner label, so several
+        /// hospital Agents on one Docker daemon never sweep or count each other's runs.</param>
+        public DockerCodeRunner(IDockerClient docker, FederatedTaskSettings settings, string? treName = null)
         {
             _docker = docker;
-            _owner = settings.IsAggregator ? "aggregator" : "hospital";
+            _owner = settings.IsAggregator ? "aggregator"
+                : string.IsNullOrWhiteSpace(treName) ? LegacyHospitalOwner
+                : $"{LegacyHospitalOwner}:{treName.Trim().ToLowerInvariant()}";
             _runSeconds = (settings.MaxRunMinutes + 1) * 60;
         }
 
-        /// <summary>Whether this Agent made something with these labels (a missing owner is the hospital's).</summary>
-        private bool Owns(IDictionary<string, string>? labels) =>
-            (labels != null && labels.TryGetValue(OwnerLabel, out var owner) ? owner : "hospital") == _owner;
+        /// <summary>The owner of a hospital's runs before the TRE's name was in the label, and of unlabelled runs.</summary>
+        private const string LegacyHospitalOwner = "hospital";
+
+        /// <summary>
+        /// Whether this Agent made something with these labels. A missing owner, or the old "hospital", belongs to every
+        /// hospital Agent: such runs come from before the hospital's name was in the label, when one hospital Agent ran.
+        /// </summary>
+        private bool Owns(IDictionary<string, string>? labels)
+        {
+            var owner = labels != null && labels.TryGetValue(OwnerLabel, out var value) ? value : LegacyHospitalOwner;
+            return owner == _owner || (_owner != "aggregator" && owner == LegacyHospitalOwner);
+        }
 
         private static string RunName(string taskId) => $"fed-run-{taskId}";
         private static string StageName(string taskId) => $"fed-stage-{taskId}";

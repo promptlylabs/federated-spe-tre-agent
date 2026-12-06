@@ -76,6 +76,69 @@
       ]
     },
     {
+      "clientId": "tre-hospital-a",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "dev-tre-hospital-a-secret",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "aud-dare-control-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "Dare-Control-API",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "tre-hospital-b",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "dev-tre-hospital-b-secret",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "aud-dare-control-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "Dare-Control-API",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "tre-hospital-c",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "dev-tre-hospital-c-secret",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "aud-dare-control-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "Dare-Control-API",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "clientId": "federated-aggregator",
       "enabled": true,
       "publicClient": false,
@@ -170,6 +233,24 @@
       "username": "service-account-tre-other-tre",
       "enabled": true,
       "serviceAccountClientId": "tre-other-tre",
+      "realmRoles": ["dare-tre-admin"]
+    },
+    {
+      "username": "service-account-tre-hospital-a",
+      "enabled": true,
+      "serviceAccountClientId": "tre-hospital-a",
+      "realmRoles": ["dare-tre-admin"]
+    },
+    {
+      "username": "service-account-tre-hospital-b",
+      "enabled": true,
+      "serviceAccountClientId": "tre-hospital-b",
+      "realmRoles": ["dare-tre-admin"]
+    },
+    {
+      "username": "service-account-tre-hospital-c",
+      "enabled": true,
+      "serviceAccountClientId": "tre-hospital-c",
       "realmRoles": ["dare-tre-admin"]
     },
     {

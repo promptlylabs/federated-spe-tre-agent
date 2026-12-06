@@ -164,6 +164,57 @@ public class DockerCodeRunnerTests
         }
     }
 
+    private DockerCodeRunner Hospital(string tre) => new(_docker, _settings, tre);
+
+    /// <summary>
+    /// Several hospital Agents on one Docker daemon (the dev stack's three hospitals, a single-server deployment): each
+    /// sees only its own runs and staged data, so one Agent's sweep never removes another's. A run from before the
+    /// hospital's name was in the label is still every hospital Agent's.
+    /// </summary>
+    [DockerFact]
+    public async Task Hospital_agents_on_one_daemon_see_only_their_own_runs_and_staged_data()
+    {
+        var bRun = NewTaskId();
+        var bStaged = NewTaskId();
+        var legacyRun = NewTaskId();
+        await _docker.Containers.CreateContainerAsync(new CreateContainerParameters
+        {
+            Name = $"fed-run-{bRun}", Image = DockerFactAttribute.RunnerImage,
+            Labels = new Dictionary<string, string> { ["fed.task-id"] = bRun, ["fed.role"] = "run", ["fed.owner"] = "hospital:hospital-b" }
+        });
+        await _docker.Volumes.CreateAsync(new VolumesCreateParameters
+        {
+            Name = $"fed-data-{bStaged}",
+            Labels = new Dictionary<string, string> { ["fed.task-id"] = bStaged, ["fed.role"] = "data", ["fed.owner"] = "hospital:hospital-b" }
+        });
+        await _docker.Containers.CreateContainerAsync(new CreateContainerParameters
+        {
+            Name = $"fed-run-{legacyRun}", Image = DockerFactAttribute.RunnerImage,
+            Labels = new Dictionary<string, string> { ["fed.task-id"] = legacyRun, ["fed.role"] = "run", ["fed.owner"] = "hospital" }
+        });
+        try
+        {
+            var a = Hospital("Hospital-A");
+            var b = Hospital("hospital-b");
+
+            Assert.DoesNotContain(await a.ListAsync(CancellationToken.None), r => r.TaskId == bRun);
+            Assert.DoesNotContain(bStaged, await a.ListOrphanedTaskIdsAsync(CancellationToken.None));
+            Assert.Contains(await b.ListAsync(CancellationToken.None), r => r.TaskId == bRun);
+            Assert.Contains(bStaged, await b.ListOrphanedTaskIdsAsync(CancellationToken.None));
+            Assert.Contains(await a.ListAsync(CancellationToken.None), r => r.TaskId == legacyRun);
+            Assert.Contains(await b.ListAsync(CancellationToken.None), r => r.TaskId == legacyRun);
+        }
+        finally
+        {
+            await Hospital("hospital-b").RemoveAsync(bRun, CancellationToken.None);
+            await Hospital("hospital-b").RemoveAsync(bStaged, CancellationToken.None);
+            await Runner().RemoveAsync(legacyRun, CancellationToken.None);
+            await AssertNothingLabelledAsync(bRun);
+            await AssertNothingLabelledAsync(bStaged);
+            await AssertNothingLabelledAsync(legacyRun);
+        }
+    }
+
     private DockerCodeRunner Aggregator() =>
         new(_docker, new FederatedTaskSettings { Role = FederatedTaskSettings.AggregatorRole, ApprovedImages = [DockerFactAttribute.RunnerImage] });
 

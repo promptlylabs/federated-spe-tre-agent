@@ -16,7 +16,7 @@ for dataset in hospital-a hospital-b hospital-c spe; do
   mkdir -m 0777 "$tmp/$dataset"
   docker run --rm --platform linux/amd64 --network none --read-only --tmpfs /tmp \
     -v "$PWD/$dataset:/in/dataset:ro" -v "$PWD/../../code:/in/code:ro" -v "$tmp/$dataset:/outputs" "$image" \
-    run-analysis /in/code/t2d_by_age.py /in/dataset /outputs/result.json >/dev/null 2>&1 || true
+    run-analysis /in/code/t2d_by_age.py /in/dataset /outputs/result.json >"$tmp/$dataset.log" 2>&1 || true
 done
 
 python3 - "$tmp" <<'PY'
@@ -28,6 +28,10 @@ found = {}
 for dataset in ["hospital-a", "hospital-b", "hospital-c", "spe"]:
     path = tmp / dataset / "result.json"
     doc = json.loads(path.read_text()) if path.exists() else {}
+    if not doc:
+        # No result at all: the run itself failed (no image, Docker not reachable); show what it printed.
+        output = (tmp / f"{dataset}.log").read_text().strip().splitlines()[-3:]
+        sys.exit(f"FAIL: {dataset}: the runner wrote no result: " + " / ".join(output))
     if doc.get("status") != "ok":
         sys.exit(f"FAIL: {dataset}: the analysis did not run: {doc.get('code')} {doc.get('message')}")
     table = doc["acro"]["tables"][0]

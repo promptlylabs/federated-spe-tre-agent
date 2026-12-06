@@ -166,7 +166,11 @@ wait_while() {
 }
 
 
-egress_token() { cached_login egress "$EGRESS_KEYCLOAK" Data-Egress-API dev-data-egress-api-secret reviewer 'Reviewer1!'; }
+# The Egress app's token as $EGRESS_REVIEWER (default reviewer; a demo hospital's is reviewer-a, -b or -c).
+egress_token() {
+  local user=${EGRESS_REVIEWER:-reviewer}
+  cached_login "egress-$user" "$EGRESS_KEYCLOAK" Data-Egress-API dev-data-egress-api-secret "$user" 'Reviewer1!'
+}
 
 # Prints the id of the task's undecided Egress request, or nothing if there is none (yet).
 egress_row_id() {
@@ -230,4 +234,39 @@ seed_problem() {
   curl -sf "$EGRESS/api/TreCredentials/CheckCredentialsAreValid" -H "Authorization: Bearer $(egress_token)" |
     python3 -c 'import sys, json; sys.exit(0 if json.load(sys.stdin).get("result") is True else 1)' 2>/dev/null ||
     echo "the Egress app has no usable TRE login, so decisions cannot reach the Agent|seed-egress-creds"
+}
+
+# --- the three demo hospitals (docker compose --profile demo) ---------------------------------------------------------
+DEMO_HOSPITALS="hospital-a hospital-b hospital-c"
+# Docker Compose for this stack. COMPOSE_PROJECT names the project when it isn't the default (the folder's name).
+compose() { docker compose ${COMPOSE_PROJECT:+-p "$COMPOSE_PROJECT"} -f "$(dirname "$0")/docker-compose.yml" "$@"; }
+# A hospital's Egress page and API on the host: hospital-a 5281 and 5284, hospital-b 5282 and 5285, hospital-c 5283 and 5286.
+egress_ui_port()  { case $1 in hospital-a) echo 5281 ;; hospital-b) echo 5282 ;; hospital-c) echo 5283 ;; esac; }
+egress_api_port() { case $1 in hospital-a) echo 5284 ;; hospital-b) echo 5285 ;; hospital-c) echo 5286 ;; esac; }
+
+# Prints what is missing for a demo hospital and returns 1, or returns 0 when it is ready: its dataset was uploaded, its
+# Agent runs and has polled Submission, and its Egress API answers.
+hospital_problem() {
+  local h=$1
+  [ "$(compose ps -a --format '{{.ExitCode}}' "seed-dataset-$h" 2>/dev/null)" = 0 ] \
+    || { echo "$h: its dataset was not uploaded (start the stack with --profile demo; see docker compose logs seed-dataset-$h)"; return 1; }
+  compose ps --status running --services 2>/dev/null | grep -qx "agent-$h" \
+    || { echo "$h: its Agent is not running (docker compose --profile demo up -d agent-$h)"; return 1; }
+  # Its latest poll was answered with 200: the first response after its last GET /v1/tasks (an idle Agent logs
+  # nothing else about polling; other requests' lines can come in between).
+  [ "$(compose logs --no-log-prefix "agent-$h" 2>/dev/null | awk '
+      /Sending HTTP request GET http:\/\/submission-api:8080\/v1\/tasks/ { asked = 1; next }
+      asked && /Received HTTP response headers/ { status = $NF; asked = 0 }
+      END { print status }')" = 200 ] \
+    || { echo "$h: its Agent has not polled Submission yet (it polls once a minute; see docker compose logs agent-$h)"; return 1; }
+  curl -sf "http://localhost:$(egress_api_port "$h")/health" >/dev/null \
+    || { echo "$h: its Egress API does not answer on port $(egress_api_port "$h")"; return 1; }
+}
+
+# Returns 1, printing what is missing, unless the three demo hospitals are ready.
+demo_preflight() {
+  local h problem
+  for h in $DEMO_HOSPITALS; do
+    problem=$(hospital_problem "$h") || { echo "$problem" >&2; return 1; }
+  done
 }
