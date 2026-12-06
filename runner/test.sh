@@ -1,6 +1,7 @@
 #!/bin/sh
 # Usage: runner/test.sh [unit [pytest args] | image]
-# With no argument, runs the unit tests and then the image checks.
+# With no argument, checks the workbench's copy of the tools (images/check-workbench-copy.sh), then runs the unit
+# tests and the image checks.
 set -eu
 cd "$(dirname "$0")"
 
@@ -17,7 +18,8 @@ base() {
 
 unit() {
   base
-  docker build --platform linux/amd64 --build-arg "BASE_IMAGE=$RUNTIME" --target test -t federated-runner:test .
+  docker build --platform linux/amd64 --build-arg "BASE_IMAGE=$RUNTIME" --build-context scanrules=../Agent/Agent.Api/ScanRules \
+    --target test -t federated-runner:test .
   docker run --rm --platform linux/amd64 --network none federated-runner:test \
     python3 -m pytest -q -p no:cacheprovider tests "$@"
 }
@@ -144,6 +146,6 @@ EOF
 case "${1:-all}" in
   unit) shift; unit "$@" ;;
   image) image ;;
-  all) unit && image ;;
+  all) ../images/check-workbench-copy.sh && unit && image ;;
   *) echo "usage: $0 [unit [pytest args] | image]" >&2; exit 2 ;;
 esac

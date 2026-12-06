@@ -11,6 +11,14 @@ from numpy import mean
 import scipy.stats
 # ok: import-not-allowed
 import warnings
+# ok: import-not-allowed
+import statsmodels.api as sm
+# ok: import-not-allowed
+from statsmodels.formula.api import ols
+# ruleid: import-not-allowed
+import sklearn
+# ruleid: import-not-allowed
+from sklearn.linear_model import LinearRegression
 # ruleid: import-not-allowed
 import socket
 # ruleid: import-not-allowed
@@ -164,6 +172,56 @@ q = getattr(df, "query")
 np.testing.runstring(code, {})
 # ruleid: back-door
 t.runstring(code, {})
+# A statsmodels formula is evaluated as Python (patsy): written out it is fine; made at run time it is not.
+# ok: import-not-allowed, back-door
+import statsmodels.formula.api as smf
+# ok: back-door
+smf.ols("age ~ C(sex)", data=df).fit()
+# ok: back-door
+smf.logit(formula="dead ~ age", data=df).fit()
+# ok: back-door
+sm.GLM.from_formula("age ~ C(sex)", data=df).fit()
+# ok: back-door
+sm.formula.ols("age ~ 1", data=df)
+# ruleid: back-door
+smf.ols(formula_text, data=df)
+# ruleid: back-door
+smf.ols("age ~ " + term, data=df)
+# ruleid: back-door
+smf.ols(formula=f"age ~ {term}", data=df)
+# ruleid: back-door
+sm.GLM.from_formula(formula_text, data=df)
+# ruleid: back-door
+sm.formula.ols(formula_text, data=df)
+# ruleid: back-door
+fit = smf.ols
+# ruleid: back-door
+getattr(smf, "ols")(formula_text, data=df)
+# ruleid: back-door
+getattr(sm.OLS, "from_formula")(formula_text, data=df)
+# ruleid: back-door
+getattr(sm, "formula").ols(formula_text, data=df)
+# A written-out formula runs as Python too: it must not read or write files.
+# ruleid: dynamic-code
+smf.ols("age ~ I(pd.read_csv('/etc/hostname').shape[0])", data=df)
+# ruleid: dynamic-code
+smf.ols("age ~ I(df.to_csv('/tmp/x'))", data=df)
+# ruleid: dynamic-code
+smf.ols("age ~ I(pd.DataFrame.to_pickle(df, '/tmp/x'))", data=df)
+# ruleid: dynamic-code
+smf.ols("age ~ I(np.save('/tmp/x', age))", data=df)
+# ok: dynamic-code
+smf.ols("age ~ np.log(weight) + C(sex)", data=df)
+# ruleid: back-door, file-access
+sm.iolib.smpickle.load_pickle("/tmp/x")
+# ruleid: back-door
+sm.datasets.get_rdataset("mtcars")
+# ruleid: back-door
+sm.webdoc()
+# ruleid: back-door, file-access
+from statsmodels.iolib.smpickle import load_pickle
+# ruleid: back-door
+import statsmodels.datasets
 # ruleid: back-door
 pd.compat.pickle_compat.loads(data)
 # ruleid: back-door

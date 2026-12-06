@@ -16,6 +16,7 @@ import tempfile
 from pathlib import Path
 
 import run_analysis
+from run_analysis import scan, workbench
 from run_analysis.errors import AnalysisError
 
 # Intake's limit on the inline code (FederatedTesProfile.MaxCodeBytes).
@@ -29,7 +30,8 @@ DATASET_PROBLEMS = frozenset(
 
 DEFAULT_TIMEOUT_SECONDS = 300
 
-USAGE = "usage: check-analysis [--dataset <synthetic dataset dir>] [--timeout <seconds>] <analysis.py>"
+USAGE = ("usage: check-analysis [--dataset <synthetic dataset dir>] [--timeout <seconds>] [<analysis.py>]\n"
+         f"without <analysis.py>: the one in the folder ${workbench.TASK_DIR_VAR} names")
 
 # The same rule as the orchestrator's FederatedCode.DefinesAggregate.
 _AGGREGATE_LINE = re.compile(r"^def\s+aggregate\s*\(", re.MULTILINE)
@@ -163,6 +165,8 @@ def _parse(args: list[str]) -> tuple[Path, Path | None, float] | None:
             return None
         else:
             files.append(Path(arg))
+    if not files and (folder := workbench.task_dir()) is not None:
+        files.append(folder / "analysis.py")
     if len(files) != 1:
         return None
     return files[0], dataset, timeout
@@ -185,6 +189,17 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     try:
         aggregate = check_code(source, path.name)
+        # The hospitals' default code scan, before any code runs, worded as a hospital words it.
+        findings = scan.scan(source)
+        if findings:
+            print("the hospitals' code scan refuses this code: " + "; ".join(findings))
+            return 1
+        if findings is None:
+            # In the workbench the scan is part of the dry run: without it, code a hospital refuses would pass here.
+            if scan.in_workbench():
+                print("the hospitals' code scan could not run: Semgrep or the scan rules are missing from this workbench")
+                return 1
+            print("no code scan: Semgrep or the scan rules are not installed here")
         skipped, several_only = (dry_run(source, dataset, timeout, aggregate) if dataset is not None
                                  else ("no synthetic data", False))
     except AnalysisError as e:
