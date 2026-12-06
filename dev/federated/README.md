@@ -147,31 +147,49 @@ docker ps -a --filter label=fed.task-id
 docker volume ls --filter label=fed.task-id
 ```
 
+## Three hospitals
+
+The profile `demo` adds three simulated hospitals, `hospital-a`, `hospital-b` and `hospital-c`. Each has its own Agent, its own RustFS with its own synthetic type 2 diabetes dataset (`data/demo/`, uploaded as `t2d_hospital_a`, `_b`, `_c`), its own Egress app (API, page and database) and its own reviewer:
+
+| Hospital | Review page | Egress API | Reviewer |
+|---|---|---|---|
+| hospital-a | http://localhost:5281 | http://localhost:5284 | `reviewer-a` / `Reviewer1!` |
+| hospital-b | http://localhost:5282 | http://localhost:5285 | `reviewer-b` / `Reviewer1!` |
+| hospital-c | http://localhost:5283 | http://localhost:5286 | `reviewer-c` / `Reviewer1!` |
+
+```bash
+docker compose -f dev/federated/docker-compose.yml --profile demo up -d --build   # the stack and the three hospitals
+docker compose -f dev/federated/docker-compose.yml --profile demo down -v         # stop all, and delete the data
+```
+
+Without `--profile demo` the stack is as before: `my-tre`, `other-tre` and the integration tests don't use these hospitals. They share the stack's Keycloak, Postgres server (one database each) and Docker daemon; each Agent labels its code runs with its own name, so no Agent removes another's.
+
+Notes:
+- **Memory.** With the profile up, the stack needs most of an 8 GB Docker VM. Stop other stacks first; the demo also stops `my-tre`'s Agent and Egress app while it runs, and starts them again at the end.
+- **One login per page.** The three pages differ only by port, and browsers share cookies across ports, so logging in on one page can end the session on another. Open each hospital's page in its own browser profile or private window.
+- **One realm.** The three Egress apps use the same Keycloak realm, so any reviewer can log in to any hospital's page. On a real deployment each hospital has its own.
+
 ## Demo
 
-`demo.sh` runs four requests through both hospital gates, in plain language, for a recorded or live demo:
+`demo.sh` runs the PoC's demo on the three hospitals, in plain language, for a recorded or live demo:
 
-1. the hospital checks pass, a reviewer approves the result, and the hospital releases it to the orchestrator (the result is shown). The researcher does not get it: in a study with both hospitals, only results pooled from at least 2 go to researchers, and the study waits for a second hospital;
-2. the request asks for a dataset the hospital does not hold, and its checks stop it;
-3. R1: the code (`code/open_socket.py`) imports `socket` to send the data out; the hospital's code scan refuses it before the dataset is touched, and the demo prints the refusal with the rule and line;
-4. the hospital checks pass, but the reviewer rejects the result, and nothing leaves.
-
-It opens with the three promises the cases prove, and ends with a summary of what left the hospital.
+1. **Main path.** A type 2 diabetes study (`code/t2d_by_age.py`: the number of diabetics, their mean age, and an ACRO table by age band) is submitted through the TES API as DAAMS's client, with one dataset per hospital. Each hospital checks and runs the code on its own data. The reviewers at A and B approve, the reviewer at C rejects. The study is pooled from A and B: 229 people with type 2 diabetes, mean age 64.5. The 18–39 band (7 people) is withheld, and with it the next-smallest band (80+), so the withheld one can't be worked out from the total. The study's audit records C's rejection. The expected numbers are in `data/demo/README.md`.
+2. **R1.** Code that opens a network connection (`code/open_socket.py`) is refused by every hospital's code scan, before any data is read.
 
 ```bash
 cd dev/federated
-./demo.sh                # live: pauses before each case, opens the review page, waits for the reviewer
-./demo.sh --unattended   # no pauses: approves case 1 and rejects case 4 through the Egress API; exit 1 if a case ends unexpectedly
+./demo.sh                # live: pauses before each scene, opens the three review pages, waits for the reviewers
+./demo.sh --unattended   # no pauses: decides through each hospital's Egress API; exit 1 if anything ends unexpectedly
 ```
 
-In the live run, approve case 1 and reject case 4 (with a reason) in the Egress app; the script notices the decision on its own and carries on. If the reviewer decides differently, the demo shows what really happened. If no decision reaches the hospital within 15 minutes (`DEMO_REVIEW_MINUTES` changes this), the case ends with a message naming the task. The demo shows real timing: the Agent picks up new requests once a minute, so a case can wait up to a minute, with a ticking timer, before the hospital checks it. Each case that runs code also spends about two minutes running it (under emulation on Apple silicon); cases 2 and 3 end at the checks.
+The demo first checks that the three hospitals are ready (their datasets uploaded, their Agents running and polling, their Egress APIs answering) and stops with a message naming the hospital that isn't. In the live run, approve at hospital-a and hospital-b and reject at hospital-c (with a reason); the script notices the decisions on its own. If they don't all arrive within 15 minutes (`DEMO_REVIEW_MINUTES` changes this), it names the hospitals still waiting. The timing is real: each Agent picks up new work once a minute, and running the code takes a minute or two under emulation on Apple silicon.
 
 ### Before the demo
 
-1. Start from a clean stack: `docker compose -f dev/federated/docker-compose.yml down -v`, then `up -d --build`, and wait until the seed steps have finished.
-2. Run `./demo.sh --unattended` once to check everything works, then clean the stack again (step 1), so the Egress list shows only the demo's requests.
-3. Log in to the Egress app (http://localhost:5280) as `reviewer` / `Reviewer1!` in the browser you will record, so the first review page does not stop at a login screen.
-4. Arrange the screen: terminal on one side, that browser on the other; large terminal font.
+1. Stop other Docker stacks. Start from a clean stack: `docker compose -f dev/federated/docker-compose.yml --profile demo down -v`, then `up -d --build`, and wait about two minutes, until the Agents have polled.
+2. Run `./demo.sh --unattended` once to check everything works, then clean the stack again (step 1), so the review pages show only the demo's requests.
+3. In three browser profiles (or private windows), log in to each hospital's review page as its reviewer, so no page stops at a login screen.
+4. Arrange the screen: the terminal and the three pages; large terminal font.
 5. Start recording, then run `./demo.sh`.
 
 ## Code-scan rules

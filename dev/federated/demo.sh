@@ -1,23 +1,36 @@
 #!/usr/bin/env bash
-# Demo of the federated task loop with both hospital gates, on the local dev stack.
+# The federated SPE demo on the local dev stack, with three hospitals (start them with --profile demo):
 #
-#   ./demo.sh                 live: pauses between cases, opens the review page, waits for the reviewer's decision
-#   ./demo.sh --unattended    no pauses; decides through the Egress API; exits 1 if any case ends unexpectedly
+#   1. Main path: a type 2 diabetes study across hospital-a, hospital-b and hospital-c. The reviewers at A and B
+#      approve, the reviewer at C rejects; one pooled result is stored from A and B, with the small age band withheld,
+#      and the study's audit shows C's rejection.
+#   2. R1: code that opens a network connection is refused at every hospital's input checks; nothing runs.
 #
-# See dev/federated/README.md ("Demo") for the checklist before recording.
+#   ./demo.sh                 live: pauses between scenes, opens each hospital's review page, waits for each decision
+#   ./demo.sh --unattended    no pauses; decides through each hospital's Egress API; exits 1 if anything ends unexpectedly
+#
+# The study is submitted through the TES API as DAAMS's client, as Lake Admin will. See dev/federated/README.md
+# ("Three hospitals" and "Demo") for starting the stack and the checklist before recording.
 set -uo pipefail
 
 . "$(dirname "$0")/lib.sh"
+HERE=$(cd "$(dirname "$0")" && pwd)
 
 MODE=live
 [ "${1:-}" = "--unattended" ] && MODE=unattended
 
 # --- look -------------------------------------------------------------------------------------------------------------
 B=$'\033[1m'; DIM=$'\033[2m'; G=$'\033[32m'; R=$'\033[31m'; A=$'\033[33m'; C=$'\033[36m'; X=$'\033[0m'
-PICKUP_TIMEOUT=150   # seconds for the Agent to pick a task up (it polls once a minute)
-RUN_TIMEOUT=600      # seconds for the code to run and its result to be saved (several polls; MaxRunMinutes is 5 here)
-ACT_TIMEOUT=60       # seconds for the Agent to act on a decision (it acts within seconds)
-REVIEW_TIMEOUT=$(( ${DEMO_REVIEW_MINUTES:-15} * 60 ))   # live: how long to wait for the reviewer
+PICKUP_TIMEOUT=150   # seconds for a hospital's Agent to pick its part up (it polls once a minute)
+RUN_TIMEOUT=600      # seconds for the code to run and its result to wait for review (MaxRunMinutes is 5 here)
+OUTCOME_TIMEOUT=300  # seconds for the study to be pooled once the decisions are in (sweep and aggregator polls)
+REVIEW_TIMEOUT=$(( ${DEMO_REVIEW_MINUTES:-15} * 60 ))   # live: how long to wait for the reviewers
+
+# The pooled result of the main path, from data/demo/check.sh (hospitals A and B; see data/demo/README.md): 229
+# diabetics, mean age 64.5; the 18-39 band (7) is withheld, and with it the smallest released band (80+, 35).
+EXPECTED_N=229
+EXPECTED_MEAN_AGE=64.5
+EXPECTED_BANDS='{"18-39": null, "40-59": 72, "60-79": 115, "80+": null}'
 
 FAILURES=0
 SUMMARY=()
@@ -25,305 +38,215 @@ SUMMARY=()
 heading() { printf '\n%s━━ %s ━━%s\n' "$B" "$1" "$X"; }
 say()     { printf '%s\n' "$1"; }
 ok()      { printf '\r\033[K%s✓%s %s %s%s%s\n' "$G" "$X" "$1" "$DIM" "${2:-}" "$X"; }
-stop()    { printf '\r\033[K%s■%s %s %s%s%s\n' "$R" "$X" "$1" "$DIM" "${2:-}" "$X"; }
-# One line, rewritten in place. The hint after the counter is left out when the line would not fit the terminal:
-# a wrapped line cannot be rewritten and would leave a copy on screen at every update.
-COLS=$(stty size </dev/tty 2>/dev/null | cut -d' ' -f2); [ -n "$COLS" ] || COLS=80
-waiting() {
-  local room=$((COLS - ${#1} - 5)) detail=${2:-}
-  [ "${#detail}" -gt "$room" ] && detail=${detail%%  *}
-  [ "${#detail}" -gt "$room" ] && detail=""
-  printf '\r\033[K%s⏳%s %s %s%s%s' "$A" "$X" "$1" "$DIM" "$detail" "$X"
-}
+fail()    { printf '\r\033[K%s■%s %s %s%s%s\n' "$R" "$X" "$1" "$DIM" "${2:-}" "$X"; FAILURES=$((FAILURES + 1)); }
+waiting() { printf '\r\033[K%s⏳%s %s %s%s%s' "$A" "$X" "$1" "$DIM" "${2:-}" "$X"; }
 pause()   { [ "$MODE" = live ] && { printf '\n%sPress Enter %s…%s' "$DIM" "$1" "$X"; read -r _; }; return 0; }
 
-# --- task state -------------------------------------------------------------------------------------------------------
-# Prints "STATE|phase|error_code|error_message" for a task, or "UNKNOWN|||" if it cannot be read.
-task_view() {
-  task_json "$1" 2>/dev/null | python3 -c '
-import sys, json
-try:
-    t = json.load(sys.stdin)
-except Exception:
-    print("UNKNOWN|||"); sys.exit()
-m = (t.get("logs") or [{}])[0].get("metadata") or {}
-print("|".join([t.get("state") or "UNKNOWN", m.get("phase") or "", m.get("error_code") or "", (m.get("error_message") or "").replace("|", "/")]))'
+# --- DAAMS's side: submit and follow through the TES API --------------------------------------------------------------
+daams_token() {
+  local file=$TOKEN_CACHE/daams
+  if [ -s "$file" ] && [ "$(head -n 1 "$file")" -gt "$(date +%s)" ]; then tail -n 1 "$file"; return 0; fi
+  curl -sf "$KEYCLOAK/protocol/openid-connect/token" -d grant_type=client_credentials -d client_id=daams \
+    -d client_secret=dev-daams-secret |
+    python3 -c 'import sys, json, time; t = json.load(sys.stdin); print(int(time.time()) + int(t.get("expires_in", 60)) - 30); print(t["access_token"])' \
+    > "$file" || return 1
+  tail -n 1 "$file"
 }
 
-# Polls the task every 2 s while its phase is one of the given ones, showing a line whose counter moves every 10 s.
-# The phase, not the TES state, tells running from waiting for review: both are RUNNING. Prints the final view.
-# Returns 1 on timeout (0 = no limit).
-wait_while_phase() {
-  local id=$1 limit=$2 label=$3 hint=$4
-  shift 4
-  local start=$SECONDS shown=-10 view state phase s waiting_now
+# The study as DAAMS sends it: the code inline, one dataset input per hospital (its name is the hospital), the command
+# naming /data. study_body <code.py> <hospital>...
+study_body() {
+  python3 - "$RUNNER_VERSION" "$@" <<'PY'
+import hashlib, json, sys, uuid
+version, path, hospitals = sys.argv[1], sys.argv[2], sys.argv[3:]
+raw = open(path, "rb").read()
+datasets = [(h, "t2d_" + h.replace("-", "_")) for h in hospitals]
+print(json.dumps({
+    "name": "Type 2 diabetes by age band",
+    "executors": [{"image": f"federated.local/spms-datalake/federated-runner:{version}",
+                   "command": ["run-analysis", "/code/analysis.py", "/data", "/outputs/result.json"]}],
+    "inputs": [{"path": "/code/analysis.py", "type": "FILE", "content": raw.decode("utf-8")}]
+              + [{"name": h, "url": f"dataset://{d}", "path": f"/data/{d}", "type": "DIRECTORY"} for h, d in datasets],
+    "outputs": [{"path": "/outputs/result.json", "url": "result://", "type": "FILE"}],
+    "tags": {"fed.sites": "|".join(hospitals), "fed.study_id": f"demo-{uuid.uuid4().hex[:8]}",
+             "fed.code_sha256": hashlib.sha256(raw).hexdigest(), "fed.permit_id": "PERMIT-DEV-ACTIVE",
+             "fed.requested_by": "researcher"},
+}))
+PY
+}
+
+# submit <code.py>: submits the study to the three hospitals; prints its version ID.
+submit() {
+  local body response code
+  body=$(study_body "$1" $DEMO_HOSPITALS) || return 1
+  response=$(curl -s -w '\n%{http_code}' -X POST "$SUBMISSION/v1/tasks" -H "Authorization: Bearer $(daams_token)" \
+    -H 'Content-Type: application/json' -d "$body")
+  code=${response##*$'\n'}; response=${response%$'\n'*}
+  [ "$code" = 200 ] || { echo "the study was refused (HTTP $code): $response" >&2; return 1; }
+  python3 -c 'import sys, json; print(json.load(sys.stdin)["id"])' <<<"$response"
+}
+
+# meta <version-id> <key>: one value of the study's TES metadata (empty when absent).
+meta() {
+  curl -sf "$SUBMISSION/v1/tasks/$1?view=BASIC" -H "Authorization: Bearer $(daams_token)" |
+    python3 -c 'import sys, json; print((json.load(sys.stdin).get("logs") or [{}])[0].get("metadata", {}).get(sys.argv[1], ""))' "$2" 2>/dev/null
+}
+
+# wait_parts <version-id> <limit seconds> <label> <phase>...: waits until every hospital's part is in one of the phases;
+# on timeout names each hospital that isn't, with its phase.
+wait_parts() {
+  local version=$1 limit=$2 label=$3 start=$SECONDS h phase late
+  shift 3
   while :; do
-    view=$(task_view "$id"); IFS='|' read -r state phase _ <<<"$view"
-    waiting_now=false
-    for s in "$@"; do [ "$phase" = "$s" ] && waiting_now=true; done
-    if [ "$waiting_now" = false ] && [ -n "$phase" ]; then
-      printf '\r\033[K' >&2; echo "$view"; return 0
+    late=""
+    for h in $DEMO_HOSPITALS; do
+      phase=$(meta "$version" "hospital.$h.phase")
+      case " $* " in *" $phase "*) ;; *) late="$late $h ($phase)" ;; esac
+    done
+    [ -z "$late" ] && { printf '\r\033[K'; return 0; }
+    if [ $((SECONDS - start)) -ge "$limit" ]; then
+      printf '\r\033[K'; echo "after ${limit}s, still waiting for:$late"; return 1
     fi
-    if [ "$limit" -gt 0 ] && [ $((SECONDS - start)) -ge "$limit" ]; then
-      printf '\r\033[K' >&2; echo "$view"; return 1
-    fi
-    if [ $((SECONDS - start - shown)) -ge 10 ]; then
-      shown=$(( (SECONDS - start) / 10 * 10 ))
-      waiting "$label" "${shown}s  $hint" >&2
-    fi
-    sleep 2
+    waiting "$label" "$((SECONDS - start))s ·$late"
+    sleep 3
   done
 }
 
-# Prints "state|outcome|outcome_message" for a study version, or "unknown||" if it cannot be read.
-study_view() {
-  study "$1" 2>/dev/null | python3 -c '
-import sys, json
-try:
-    v = json.load(sys.stdin)
-except Exception:
-    print("unknown||"); sys.exit()
-print("|".join([v.get("state") or "unknown", v.get("outcome") or "", (v.get("outcome_message") or "").replace("|", "/")]))'
+# --- each hospital's reviewer -----------------------------------------------------------------------------------------
+# decide_at <hospital> <version-id> <1 approve | 2 reject> [reason]: as that hospital's reviewer, through its Egress API.
+decide_at() {
+  local h=$1 task
+  task=$(meta "$2" "hospital.$h.task_id")
+  EGRESS="http://localhost:$(egress_api_port "$h")" EGRESS_REVIEWER="reviewer-${h#hospital-}" decide "$task" "$3" "${4:-}"
 }
 
-# show_study <version-id> <my-tre phase>: what the study as a whole did. A study needs 2 hospitals and other-tre has no
-# Agent here, so a released case leaves the study open, and a refused one ends it incomplete at the next sweep (15 s).
-show_study() {
-  local version=$1 phase=$2 start=$SECONDS state outcome message
-  if [ "$phase" = released ]; then
-    say "   ${DIM}Study still open: waiting for a second hospital (other-tre has no Agent on this stack)${X}"
-    return 0
+# --- scenes -----------------------------------------------------------------------------------------------------------
+main_path() {
+  local failures_before=$FAILURES
+  heading "1 · Type 2 diabetes across three hospitals"
+  say "The researcher's analysis (code/t2d_by_age.py) runs at each hospital on its own data."
+  say "Only the result leaves, after the hospital's reviewer approves it; then the results are pooled."
+  pause "to submit the study"
+
+  local version outcome
+  version=$(submit "$HERE/code/t2d_by_age.py") || { fail "The study was not accepted"; return; }
+  ok "Submitted through the TES API as DAAMS" "version $version"
+
+  if ! problem=$(wait_parts "$version" $((PICKUP_TIMEOUT + RUN_TIMEOUT)) "Each hospital checks and runs the code…" \
+      waiting_for_output_approval); then
+    fail "Not every hospital reached its review" "$problem"; return
   fi
-  while :; do
-    IFS='|' read -r state outcome message <<<"$(study_view "$version")"
-    [ -n "$outcome" ] && break
-    if [ $((SECONDS - start)) -ge 60 ]; then
-      stop "The study had no outcome after 60 s" "version $version · $state"
-      FAILURES=$((FAILURES + 1)); return 1
-    fi
-    waiting "Waiting for the study's outcome…" "$((SECONDS - start))s" >&2
-    sleep 2
-  done
-  stop "Study ended ${outcome}: ${message}" "the other hospital's request was cancelled"
-}
+  ok "Each hospital ran the code on its own data; the results wait for each hospital's reviewer"
 
-# The released result in plain words: what the code returned (result.value) and how many people it is based on
-# (result.n), e.g. '{"n": 3, "mean_age": 40.0} (from 3 records)'.
-result_words() {
-  result "$1" 2>/dev/null | python3 -c '
-import sys, json
-try:
-    r = json.load(sys.stdin).get("result") or {}
-except Exception:
-    sys.exit()
-v = json.dumps(r.get("value"))
-n = r.get("n")
-print(f"{v} (from {n} records)" if n is not None else v)'
-}
-
-plain_reason() {
-  case "$1" in
-    dataset_not_found) echo "the hospital does not hold this dataset" ;;
-    ambiguous_dataset) echo "the dataset is not clearly identified" ;;
-    schema_not_found) echo "the dataset has no schema.json" ;;
-    image_not_approved) echo "the hospital has not approved this analysis code" ;;
-    unsafe_code) echo "the code does something the hospital does not allow" ;;
-    *) echo "${2:-$1}" ;;
-  esac
-}
-
-# --- the review phase --------------------------------------------------------------------------------------------------
-# Waits for the task's review request. Live: opens it in the browser for the reviewer. Unattended: decides through
-# the Egress API as reviewer ($2: 1 approve, 2 reject; $3: reason). Prints the review page URL.
-review() {
-  local id=$1 status=$2 reason=${3:-} row="" start=$SECONDS
-  while [ -z "$row" ]; do
-    row=$(egress_row_id "$id" 2>/dev/null || true)
-    [ -n "$row" ] && break
-    [ $((SECONDS - start)) -ge 60 ] && { stop "The review request did not appear in the Egress app" "task $id" >&2; return 1; }
-    waiting "Waiting for the hospital reviewer…" "registering the result for review" >&2
-    sleep 2
-  done
-  local page="$EGRESS_UI/Data/GetEgress?id=$row"
   if [ "$MODE" = live ]; then
-    open "$page" >/dev/null 2>&1 || true
-    printf '\r\033[K%s→%s The review page is open in the browser %s%s%s\n' "$C" "$X" "$DIM" "$page" "$X" >&2
-    echo "$page"
-    return 0
-  fi
-  waiting "Waiting for the hospital reviewer…" >&2
-  sleep 2
-  decide "$id" "$status" "$reason" >&2 || { stop "The decision could not be sent" "task $id" >&2; return 1; }
-  echo "$page"
-}
-
-# --- one case ---------------------------------------------------------------------------------------------------------
-# run_case <n> <title> <researcher line> <expected: released|dataset_not_found|unsafe_code|rejected_by_reviewer> <dataset> <file.py>
-run_case() {
-  local n=$1 title=$2 ask=$3 expected=$4
-  shift 4
-  local version id view state phase code message outcome left decision
-  pause "to start case $n"
-  heading "Case $n of $CASES · $title"
-  say "${DIM}${ask}${X}"
-  echo
-  # Each case is its own study, sent to my-tre and other-tre; my-tre's part of it is the task followed below.
-  if ! version=$(enqueue "$@" 2>/dev/null) || ! id=$(part "$version" 2>/dev/null); then
-    stop "The request could not be sent to the hospital"; FAILURES=$((FAILURES + 1))
-    SUMMARY+=("$n|$title|request failed|no"); return
-  fi
-  ok "Request received by the hospital" "task ${id:0:8}"
-
-  view=$(wait_while_phase "$id" "$PICKUP_TIMEOUT" "Waiting for the hospital to pick it up…" \
-    "the hospital checks for new requests once a minute" queued) || true
-  IFS='|' read -r state phase code message <<<"$view"
-
-  if [ "$phase" = rejected_by_input_checks ]; then
-    stop "Stopped by the hospital's checks: $(plain_reason "$code" "$message")" "$state · $phase · $code"
-    # The scan names the rule and the line it refused, so the custodian can follow the decision.
-    [ "$code" = unsafe_code ] && say "   ${A}${message}${X}"
-    stop "Nothing ran, nothing left the hospital"
-    outcome=$code; decision="stopped by the checks"
-  elif [ "$phase" = queued ] || [ -z "$phase" ]; then
-    stop "The hospital did not pick the request up in time" "task $id · $state"
-    FAILURES=$((FAILURES + 1)); SUMMARY+=("$n|$title|no answer|?"); return
-  elif [ "$phase" != running ] && [ "$phase" != waiting_for_output_approval ]; then
-    # Ended before the analysis started, but not by the input checks (for example a system error).
-    stop "The task ended unexpectedly" "task $id · $state · $phase · $code"
-    outcome="$state/$phase/$code"; decision="$state"
+    say "Review pages (open each in its own browser profile or private window):"
+    for h in $DEMO_HOSPITALS; do
+      say "   $h: ${C}http://localhost:$(egress_ui_port "$h")${X}  (reviewer-${h#hospital-} / Reviewer1!)"
+      open "http://localhost:$(egress_ui_port "$h")" >/dev/null 2>&1 || true
+    done
+    say "Approve at hospital-a and hospital-b; reject at hospital-c, with a reason."
   else
-    ok "Hospital checks passed" "approved runner image, dataset held by the hospital"
-    view=$(wait_while_phase "$id" "$RUN_TIMEOUT" "Analysis running inside the hospital…" \
-      "the code runs in a locked-down container" running) || true
-    IFS='|' read -r state phase code message <<<"$view"
-    if [ "$phase" = waiting_for_output_approval ]; then
-      ok "Analysis ran inside the hospital" "the researcher sees nothing yet"
-      local page limit=$ACT_TIMEOUT
-      local reviewed=true
-      if [ "$expected" = released ]; then page=$(review "$id" 1) || reviewed=false
-      else page=$(review "$id" 2 "small cells") || reviewed=false; fi
-      if [ "$reviewed" = false ]; then
-        FAILURES=$((FAILURES + 1)); SUMMARY+=("$n|$title|no review|?"); return
-      fi
-      # A person decides in live mode: wait longer for them, but not for ever.
-      [ "$MODE" = live ] && limit=$REVIEW_TIMEOUT
-      if ! view=$(wait_while_phase "$id" "$limit" "Waiting for the hospital reviewer…" "" waiting_for_output_approval); then
-        stop "No decision reached the hospital in $((limit / 60)) minute(s)" "task $id · check the Egress app and its logs"
-        FAILURES=$((FAILURES + 1)); SUMMARY+=("$n|$title|no decision|?"); return
-      fi
-      IFS='|' read -r state phase code message <<<"$view"
-    fi
-    case "$phase" in
-      released)
-        ok "Approved by the hospital reviewer"
-        ok "Result released by the hospital" "$state · $phase · kept by the orchestrator"
-        say "   ${C}${B}Hospital's result: $(result_words "$id")${X}"
-        say "   ${DIM}The researcher gets only results pooled from at least 2 hospitals, never one hospital's on its own.${X}"
-        outcome=released; decision="approved by the reviewer" ;;
-      rejected_at_output_approval)
-        stop "Rejected by the hospital reviewer: ${message}" "$state · $phase · $code"
-        stop "Nothing left the hospital"
-        outcome=$code; decision="rejected: ${message}" ;;
-      *)
-        stop "The task ended unexpectedly" "task $id · $state · $phase · $code"
-        outcome="$state/$phase/$code"; decision="$state" ;;
-    esac
+    decide_at hospital-a "$version" 1 && decide_at hospital-b "$version" 1 &&
+      decide_at hospital-c "$version" 2 "The analysis is fine, but this cohort is not part of our agreement" ||
+      { fail "A decision could not be sent"; return; }
   fi
-
-  case "$phase" in released|rejected_by_input_checks|rejected_at_output_approval) show_study "$version" "$phase" ;; esac
-
-  # Checked in the result store itself. A result is stored only when it was released.
-  case $(stored_result "$id") in
-    yes) left="yes (1 file)" ;;
-    no) left="no" ;;
-    *) left="unknown" ;;
-  esac
-  if [ "$left" = unknown ]; then
-    say "   ${R}✗ could not check the result store ($RESULTS_STORE)${X}"
-    FAILURES=$((FAILURES + 1))
-  elif { [ "$outcome" = released ] && [ "$left" = no ]; } || { [ "$outcome" != released ] && [ "$left" != no ]; }; then
-    say "   ${R}✗ result stored: ${left}, but the task ended ${outcome}${X}"
-    FAILURES=$((FAILURES + 1))
-  elif [ "$outcome" != "$expected" ] && [ "$MODE" = unattended ]; then
-    # Live: the reviewer may decide differently; the demo reports what really happened.
-    say "   ${R}✗ expected ${expected}, got ${outcome}${X}"
-    FAILURES=$((FAILURES + 1))
+  if ! problem=$(wait_parts "$version" "$REVIEW_TIMEOUT" "Waiting for the three reviewers…" released rejected_at_output_approval); then
+    fail "Not every hospital decided" "$problem"; return
   fi
-  SUMMARY+=("$n|$title|$decision|$left")
-}
-
-# --- screens ----------------------------------------------------------------------------------------------------------
-PROMISES=("The researcher never sees the patient data."
-          "The hospital checks every request before it runs."
-          "Nothing leaves the hospital unless a hospital reviewer approves exactly what is leaving.")
-
-opening() {
-  clear 2>/dev/null || true
-  heading "Federated analysis with the hospital in control"
-  echo
-  local p
-  for p in "${PROMISES[@]}"; do say "  • $p"; done
-  echo
-  say "${DIM}Four requests follow: one the hospital approves, two its checks stop, one its reviewer rejects.${X}"
-}
-
-summary() {
-  heading "What happened"
-  echo
-  printf '  %-4s %-48s %-28s %s\n' "" "Request" "Hospital decision" "Left the hospital?"
-  printf '  %s\n' "${DIM}──────────────────────────────────────────────────────────────────────────────────────────${X}"
-  local row n title decision left colour
-  for row in "${SUMMARY[@]}"; do
-    IFS='|' read -r n title decision left <<<"$row"
-    case $left in no) colour=$R ;; unknown|\?) colour=$A ;; *) colour=$G ;; esac
-    printf '  %-4s %-48s %-28s %s%s%s\n' "$n" "$title" "$decision" "$colour" "$left" "$X"
+  for h in $DEMO_HOSPITALS; do
+    phase=$(meta "$version" "hospital.$h.phase")
+    [ "$phase" = released ] && ok "$h released its result" || say "${R}■${X} $h refused its result ${DIM}($phase)${X}"
   done
-  echo
-  local p
-  for p in "${PROMISES[@]}"; do ok "$p"; done
-  echo
-  say "${B}Only the result the hospital approved left the hospital.${X}"
+
+  local start=$SECONDS
+  while outcome=$(meta "$version" outcome); [ -z "$outcome" ] || [ "$outcome" = ready_for_aggregation ]; do
+    [ $((SECONDS - start)) -ge "$OUTCOME_TIMEOUT" ] && { fail "The study was not pooled after ${OUTCOME_TIMEOUT}s" "${outcome:-open}"; return; }
+    waiting "Pooling the released results…" "$((SECONDS - start))s"
+    sleep 3
+  done
+  [ "$outcome" = result_ready ] || { fail "The study ended $outcome" "$(meta "$version" outcome_message)"; return; }
+
+  printf '\r\033[K'
+  local pooled
+  pooled=$(curl -sf "$SUBMISSION/api/FederatedTask/GetStudyResult?id=$version" -H "Authorization: Bearer $(daams_token)") ||
+    { fail "The pooled result could not be read"; return; }
+  if python3 - "$pooled" "$EXPECTED_N" "$EXPECTED_MEAN_AGE" "$EXPECTED_BANDS" <<'PY'
+import json, sys
+doc, n, mean, bands = json.loads(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3]), json.loads(sys.argv[4])
+result = doc["result"]
+table = result["tables"][0]
+got = {row: cells[0] for row, cells in zip(table["rows"], table["cells"])}
+print(f"   pooled from {doc['sites']} hospitals: {result['value']['n']} people with type 2 diabetes, mean age {result['value']['mean_age']}")
+print("   by age band: " + "  ".join(f"{band} {'withheld' if count is None else count}" for band, count in got.items()))
+sys.exit(0 if (result["value"]["n"], result["value"]["mean_age"], got) == (n, mean, bands) else 1)
+PY
+  then
+    ok "One pooled result from A and B, the small age band withheld"
+  else
+    fail "The pooled result is not the expected one" "see data/demo/README.md"
+  fi
+
+  local audit
+  audit=$(curl -sf "$SUBMISSION/api/FederatedTask/GetStudyAudit?id=$version" -H "Authorization: Bearer $(token)")
+  if python3 -c '
+import json, sys
+a = json.loads(sys.argv[1])
+c = [h for h in a["hospitals"] if h["tre"] == "hospital-c"][0]
+last = c["phases"][-1]
+sys.exit(0 if last["phase"] == "rejected_at_output_approval" and last.get("error_code") == "rejected_by_reviewer" else 1)' "$audit"
+  then
+    ok "The study's audit records hospital-c's rejection by its reviewer"
+  else
+    fail "The audit does not show hospital-c's rejection"
+  fi
+  [ "$FAILURES" = "$failures_before" ] && SUMMARY+=("main path: pooled from A and B, small band withheld, C's rejection audited")
 }
 
-preflight() {
-  local problem=""
-  curl -sf -o /dev/null "$SUBMISSION/health" 2>/dev/null || curl -s -o /dev/null --max-time 5 "$SUBMISSION" || problem="Submission ($SUBMISSION) is not reachable"
-  [ -z "$problem" ] && { curl -s -o /dev/null --max-time 5 "$EGRESS" || problem="the Egress API ($EGRESS) is not reachable"; }
-  [ -z "$problem" ] && { token >/dev/null 2>&1 || problem="cannot log in as control-admin (Keycloak at http://localhost:8180)"; }
-  [ -z "$problem" ] && { egress_token >/dev/null 2>&1 || problem="cannot log in to the Egress app as reviewer"; }
-  if [ -n "$problem" ]; then
-    printf '%sThe dev stack is not ready: %s.%s\n' "$R" "$problem" "$X" >&2
-    printf 'Start it with: docker compose -f dev/federated/docker-compose.yml up -d --build\n' >&2
-    exit 1
+refusal_r1() {
+  local failures_before=$FAILURES
+  heading "2 · R1: code that tries to send the data out"
+  say "code/open_socket.py opens a network connection. Each hospital scans the code before it reads any data."
+  pause "to submit it"
+
+  local version h view
+  version=$(submit "$HERE/code/open_socket.py") || { fail "The study was not accepted"; return; }
+  ok "Submitted" "version $version"
+  if ! problem=$(wait_parts "$version" "$PICKUP_TIMEOUT" "Each hospital checks the code…" rejected_by_input_checks); then
+    fail "Not every hospital refused it" "$problem"; return
   fi
-  # Reachable but not seeded: name the seed step that has not finished.
-  local seed
-  seed=$(seed_problem)
-  if [ -n "$seed" ]; then
-    printf '%sThe dev stack is not seeded: %s.%s\n' "$R" "${seed%|*}" "$X" >&2
-    printf 'Run: docker compose -f dev/federated/docker-compose.yml up %s\n' "${seed#*|}" >&2
-    exit 1
-  fi
+  for h in $DEMO_HOSPITALS; do
+    view=$(task_json "$(meta "$version" "hospital.$h.task_id")" | python3 -c '
+import json, sys
+m = (json.load(sys.stdin).get("logs") or [{}])[0].get("metadata", {})
+print(m.get("error_code", ""), "·", m.get("error_message", ""))')
+    case $view in
+      "unsafe_code "*) ok "$h refused it before reading any data" "${view#unsafe_code · }" ;;
+      *) fail "$h refused it for another reason" "$view" ;;
+    esac
+  done
+  [ "$FAILURES" = "$failures_before" ] && SUMMARY+=("R1: refused at every hospital's input checks")
 }
 
 # --- run --------------------------------------------------------------------------------------------------------------
-preflight
-opening
-CODE=$(dirname "$0")/code
-CASES=4
-run_case 1 "A safe result leaves the hospital" \
-  "A researcher asks for the average age in the cohort_2024 dataset." released cohort_2024 "$CODE/analysis.py"
-run_case 2 "A request for data the hospital does not hold" \
-  "A researcher asks to count records in a dataset this hospital does not have." dataset_not_found no_such_dataset "$CODE/count_rows.py"
-run_case 3 "Code that tries to reach the network (R1)" \
-  "A researcher sends code that counts records, but first opens a network connection." unsafe_code cohort_2024 "$CODE/open_socket.py"
-run_case 4 "The hospital reviewer says no" \
-  "A researcher asks to count the records in cohort_2024." rejected_by_reviewer cohort_2024 "$CODE/count_rows.py"
-pause "for the summary"
-summary
+if ! problem=$(demo_preflight 2>&1); then
+  echo "${R}The demo hospitals are not ready:${X} $problem" >&2
+  echo "Start them with: docker compose -f dev/federated/docker-compose.yml --profile demo up -d --build" >&2
+  exit 1
+fi
 
+# my-tre's Agent and Egress app are not in the demo; they are stopped while it runs to free memory, and always started again.
+compose stop agent-api egress-api egress-ui >/dev/null 2>&1
+trap 'compose start agent-api egress-api egress-ui >/dev/null 2>&1; rm -rf "$TOKEN_CACHE"' EXIT
+
+heading "Federated SPE demo · three hospitals"
+say "Each hospital keeps its data, runs the researcher's code itself, and decides what leaves."
+main_path
+refusal_r1
+
+heading "Summary"
+for line in "${SUMMARY[@]}"; do say "  ✓ $line"; done
 if [ "$FAILURES" -gt 0 ]; then
-  printf '\n%s%d case(s) did not end as expected.%s\n' "$R" "$FAILURES" "$X"
+  echo "${R}$FAILURES step(s) ended unexpectedly${X}"
   [ "$MODE" = unattended ] && exit 1
 fi
 exit 0

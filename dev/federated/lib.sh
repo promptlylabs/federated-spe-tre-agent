@@ -252,8 +252,12 @@ hospital_problem() {
     || { echo "$h: its dataset was not uploaded (start the stack with --profile demo; see docker compose logs seed-dataset-$h)"; return 1; }
   compose ps --status running --services 2>/dev/null | grep -qx "agent-$h" \
     || { echo "$h: its Agent is not running (docker compose --profile demo up -d agent-$h)"; return 1; }
-  # A poll that Submission answered with 200 (an idle Agent logs nothing else about it).
-  compose logs --no-log-prefix "agent-$h" 2>/dev/null | grep -A3 "GET http://submission-api:8080/v1/tasks" | grep -q " - 200" \
+  # Its latest poll was answered with 200: the first response after its last GET /v1/tasks (an idle Agent logs
+  # nothing else about polling; other requests' lines can come in between).
+  [ "$(compose logs --no-log-prefix "agent-$h" 2>/dev/null | awk '
+      /Sending HTTP request GET http:\/\/submission-api:8080\/v1\/tasks/ { asked = 1; next }
+      asked && /Received HTTP response headers/ { status = $NF; asked = 0 }
+      END { print status }')" = 200 ] \
     || { echo "$h: its Agent has not polled Submission yet (it polls once a minute; see docker compose logs agent-$h)"; return 1; }
   curl -sf "http://localhost:$(egress_api_port "$h")/health" >/dev/null \
     || { echo "$h: its Egress API does not answer on port $(egress_api_port "$h")"; return 1; }
