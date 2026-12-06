@@ -21,6 +21,153 @@ x-keycloak-urls: &kc-dare-control
   SubmissionKeyCloakSettings__Protocol: http
   SubmissionKeyCloakSettings__RequireHttpsMetadata: "false"
 
+# --- The three demo hospitals (profile "demo") ------------------------------------------------------------------------
+# Started only with: docker compose --profile demo up -d --build. Each hospital has its own Agent, RustFS with its own
+# synthetic dataset (data/demo/), Egress app (API, page, database) and reviewer. They share the stack's Keycloak,
+# Postgres server (one database per hospital) and Docker daemon (each Agent labels its runs with its own TRE name).
+x-hospital-agent: &hospital-agent
+  build:
+    context: ../..
+    dockerfile: Agent/Agent.Api/Dockerfile
+  user: root
+  profiles: [demo]
+  volumes:
+    - /var/run/docker.sock:/var/run/docker.sock
+    - signing-public:/signing:ro
+
+x-hospital-agent-env: &hospital-agent-env
+  <<: *kc-dare-control
+  TaskSigning__TrustedKeysPath: /signing/trusted-keys.json
+  ASPNETCORE_ENVIRONMENT: Development
+  ASPNETCORE_URLS: http://+:8080
+  KeycloakDemoMode: "true"
+  Features__SeedDemoData: "false"
+  ApiEndpoints__SubmissionApiUrl: http://submission-api:8080
+  SubmissionKeyCloakSettings__ConfigInputMethod: Upload
+  TreKeyCloakSettings__Authority: http://localhost:8180/realms/tre-test
+  TreKeyCloakSettings__MetadataAddress: http://keycloak:8080/realms/tre-test/.well-known/openid-configuration
+  TreKeyCloakSettings__ValidAudiences: Dare-TRE-API,Dare-TRE-UI
+  DataEgressKeyCloakSettings__Authority: http://localhost:8180/realms/Data-Egress
+  DataEgressKeyCloakSettings__MetadataAddress: http://keycloak:8080/realms/Data-Egress/.well-known/openid-configuration
+  FederatedEgressSettings__BaseUrl: http://keycloak:8080/realms/Data-Egress
+  FederatedEgressSettings__ClientId: tre-agent
+  FederatedEgressSettings__ClientSecret: dev-tre-agent-egress-secret
+  MinioTRESettings__AccessKey: rustfsadmin
+  MinioTRESettings__SecretKey: rustfsadmin123
+  FederatedTaskSettings__ApprovedImages: "federated.local/spms-datalake/federated-runner:${RUNNER_VERSION}"
+  FederatedTaskSettings__MaxRunMinutes: "5"
+  JobSettings__federatedTaskSchedule: "1"
+  JobSettings__syncSchedule: "0"
+  JobSettings__scanSchedule: "0"
+  JobSettings__healthCheckSchedule: "0"
+  JobSettings__bucketCleanupSchedule: "0"
+  HasuraSettings__IsEnabled: "false"
+  RabbitMQ__HostAddress: rabbitmq-not-used
+  Hangfire__Username: admin
+  Hangfire__Password: password
+
+x-hospital-rustfs: &hospital-rustfs
+  image: rustfs/rustfs:1.0.4
+  profiles: [demo]
+  environment:
+    RUSTFS_ADDRESS: ":9000"
+    RUSTFS_CONSOLE_ENABLE: "false"
+    RUSTFS_ACCESS_KEY: rustfsadmin
+    RUSTFS_SECRET_KEY: rustfsadmin123
+
+x-hospital-egress-api: &hospital-egress-api
+  build:
+    context: ../..
+    dockerfile: Egress/Data-Egress-API/Dockerfile
+  profiles: [demo]
+  depends_on:
+    postgres:
+      condition: service_healthy
+    keycloak:
+      condition: service_healthy
+
+x-hospital-egress-api-env: &hospital-egress-api-env
+  ASPNETCORE_ENVIRONMENT: Development
+  ASPNETCORE_URLS: http://+:8080
+  KeycloakDemoMode: "true"
+  DemoMode: "false"
+  DataEgressKeyCloakSettings__Authority: http://localhost:8180/realms/Data-Egress
+  DataEgressKeyCloakSettings__MetadataAddress: http://keycloak:8080/realms/Data-Egress/.well-known/openid-configuration
+  DataEgressKeyCloakSettings__BaseUrl: http://keycloak:8080/realms/Data-Egress
+  DataEgressKeyCloakSettings__Realm: Data-Egress
+  DataEgressKeyCloakSettings__ClientId: Data-Egress-API
+  DataEgressKeyCloakSettings__ClientSecret: dev-data-egress-api-secret
+  DataEgressKeyCloakSettings__ValidAudiences: Data-Egress-API,Data-Egress-UI
+  TreKeyCloakSettings__Authority: http://localhost:8180/realms/tre-test
+  TreKeyCloakSettings__MetadataAddress: http://keycloak:8080/realms/tre-test/.well-known/openid-configuration
+  TreKeyCloakSettings__BaseUrl: http://keycloak:8080/realms/tre-test
+  TreKeyCloakSettings__Realm: tre-test
+  TreKeyCloakSettings__ClientId: Dare-TRE-API
+  TreKeyCloakSettings__ClientSecret: dev-dare-tre-api-secret
+  MinioSettings__AccessKey: rustfsadmin
+  MinioSettings__SecretKey: rustfsadmin123
+  EmailSettings__EmailOverride: reviewer@localhost
+
+x-hospital-egress-ui: &hospital-egress-ui
+  build:
+    context: ../..
+    dockerfile: Egress/Data-Egress-UI/Dockerfile
+  profiles: [demo]
+
+x-hospital-egress-ui-env: &hospital-egress-ui-env
+  ASPNETCORE_ENVIRONMENT: Development
+  ASPNETCORE_URLS: http://+:8080
+  KeycloakDemoMode: "true"
+  DemoMode: "false"
+  DataEgressKeyCloakSettings__Authority: http://localhost:8180/realms/Data-Egress
+  DataEgressKeyCloakSettings__MetadataAddress: http://keycloak:8080/realms/Data-Egress/.well-known/openid-configuration
+  DataEgressKeyCloakSettings__BaseUrl: http://keycloak:8080/realms/Data-Egress
+  DataEgressKeyCloakSettings__AccountManagementURL: http://localhost:8180/realms/Data-Egress/account
+  DataEgressKeyCloakSettings__ClientId: Data-Egress-UI
+  DataEgressKeyCloakSettings__ClientSecret: dev-data-egress-ui-secret
+  DataEgressKeyCloakSettings__Proxy: "false"
+
+x-hospital-seed-dataset: &hospital-seed-dataset
+  image: amazon/aws-cli:2.15.0
+  profiles: [demo]
+  environment: &hospital-seed-dataset-env
+    AWS_ACCESS_KEY_ID: rustfsadmin
+    AWS_SECRET_ACCESS_KEY: rustfsadmin123
+    AWS_DEFAULT_REGION: us-east-1
+  volumes:
+    - ./data/demo:/seed:ro
+  entrypoint: ["/bin/sh", "-c"]
+  command:
+    - |
+      until aws --endpoint-url "http://rustfs-$$HOSPITAL:9000" s3 ls >/dev/null 2>&1; do echo "waiting for RustFS"; sleep 3; done
+      aws --endpoint-url "http://rustfs-$$HOSPITAL:9000" s3 mb s3://federated-datasets 2>/dev/null || true
+      dataset="t2d_$$(echo "$$HOSPITAL" | tr - _)"
+      for file in cohort.csv schema.json; do
+        aws --endpoint-url "http://rustfs-$$HOSPITAL:9000" s3 cp "/seed/$$HOSPITAL/$$file" "s3://federated-datasets/dataset/$$dataset/$$file"
+      done
+  restart: "no"
+
+x-hospital-seed-egress-creds: &hospital-seed-egress-creds
+  image: curlimages/curl:8.10.1
+  profiles: [demo]
+  entrypoint: ["/bin/sh", "-c"]
+  command:
+    - |
+      api="http://egress-api-$$HOSPITAL:8080"
+      until curl -sf "$$api/health" >/dev/null; do echo "waiting for the Egress API"; sleep 3; done
+      token=$$(curl -sf http://keycloak:8080/realms/Data-Egress/protocol/openid-connect/token \
+        -d grant_type=password -d client_id=Data-Egress-API -d client_secret=dev-data-egress-api-secret \
+        -d "username=reviewer-$${HOSPITAL#hospital-}" -d 'password=Reviewer1!' | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+      [ -n "$$token" ] || { echo "no token for reviewer-$${HOSPITAL#hospital-}"; exit 1; }
+      if curl -sf "$$api/api/TreCredentials/CheckCredentialsAreValid" -H "Authorization: Bearer $$token" | grep -qi '"result":true'; then
+        echo "egress-app login already stored"; exit 0
+      fi
+      response=$$(curl -s -X POST "$$api/api/TreCredentials/UpdateCredentials" \
+        -H "Authorization: Bearer $$token" -H 'Content-Type: application/json' \
+        -d '{"userName":"egress-app","passwordEnc":"EgressApp1!","confirmPassword":"EgressApp1!"}')
+      if echo "$$response" | grep -qi '"valid":true'; then echo "egress-app login stored"; else echo "UpdateCredentials failed"; exit 1; fi
+  restart: "no"
+
 services:
   postgres:
     image: postgres:16.4
@@ -434,6 +581,12 @@ services:
                  SELECT 'other-tre','tre-agent-other-tre','Second dev TRE, no Agent','{}',now(),'tre-other-tre'
                  WHERE NOT EXISTS (SELECT 1 FROM \"Tres\" WHERE lower(\"Name\")='other-tre');"
         psql -c "UPDATE \"Tres\" SET \"KeycloakClientId\"='tre-other-tre' WHERE lower(\"Name\")='other-tre' AND (\"KeycloakClientId\" IS NULL OR \"KeycloakClientId\" = '');"
+        # The three demo hospitals (profile "demo"). Registered always: a study that names them only runs with the profile up.
+        for h in hospital-a hospital-b hospital-c; do
+          psql -c "INSERT INTO \"Tres\" (\"Name\",\"AdminUsername\",\"About\",\"FormData\",\"LastHeartBeatReceived\",\"KeycloakClientId\")
+                   SELECT '$$h','tre-agent-$$h','Demo hospital (simulated)','{}',now(),'tre-$$h'
+                   WHERE NOT EXISTS (SELECT 1 FROM \"Tres\" WHERE lower(\"Name\")='$$h');"
+        done
     depends_on:
       submission-api:
         condition: service_started
@@ -499,6 +652,216 @@ services:
         condition: service_started
     restart: "no"
 
+  rustfs-hospital-a:
+    <<: *hospital-rustfs
+    volumes:
+      - rustfs-hospital-a:/data
+
+  agent-hospital-a:
+    <<: *hospital-agent
+    environment:
+      <<: *hospital-agent-env
+      TreName: hospital-a
+      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DARE-TRE-hospital-a;User Id=postgres;Password=postgres;Include Error Detail=true
+      ConnectionStrings__CredentialsConnection: Server=postgres;Port=5432;Database=TRE_Credentials-hospital-a;User Id=postgres;Password=postgres;Include Error Detail=true
+      SubmissionKeyCloakSettings__ClientId: tre-hospital-a
+      SubmissionKeyCloakSettings__ClientSecret: dev-tre-hospital-a-secret
+      SubmissionKeyCloakSettings__Username: tre-hospital-a
+      SubmissionKeyCloakSettings__PasswordEnc: dev-tre-hospital-a-secret
+      ApiEndpoints__EgressApiUrl: http://egress-api-hospital-a:8080
+      MinioTRESettings__Url: http://rustfs-hospital-a:9000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      rustfs-hospital-a:
+        condition: service_started
+      submission-api:
+        condition: service_started
+      vault-setup:
+        condition: service_completed_successfully
+
+  egress-api-hospital-a:
+    <<: *hospital-egress-api
+    environment:
+      <<: *hospital-egress-api-env
+      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DataEgress-hospital-a;User Id=postgres;Password=postgres;Include Error Detail=true
+      TreAPISettings__Address: http://agent-hospital-a:8080
+      DataEgressAPISettings__Address: http://localhost:5284
+      MinioSettings__Url: http://rustfs-hospital-a:9000
+    ports:
+      - "5284:8080"
+
+  egress-ui-hospital-a:
+    <<: *hospital-egress-ui
+    environment:
+      <<: *hospital-egress-ui-env
+      DataEgressKeyCloakSettings__TokenExpiredAddress: http://localhost:5281/Account/LoginAfterTokenExpired
+      DataEgressAPISettings__Address: http://egress-api-hospital-a:8080
+    ports:
+      - "5281:8080"
+    depends_on:
+      egress-api-hospital-a:
+        condition: service_started
+
+  seed-dataset-hospital-a:
+    <<: *hospital-seed-dataset
+    environment:
+      <<: *hospital-seed-dataset-env
+      HOSPITAL: hospital-a
+    depends_on:
+      rustfs-hospital-a:
+        condition: service_started
+
+  seed-egress-creds-hospital-a:
+    <<: *hospital-seed-egress-creds
+    environment:
+      HOSPITAL: hospital-a
+    depends_on:
+      egress-api-hospital-a:
+        condition: service_started
+
+  rustfs-hospital-b:
+    <<: *hospital-rustfs
+    volumes:
+      - rustfs-hospital-b:/data
+
+  agent-hospital-b:
+    <<: *hospital-agent
+    environment:
+      <<: *hospital-agent-env
+      TreName: hospital-b
+      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DARE-TRE-hospital-b;User Id=postgres;Password=postgres;Include Error Detail=true
+      ConnectionStrings__CredentialsConnection: Server=postgres;Port=5432;Database=TRE_Credentials-hospital-b;User Id=postgres;Password=postgres;Include Error Detail=true
+      SubmissionKeyCloakSettings__ClientId: tre-hospital-b
+      SubmissionKeyCloakSettings__ClientSecret: dev-tre-hospital-b-secret
+      SubmissionKeyCloakSettings__Username: tre-hospital-b
+      SubmissionKeyCloakSettings__PasswordEnc: dev-tre-hospital-b-secret
+      ApiEndpoints__EgressApiUrl: http://egress-api-hospital-b:8080
+      MinioTRESettings__Url: http://rustfs-hospital-b:9000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      rustfs-hospital-b:
+        condition: service_started
+      submission-api:
+        condition: service_started
+      vault-setup:
+        condition: service_completed_successfully
+
+  egress-api-hospital-b:
+    <<: *hospital-egress-api
+    environment:
+      <<: *hospital-egress-api-env
+      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DataEgress-hospital-b;User Id=postgres;Password=postgres;Include Error Detail=true
+      TreAPISettings__Address: http://agent-hospital-b:8080
+      DataEgressAPISettings__Address: http://localhost:5285
+      MinioSettings__Url: http://rustfs-hospital-b:9000
+    ports:
+      - "5285:8080"
+
+  egress-ui-hospital-b:
+    <<: *hospital-egress-ui
+    environment:
+      <<: *hospital-egress-ui-env
+      DataEgressKeyCloakSettings__TokenExpiredAddress: http://localhost:5282/Account/LoginAfterTokenExpired
+      DataEgressAPISettings__Address: http://egress-api-hospital-b:8080
+    ports:
+      - "5282:8080"
+    depends_on:
+      egress-api-hospital-b:
+        condition: service_started
+
+  seed-dataset-hospital-b:
+    <<: *hospital-seed-dataset
+    environment:
+      <<: *hospital-seed-dataset-env
+      HOSPITAL: hospital-b
+    depends_on:
+      rustfs-hospital-b:
+        condition: service_started
+
+  seed-egress-creds-hospital-b:
+    <<: *hospital-seed-egress-creds
+    environment:
+      HOSPITAL: hospital-b
+    depends_on:
+      egress-api-hospital-b:
+        condition: service_started
+
+  rustfs-hospital-c:
+    <<: *hospital-rustfs
+    volumes:
+      - rustfs-hospital-c:/data
+
+  agent-hospital-c:
+    <<: *hospital-agent
+    environment:
+      <<: *hospital-agent-env
+      TreName: hospital-c
+      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DARE-TRE-hospital-c;User Id=postgres;Password=postgres;Include Error Detail=true
+      ConnectionStrings__CredentialsConnection: Server=postgres;Port=5432;Database=TRE_Credentials-hospital-c;User Id=postgres;Password=postgres;Include Error Detail=true
+      SubmissionKeyCloakSettings__ClientId: tre-hospital-c
+      SubmissionKeyCloakSettings__ClientSecret: dev-tre-hospital-c-secret
+      SubmissionKeyCloakSettings__Username: tre-hospital-c
+      SubmissionKeyCloakSettings__PasswordEnc: dev-tre-hospital-c-secret
+      ApiEndpoints__EgressApiUrl: http://egress-api-hospital-c:8080
+      MinioTRESettings__Url: http://rustfs-hospital-c:9000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      rustfs-hospital-c:
+        condition: service_started
+      submission-api:
+        condition: service_started
+      vault-setup:
+        condition: service_completed_successfully
+
+  egress-api-hospital-c:
+    <<: *hospital-egress-api
+    environment:
+      <<: *hospital-egress-api-env
+      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DataEgress-hospital-c;User Id=postgres;Password=postgres;Include Error Detail=true
+      TreAPISettings__Address: http://agent-hospital-c:8080
+      DataEgressAPISettings__Address: http://localhost:5286
+      MinioSettings__Url: http://rustfs-hospital-c:9000
+    ports:
+      - "5286:8080"
+
+  egress-ui-hospital-c:
+    <<: *hospital-egress-ui
+    environment:
+      <<: *hospital-egress-ui-env
+      DataEgressKeyCloakSettings__TokenExpiredAddress: http://localhost:5283/Account/LoginAfterTokenExpired
+      DataEgressAPISettings__Address: http://egress-api-hospital-c:8080
+    ports:
+      - "5283:8080"
+    depends_on:
+      egress-api-hospital-c:
+        condition: service_started
+
+  seed-dataset-hospital-c:
+    <<: *hospital-seed-dataset
+    environment:
+      <<: *hospital-seed-dataset-env
+      HOSPITAL: hospital-c
+    depends_on:
+      rustfs-hospital-c:
+        condition: service_started
+
+  seed-egress-creds-hospital-c:
+    <<: *hospital-seed-egress-creds
+    environment:
+      HOSPITAL: hospital-c
+    depends_on:
+      egress-api-hospital-c:
+        condition: service_started
+
 networks:
   default:
     ipam:
@@ -509,6 +872,9 @@ networks:
 
 volumes:
   signing-orchestrator:
+  rustfs-hospital-a:
+  rustfs-hospital-b:
+  rustfs-hospital-c:
   signing-public:
   pgdata:
   rustfsdata:
