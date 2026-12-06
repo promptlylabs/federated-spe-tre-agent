@@ -168,6 +168,7 @@ Notes:
 - **Memory.** With the profile up, the stack needs most of an 8 GB Docker VM. Stop other stacks first; the demo also stops `my-tre`'s Agent and Egress app while it runs, and starts them again at the end.
 - **One login per page.** The three pages differ only by port, and browsers share cookies across ports, so logging in on one page can end the session on another. Open each hospital's page in its own browser profile or private window.
 - **One realm.** The three Egress apps use the same Keycloak realm, so any reviewer can log in to any hospital's page. On a real deployment each hospital has its own.
+- **Start clean the first time.** Keycloak reads its realms only when its container is created, so on a stack started before the profile existed the hospitals' clients and reviewers are missing and their Agents can't log in. `down -v` and `up -d --build` once (or `docker compose up -d --force-recreate keycloak`, then restart the hospitals' Agents).
 
 ## Demo
 
