@@ -39,17 +39,28 @@ def non_utf8_encoding_line(code: str) -> int | None:
     return None
 
 
-def scan(source: bytes, name: str = "analysis.py") -> list[str] | None:
+def installed() -> bool:
+    """Whether Semgrep and the rules are here."""
+    return SEMGREP.is_file() and RULES.is_file()
+
+
+def in_workbench() -> bool:
+    """Whether this is the federated workbench, whose image puts the rules' folder in place."""
+    return RULES.parent.is_dir()
+
+
+def scan(source: bytes) -> list[str] | None:
     """The findings, each "<rule-id> line <n>: <message>", sorted by line; [] when the code is clean; None when
     Semgrep or the rules are not installed here."""
-    if not SEMGREP.is_file() or not RULES.is_file():
+    if not installed():
         return None
     # As the Agent: refused before Semgrep runs, whose result could not be trusted.
     line = non_utf8_encoding_line(source.decode("utf-8", errors="replace"))
     if line is not None:
         return [f"{_ENCODING[0]} line {line}: {_ENCODING[1]}"]
     with tempfile.TemporaryDirectory(prefix="code-scan-") as tmp:
-        code = Path(tmp) / name
+        # Always analysis.py, as the Agent writes it: Semgrep skips a file whose name is not Python's.
+        code = Path(tmp) / "analysis.py"
         code.write_bytes(source)
         env = dict(os.environ, XDG_CONFIG_HOME=os.path.join(tmp, "config"),
                    SEMGREP_SETTINGS_FILE=os.path.join(tmp, "config", "settings.yml"),

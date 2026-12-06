@@ -2,8 +2,16 @@ import hashlib
 
 import pytest
 
+from run_analysis import scan
 from run_analysis.check import MAX_CODE_BYTES, check_code, main
 from run_analysis.errors import AnalysisError
+
+
+@pytest.fixture(autouse=True)
+def clean_scan(monkeypatch):
+    """The scan finds nothing, with or without Semgrep here: test_scan tests the scan itself."""
+    monkeypatch.setattr(scan, "scan", lambda source: [])
+    monkeypatch.setattr(scan, "in_workbench", lambda: False)
 
 GOOD = (
     "def site_analysis(df):\n"

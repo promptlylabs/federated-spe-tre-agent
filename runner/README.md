@@ -290,16 +290,21 @@ image repo (`jupyter-acro-federated/`) on top of `jupyter-acro`:
   Both names are placeholders until SPMS gives theirs; they are set only in
   `src/run_analysis/workbench.py`. When JupyterLab starts, the templates are
   copied into the task folder, and a file already there is never replaced.
-  Without the variables nothing is copied and the commands need their paths.
+  Without the variables nothing is copied, the workbench logs why
+  (`run_analysis: no templates placed: ...`), and the commands need their
+  paths. Hidden folders in the synthetic data's folder (Jupyter's
+  `.ipynb_checkpoints`) are not datasets.
 - **How the tools get there:** `images/sync-workbench.sh <images repo>` copies
   this package, the command wrappers, the library lister, the Agent's default
   scan rules and its pinned Semgrep into the images repo's
   `jupyter-acro-federated/federated/`. `images/check-workbench-copy.sh` (run by
   `runner/test.sh`) fails when the copy at the submodule's tag differs from
-  this repo's, so a change here ships to SPEs only through an images-repo PR,
-  a new SPMS tag and the submodule moved to it. `images/check-workbench.sh
-  <image>` checks a built workbench against the runner: the same libraries
-  (less the notebook parts) and the same result on the example analysis.
+  this repo's, when that tag has no workbench folder, or when the submodule is
+  not checked out at `SPMS_TAG` with no local changes. So a change here ships
+  to SPEs only through an images-repo PR, a new tag and the submodule moved to
+  it. `images/check-workbench.sh <image>` checks a built workbench against the
+  runner: the same libraries (less the notebook parts) and the same
+  `result.json` on the example analysis, every key and its type included.
 
 - `templates/analysis.py` and `templates/notebook_analysis.ipynb` (in
   `src/run_analysis/`): what every SPE starts with. Comments explain the flow
@@ -339,8 +344,10 @@ image repo (`jupyter-acro-federated/`) on top of `jupyter-acro`:
   (`/opt/semgrep` and `/opt/app-root/share/federated/scan-rules.yaml` in the
   workbench): a finding fails the check with the hospital's own words
   (`the hospitals' code scan refuses this code: import-not-allowed line 1:
-  ...`). Where Semgrep isn't installed it prints `no code scan: ...` and goes
-  on. A hospital with its own rules can still refuse more. With
+  ...`). The code is scanned as `analysis.py`, whatever the file is called,
+  as the Agent does. In the workbench, a missing Semgrep or rule file fails
+  the check; elsewhere (a developer's machine) it prints `no code scan: ...`
+  and goes on. A hospital with its own rules can still refuse more. With
   `--dataset`, it runs `site_analysis` on that synthetic dataset with
   `run-analysis`, then, if the code defines `aggregate` at the top level,
   `aggregate` on the result given once and then twice, each within the

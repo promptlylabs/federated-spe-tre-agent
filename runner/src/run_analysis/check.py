@@ -190,11 +190,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         aggregate = check_code(source, path.name)
         # The hospitals' default code scan, before any code runs, worded as a hospital words it.
-        findings = scan.scan(source, path.name)
+        findings = scan.scan(source)
         if findings:
             print("the hospitals' code scan refuses this code: " + "; ".join(findings))
             return 1
         if findings is None:
+            # In the workbench the scan is part of the dry run: without it, code a hospital refuses would pass here.
+            if scan.in_workbench():
+                print("the hospitals' code scan could not run: Semgrep or the scan rules are missing from this workbench")
+                return 1
             print("no code scan: Semgrep or the scan rules are not installed here")
         skipped, several_only = (dry_run(source, dataset, timeout, aggregate) if dataset is not None
                                  else ("no synthetic data", False))

@@ -31,11 +31,13 @@ def test_place_templates_never_overwrites(task_folder):
     assert (task_folder / "analysis.py").read_text() == "mine"
 
 
-def test_place_templates_does_nothing_without_a_usable_folder(tmp_path, monkeypatch):
+def test_place_templates_does_nothing_without_a_usable_folder(tmp_path, monkeypatch, capsys):
     monkeypatch.delenv(workbench.TASK_DIR_VAR, raising=False)
     assert workbench.place_templates() == []
+    assert f"{workbench.TASK_DIR_VAR} is not set" in capsys.readouterr().err
     monkeypatch.setenv(workbench.TASK_DIR_VAR, str(tmp_path / "not-mounted"))
     assert workbench.place_templates() == []
+    assert "not-mounted" in capsys.readouterr().err
     locked = tmp_path / "locked"
     locked.mkdir()
     locked.chmod(0o555)
@@ -82,6 +84,10 @@ def test_load_synthetic(tmp_path, monkeypatch, make_dataset):
     dataset.rename(root / "cohort")
     df = workbench.load_synthetic()
     assert list(df.columns) == ["age", "sex"] and len(df) == 2
+
+    # Jupyter's checkpoints folder is not a second dataset.
+    (root / ".ipynb_checkpoints").mkdir()
+    assert len(workbench.load_synthetic()) == 2
 
     (root / "other").mkdir()
     with pytest.raises(AnalysisError, match="cohort.*other"):

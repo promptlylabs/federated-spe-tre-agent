@@ -6,6 +6,7 @@ named only here.
 
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import pandas
@@ -39,6 +40,10 @@ def place_templates(folder: Path | None = None) -> list[Path]:
     folder = folder if folder is not None else task_dir()
     written: list[Path] = []
     if folder is None or not folder.is_dir():
+        # Logged, so a variable SPMS names differently shows in the workbench's log instead of silently placing nothing.
+        print(f"run_analysis: no templates placed: {TASK_DIR_VAR} is "
+              + (f"{os.environ[TASK_DIR_VAR]!r}, not a folder" if os.environ.get(TASK_DIR_VAR) else "not set"),
+              file=sys.stderr)
         return written
     for name in TEMPLATES:
         target = folder / name
@@ -61,7 +66,8 @@ def load_synthetic(name: str | None = None) -> pandas.DataFrame:
     root = Path(value) if value else None
     if root is None or not root.is_dir():
         raise AnalysisError("dataset_not_found", f"{SYNTHETIC_DIR_VAR} does not name the folder with the synthetic data")
-    names = sorted(p.name for p in root.iterdir() if p.is_dir())
+    # Hidden folders (.ipynb_checkpoints, which Jupyter makes) are not datasets.
+    names = sorted(p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith("."))
     if name is None:
         if not names:
             raise AnalysisError("dataset_not_found", f"no synthetic dataset in {root}")
