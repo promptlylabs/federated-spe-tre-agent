@@ -541,7 +541,7 @@ Example:
 {
   "executors": [
     {
-      "image": "federated.local/spms-datalake/federated-runner:2.0.1",
+      "image": "federated.local/spms-datalake/federated-runner:<RUNNER_VERSION>",
       "command": ["run-analysis", "/code/analysis.py", "/data/cohort_2024", "/outputs/result.json"]
     }
   ],
@@ -1022,7 +1022,7 @@ What a code task may ask for is set in the section `FederatedTaskSettings`:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `ApprovedRunnerImages` | the dev stack's runner image (`FederatedTesProfile.DevRunnerImage`) | The executor images a code task may use. Exact, case-sensitive match. A configured list replaces the default (for example `FederatedTaskSettings__ApprovedRunnerImages__0=<registry>/spms-datalake/federated-runner:<version>`). An empty list, `"ApprovedRunnerImages": []` in an override file, refuses every code task. The default is set in code, not in `appsettings.json`, because configuration lists merge by index and a shipped list could never be shortened. |
+| `ApprovedRunnerImages` | none | The executor images a code task may use. Exact, case-sensitive match. Set it per deployment, for example `FederatedTaskSettings__ApprovedRunnerImages__0=<registry>/spms-datalake/federated-runner:<version>`; the dev stack's Compose file sets it from `RUNNER_VERSION` in `images/versions.env`. Empty refuses every code task, and Submission logs a warning at start. Outside Development it also warns when an image is in the dev registry `federated.local/`, which hospitals cannot pull. |
 | `MaxCpuCores` | `4` | The largest `resources.cpu_cores`. |
 | `MaxRamGb` | `16` | The largest `resources.ram_gb`. |
 | `MaxDiskGb` | `20` | The largest `resources.disk_gb`. |

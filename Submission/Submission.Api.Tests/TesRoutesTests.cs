@@ -36,7 +36,7 @@ public class TesRoutesTests
 
     private static TaskServiceApiController Tes(ApplicationDbContext db, FakeDaamsPermits? permits = null, ClaimsPrincipal? user = null,
         FakeTaskSigner? signer = null) =>
-        new(db, new FederatedTaskSettings(), new AgentPollDispatch(), permits ?? new FakeDaamsPermits(), signer ?? new FakeTaskSigner())
+        new(db, IntakeSettings.Default(), new AgentPollDispatch(), permits ?? new FakeDaamsPermits(), signer ?? new FakeTaskSigner())
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = user ?? Admin() } }
         };
@@ -63,7 +63,7 @@ public class TesRoutesTests
 
     /// <summary>The TES controller as a hospital's Agent calls it: its Keycloak client, as GetAgentTre reads it.</summary>
     private static TaskServiceApiController Hospital(ApplicationDbContext db, string tre) =>
-        new(db, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
+        new(db, IntakeSettings.Default(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
         {
             ControllerContext = new ControllerContext
             {
@@ -235,7 +235,7 @@ public class TesRoutesTests
     public async Task Intake_refuses_a_submitter_without_a_subject_on_any_route()
     {
         using var db = NewDb();
-        var intake = new FederatedStudyIntake(db, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner());
+        var intake = new FederatedStudyIntake(db, IntakeSettings.Default(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner());
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             intake.SubmitAsync(Study("study-1"), Submitter(null), new DefaultHttpContext(), default));
@@ -491,7 +491,7 @@ public class TesRoutesTests
     {
         using var db = NewDb();
         var version = await Submit(db);
-        var human = new TaskServiceApiController(db, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
+        var human = new TaskServiceApiController(db, IntakeSettings.Default(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
         {
             ControllerContext = new ControllerContext
             {

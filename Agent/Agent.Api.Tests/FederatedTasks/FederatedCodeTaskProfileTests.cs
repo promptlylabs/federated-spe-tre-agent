@@ -13,7 +13,7 @@ public class FederatedCodeTaskProfileTests
     private static string Sha(string content) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
 
     private static FederatedIntakeLimits Limits(params string[] images) =>
-        new(images.Length == 0 ? [FederatedTesProfile.DevRunnerImage] : images, 4, 16, 20);
+        new(images.Length == 0 ? [FederatedTesProfile.ExampleRunnerImage] : images, 4, 16, 20);
 
     private static TesTask ValidCodeTask(string code = Code) => new()
     {
@@ -21,7 +21,7 @@ public class FederatedCodeTaskProfileTests
         [
             new TesExecutor
             {
-                Image = FederatedTesProfile.DevRunnerImage,
+                Image = FederatedTesProfile.ExampleRunnerImage,
                 Command = ["run-analysis", "/code/analysis.py", "/data/cohort_2024", "/outputs/result.json"]
             }
         ],

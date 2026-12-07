@@ -1,11 +1,10 @@
-using FiveSafesTes.Core.Models.FederatedTasks;
 using Xunit;
 
 namespace Submission.Api.Tests
 {
     /// <summary>
-    /// images/versions.env is the one place the runner's version and SPMS's tag are set. What can't read it (C#, JSON
-    /// settings, the integration tests, Python) must name the same runner image.
+    /// images/versions.env is the one place the runner's version and SPMS's tag are set. The dev stack reads it through its
+    /// .env copy; Submission and the Agents get the runner image from Compose, and tests that run the image read the file.
     /// </summary>
     public class RunnerImageVersionsTests
     {
@@ -32,13 +31,14 @@ namespace Submission.Api.Tests
             Assert.Equal(Versions(RepoRoot())["SPMS_SAFE_THRESHOLD"], Models.FederatedTaskSettings.DefaultSmallNumberMinimum.ToString());
 
         [Fact]
-        public void The_dev_runner_image_is_flagged_only_outside_Development()
+        public void Runner_image_warnings_name_an_empty_list_and_the_dev_registry_outside_Development()
         {
-            var settings = new Models.FederatedTaskSettings();
-            Assert.Null(settings.DevRunnerImageProblem(isDevelopment: true));
-            Assert.Contains(FederatedTesProfile.DevRunnerImage, settings.DevRunnerImageProblem(isDevelopment: false));
+            Assert.Contains("every code task is refused", new Models.FederatedTaskSettings().RunnerImagesProblem(isDevelopment: true));
+            var dev = new Models.FederatedTaskSettings { ApprovedRunnerImages = ["federated.local/spms-datalake/federated-runner:9.9.9"] };
+            Assert.Null(dev.RunnerImagesProblem(isDevelopment: true));
+            Assert.Contains("federated.local/spms-datalake/federated-runner:9.9.9", dev.RunnerImagesProblem(isDevelopment: false));
             Assert.Null(new Models.FederatedTaskSettings { ApprovedRunnerImages = ["registry.example/federated-runner:2.0.0"] }
-                .DevRunnerImageProblem(isDevelopment: false));
+                .RunnerImagesProblem(isDevelopment: false));
         }
 
         [Fact]
@@ -48,25 +48,6 @@ namespace Submission.Api.Tests
             var root = RepoRoot();
             Assert.Equal(File.ReadAllText(Path.Combine(root, "images", "versions.env")),
                 File.ReadAllText(Path.Combine(root, "dev", "federated", ".env")));
-        }
-
-        [Fact]
-        public void Every_place_that_names_the_dev_runner_image_matches_images_versions_env()
-        {
-            var root = RepoRoot();
-            var versions = Versions(root);
-            var runner = $"federated.local/spms-datalake/federated-runner:{versions["RUNNER_VERSION"]}";
-
-            Assert.Equal(runner, FederatedTesProfile.DevRunnerImage);
-            foreach (var file in new[]
-                     {
-                         "Agent/Agent.Api/appsettings.Development.json", "Agent/Agent.Api/appsettings.Development_Notts.json",
-                         "Tests/Federated.IntegrationTests/Stack.cs", "dev/federated/tes-conformance/proxy.py",
-                         "docs/federated-tasks.md", "Submission/Submission.Api.Tests/FederatedTaskModelValidationTests.cs"
-                     })
-            {
-                Assert.True(File.ReadAllText(Path.Combine(root, file)).Contains($"\"{runner}\""), $"{file} does not name {runner}");
-            }
         }
     }
 }

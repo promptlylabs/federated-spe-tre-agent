@@ -1,4 +1,3 @@
-using FiveSafesTes.Core.Models.FederatedTasks;
 using System.Net;
 using Agent.Api.Models;
 using Docker.DotNet;
@@ -12,7 +11,7 @@ namespace Agent.Api.Tests;
 /// </summary>
 public sealed class DockerFactAttribute : FactAttribute
 {
-    public const string RunnerImage = FederatedTesProfile.DevRunnerImage;
+    public static readonly string RunnerImage = DevRunnerImage.Name;
 
     private static readonly Lazy<string?> SkipReason = new(Check);
 

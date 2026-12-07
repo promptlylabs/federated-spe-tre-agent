@@ -274,6 +274,8 @@ services:
       FederatedTaskSettings__StudySweepSeconds: "15"
       # A ready study that the aggregator hasn't pooled in 10 minutes fails with aggregation_timeout (an admin can retry).
       FederatedTaskSettings__AggregationTimeoutMinutes: "10"
+      # Code tasks may use only this runner image (RUNNER_VERSION from .env, a copy of images/versions.env).
+      FederatedTaskSettings__ApprovedRunnerImages__0: "federated.local/spms-datalake/federated-runner:${RUNNER_VERSION}"
       # Intake checks each study's data permit with DAAMS; here the fake below stands in for it.
       DaamsSettings__BaseUrl: http://fake-daams:8080/api
       DaamsSettings__ApiKey: dev-daams-key

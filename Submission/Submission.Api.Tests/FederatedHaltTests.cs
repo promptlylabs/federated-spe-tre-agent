@@ -39,7 +39,7 @@ public class FederatedHaltTests
         Caller(new Claim("sub", "admin-sub"), new Claim("preferred_username", "control-admin"), new Claim(ClaimTypes.Role, "dare-control-admin"));
 
     private FederatedTaskController Studies(ClaimsPrincipal user) =>
-        new(_db, new FakeResultStore(), new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
+        new(_db, new FakeResultStore(), IntakeSettings.Default(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = user } }
         };
@@ -48,7 +48,7 @@ public class FederatedHaltTests
     {
         var task = FederatedTesProfile.BuildCodeTask("cohort_2024", Code, $"study-{Guid.NewGuid():N}", "tre-a|tre-b");
         FakeDaamsPermits.WithPermit(task);
-        var tes = new TaskServiceApiController(_db, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
+        var tes = new TaskServiceApiController(_db, IntakeSettings.Default(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = user ?? Daams() } }
         };

@@ -73,10 +73,10 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         public const string RunAnalysisCommand = "run-analysis";
 
         /// <summary>
-        /// The runner image's name on the dev stack, as images/build.sh and runner/test.sh name it with the default registry.
-        /// A deployment names it with its own registry in its settings.
+        /// A runner image name for building example tasks. The real version is RUNNER_VERSION in images/versions.env; each
+        /// deployment approves its own image in its settings.
         /// </summary>
-        public const string DevRunnerImage = "federated.local/spms-datalake/federated-runner:2.0.1";
+        public const string ExampleRunnerImage = "federated.local/spms-datalake/federated-runner:example";
         public const string CodePath = "/code/analysis.py";
         public const string DataPathPrefix = "/data/";
         /// <summary>The folder that holds every dataset: what the command names when each hospital has its own.</summary>
@@ -335,7 +335,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// dataset, the result output and the fed.* tags with the code's SHA-256.
         /// </summary>
         public static TesTask BuildCodeTask(string dataset, string code, string studyId, string treName,
-            string image = DevRunnerImage)
+            string image = ExampleRunnerImage)
         {
             var dataPath = DataPathPrefix + dataset;
             return new TesTask
@@ -361,7 +361,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// one dataset input per hospital, named by the hospital, and the command naming <see cref="DataRoot"/>.
         /// </summary>
         public static TesTask BuildPerHospitalCodeTask(string code, string studyId, IReadOnlyList<(string Site, string Dataset)> datasets,
-            string image = DevRunnerImage)
+            string image = ExampleRunnerImage)
         {
             var task = BuildCodeTask(datasets[0].Dataset, code, studyId, string.Join('|', datasets.Select(d => d.Site)), image);
             task.Executors![0].Command = [RunAnalysisCommand, CodePath, DataRoot, ResultPath];

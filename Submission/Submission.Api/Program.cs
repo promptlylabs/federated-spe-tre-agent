@@ -115,10 +115,10 @@ if (federatedTaskSettingsProblems.Count > 0 && !Microsoft.EntityFrameworkCore.EF
     throw new InvalidOperationException("Federated task settings are wrong: " + string.Join("; ", federatedTaskSettingsProblems));
 }
 builder.Services.AddSingleton(federatedTaskSettings);
-if (federatedTaskSettings.DevRunnerImageProblem(environment.IsDevelopment()) is { } devRunnerImageProblem
+if (federatedTaskSettings.RunnerImagesProblem(environment.IsDevelopment()) is { } runnerImagesProblem
     && !Microsoft.EntityFrameworkCore.EF.IsDesignTime)
 {
-    Log.Warning("{Problem}", devRunnerImageProblem);
+    Log.Warning("{Problem}", runnerImagesProblem);
 }
 if (federatedTaskSettings.SmallNumberMinimum < 1 && !Microsoft.EntityFrameworkCore.EF.IsDesignTime)
 {
