@@ -691,7 +691,7 @@ namespace Submission.Api.Tests
         public async Task Enqueue_code_task_with_unapproved_image_is_rejected_and_not_stored()
         {
             using var db = NewDb();
-            var settings = new FederatedTaskSettings { ApprovedRunnerImages = ["federated.local/spms-datalake/federated-runner:2.0.1"] };
+            var settings = new FederatedTaskSettings { ApprovedRunnerImages = ["federated.local/spms-datalake/federated-runner:0.0.0"] };
 
             var result = await ControllerFor(db, "dare-admin", settings: settings).Enqueue(CodeTask());
 

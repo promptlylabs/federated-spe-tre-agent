@@ -155,7 +155,7 @@ public class FederatedCodeTaskProfileTests
     public void Refusals_DAAMS_can_expect_have_their_own_code(string what, string code, string message)
     {
         var task = what == "size" ? ValidCodeTask(new string('a', 262145)) : ValidCodeTask();
-        if (what == "image") task.Executors[0].Image = "federated.local/spms-datalake/federated-runner:2.0.1";
+        if (what == "image") task.Executors[0].Image = "federated.local/spms-datalake/federated-runner:0.0.0";
         if (what == "hash") task.Tags!["fed.code_sha256"] = Sha("print(1)\n");
 
         var result = FederatedTesProfile.Parse(task, Limits());

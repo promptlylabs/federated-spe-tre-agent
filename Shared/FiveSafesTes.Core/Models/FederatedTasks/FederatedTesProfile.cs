@@ -76,7 +76,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// The runner image's name on the dev stack, as images/build.sh and runner/test.sh name it with the default registry.
         /// A deployment names it with its own registry in its settings.
         /// </summary>
-        public const string DevRunnerImage = "federated.local/spms-datalake/federated-runner:2.0.0";
+        public const string DevRunnerImage = "federated.local/spms-datalake/federated-runner:2.0.1";
         public const string CodePath = "/code/analysis.py";
         public const string DataPathPrefix = "/data/";
         /// <summary>The folder that holds every dataset: what the command names when each hospital has its own.</summary>
