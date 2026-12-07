@@ -40,6 +40,8 @@ cached_login() {
 # The orchestrator's admin login (dare-control-admin), and DAAMS's client and the permit its studies name.
 ADMIN_CLIENT_SECRET=dev-dare-control-api-secret ADMIN_USER=control-admin ADMIN_PASSWORD='ControlAdmin1!'
 DAAMS_CLIENT_SECRET=dev-daams-secret DAAMS_PERMIT_ID=PERMIT-DEV-ACTIVE
+# The runner image studies name: the dev stack's build. A deployment names the image its sites approve.
+RUNNER_IMAGE=federated.local/spms-datalake/federated-runner:$RUNNER_VERSION
 token() { cached_login submission "$KEYCLOAK" Dare-Control-API "$ADMIN_CLIENT_SECRET" "$ADMIN_USER" "$ADMIN_PASSWORD"; }
 
 # Prints the TES body of a code task: the Python file inline, fed.code_sha256 the SHA-256 of its bytes.

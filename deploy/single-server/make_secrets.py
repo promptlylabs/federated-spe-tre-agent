@@ -6,6 +6,7 @@ new names and values once, for 1Password; nothing else is printed or logged. DAA
 robot account (from SRE) get empty lines to fill in by hand.
 """
 import argparse
+import base64
 import os
 import secrets
 import string
@@ -13,9 +14,15 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fed.hospitals import read_hospitals  # noqa: E402
-from fed.secret_names import BY_HAND, secret_names  # noqa: E402
+from fed.secret_names import BY_HAND, is_encryption_key, secret_names  # noqa: E402
 
 ALPHABET = string.ascii_letters + string.digits  # unquoted in connection strings and Keycloak files
+
+
+def generate(name):
+    if is_encryption_key(name):
+        return base64.b64encode(secrets.token_bytes(32)).decode()
+    return "".join(secrets.choice(ALPHABET) for _ in range(40))
 
 
 def main():
@@ -29,8 +36,7 @@ def main():
     existing = open(path).read() if os.path.exists(path) else ""
     have = {line.split("=", 1)[0] for line in existing.splitlines() if "=" in line}
 
-    new = [(name, "".join(secrets.choice(ALPHABET) for _ in range(40)))
-           for name in secret_names(read_hospitals(args.hospitals)) if name not in have]
+    new = [(name, generate(name)) for name in secret_names(read_hospitals(args.hospitals)) if name not in have]
     for name in BY_HAND:
         if name not in have:
             new.append((name, ""))

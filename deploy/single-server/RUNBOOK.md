@@ -58,10 +58,12 @@ The server has no access to GitHub. The code is copied to it from a checkout on 
 
 1. In your checkout, check out the commit to deploy. Run `git status` and make sure that there are no local changes.
 2. If the server builds the runner (`RUNNER_IMAGE` is empty), run `git submodule update --init` too.
-3. Copy the checkout. The `--delete` option removes files that are gone from the commit:
+3. Copy the checkout. The `--delete` option removes files that are gone from the commit. The options do not keep your
+   machine's file owner, so the files belong to root on the server (git refuses a repo owned by another user). Only
+   the .NET build output (`<folder>/<project>/bin` and `obj`) is left out; `runner/bin` is needed:
 
    ```sh
-   rsync -az --delete --exclude .worktrees --exclude .superpowers --exclude '**/bin' --exclude '**/obj' \
+   rsync -rlptz --delete --exclude .worktrees --exclude .superpowers --exclude '/*/*/bin/' --exclude '/*/*/obj/' \
      ./ root@<server>:/opt/federated/src/federated-spe-tre-agent/
    ```
 

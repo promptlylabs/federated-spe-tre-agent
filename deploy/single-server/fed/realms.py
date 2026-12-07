@@ -4,7 +4,8 @@ stay as the dev stack tests them. Only the deployed clients and users are kept; 
 Dare-Control: Dare-Control-API, federated-aggregator, daams, and tre-<name> per hospital (DAAMS and the Agents log in here).
 <name>-egress: from Data-Egress, the hospital's reviewer reviewer-<name> and the Agent's client tre-agent.
 <name>-tre: from tre-test, the Egress app's login egress-app back to the Agent (client Dare-TRE-API).
-Hospital realms use the tailnet frontend URL, where reviewers log in; Dare-Control uses the public auth hostname (KC_HOSTNAME).
+Keycloak's own URL (KC_HOSTNAME) is the tailnet one: the admin console and the hospital realms, where reviewers log in.
+Dare-Control's frontend URL is the public auth hostname, so the tokens DAAMS and the Agents get carry that issuer.
 """
 import copy
 import json
@@ -46,7 +47,7 @@ def _rename(realm, name, frontend_url=None):
         realm.setdefault("attributes", {})["frontendUrl"] = frontend_url
 
 
-def _dare_control(hospitals, secrets, dev_dir):
+def _dare_control(hospitals, site, secrets, dev_dir):
     realm = _load(dev_dir, "Dare-Control")
     template_client = copy.deepcopy(_client(realm, f"tre-{DEV_HOSPITAL}"))
     template_user = copy.deepcopy(_user(realm, f"service-account-tre-{DEV_HOSPITAL}"))
@@ -68,7 +69,7 @@ def _dare_control(hospitals, secrets, dev_dir):
         user["username"] = f"service-account-tre-{h.name}"
         user["serviceAccountClientId"] = f"tre-{h.name}"
         realm["users"].append(user)
-    _rename(realm, "Dare-Control")
+    _rename(realm, "Dare-Control", f"https://{site['PUBLIC_AUTH_HOST']}")  # KC_HOSTNAME is the tailnet URL
     return realm
 
 
@@ -105,7 +106,7 @@ def _tre(h, secrets, dev_dir, frontend):
 
 def render_realms(hospitals, site, secrets, dev_realm_dir) -> dict[str, dict]:
     frontend = f"https://{site['TAILNET_HOST']}:{KEYCLOAK_PORT}"
-    realms = {"Dare-Control-realm.json": _dare_control(hospitals, secrets, dev_realm_dir)}
+    realms = {"Dare-Control-realm.json": _dare_control(hospitals, site, secrets, dev_realm_dir)}
     for h in hospitals:
         realms[f"{h.name}-egress-realm.json"] = _egress(h, site, secrets, dev_realm_dir, frontend)
         realms[f"{h.name}-tre-realm.json"] = _tre(h, secrets, dev_realm_dir, frontend)

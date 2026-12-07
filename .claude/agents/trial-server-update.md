@@ -47,7 +47,7 @@ first.
    hospital prints new secrets and needs Keycloak steps, so Rita does it herself (RUNBOOK.md, "Add a hospital").
 5. Copy the code, `.git` included, so `git log` works on the server and install.sh records the commit:
    ```sh
-   rsync -az --delete --exclude .worktrees --exclude .superpowers --exclude '**/bin' --exclude '**/obj' \
+   rsync -rlptz --delete --exclude .worktrees --exclude .superpowers --exclude '/*/*/bin/' --exclude '/*/*/obj/' \
      <scratch>/deploy-<short id>/ <server>:/opt/federated/src/federated-spe-tre-agent/
    ```
 6. Run the install on the server, with its output in a log on the server and only its tail shown to you:

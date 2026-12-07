@@ -95,7 +95,9 @@ def _orchestrator(hospitals, site):
             "environment": {
                 "KC_DB": "postgres", "KC_DB_URL": "jdbc:postgresql://postgres-orchestrator:5432/keycloak", "KC_DB_USERNAME": "postgres",
                 "KC_DB_PASSWORD": "${PG_ORCHESTRATOR_PASSWORD}", "KC_BOOTSTRAP_ADMIN_USERNAME": "admin",
-                "KC_BOOTSTRAP_ADMIN_PASSWORD": "${KEYCLOAK_ADMIN_PASSWORD}", "KC_HOSTNAME": f"https://{site['PUBLIC_AUTH_HOST']}",
+                "KC_BOOTSTRAP_ADMIN_PASSWORD": "${KEYCLOAK_ADMIN_PASSWORD}",
+                # The tailnet URL (admin console, hospital realms); Dare-Control's realm sets the public auth host.
+                "KC_HOSTNAME": _kc(site),
                 "KC_HOSTNAME_BACKCHANNEL_DYNAMIC": "true", "KC_HTTP_ENABLED": "true", "KC_PROXY_HEADERS": "xforwarded",
                 "KC_HEALTH_ENABLED": "true"},
             "volumes": ["./realms:/opt/keycloak/data/import:ro"],
@@ -103,7 +105,7 @@ def _orchestrator(hospitals, site):
             "depends_on": {"postgres-orchestrator": {"condition": "service_healthy"}},
             "healthcheck": {"test": ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"],
                             "interval": "5s", "retries": 60}},
-        "vault": {"image": "hashicorp/vault:1.17.6", "restart": "unless-stopped", "command": ["server", "-config=/vault/config/vault.hcl"],
+        "vault": {"image": "hashicorp/vault:1.17.6", "restart": "unless-stopped", "command": ["server"],  # the entrypoint adds -config=/vault/config
                   "cap_add": ["IPC_LOCK"], "volumes": ["vault-data:/vault/file", "./vault:/vault/config:ro"],
                   "networks": {"orchestrator": {}}},
         "rustfs-orchestrator": _rustfs("RUSTFS_ORCHESTRATOR", "rustfs-orchestrator", "orchestrator"),
@@ -136,6 +138,7 @@ def _orchestrator(hospitals, site):
                 "ApiEndpoints__SubmissionApiUrl": "http://submission-api:8080",
                 "TreKeyCloakSettings__Authority": f"https://{site['PUBLIC_AUTH_HOST']}/realms/Dare-Control",
                 "TreKeyCloakSettings__MetadataAddress": "http://keycloak:8080/realms/Dare-Control/.well-known/openid-configuration",
+                "EncryptionSettings__Key": "${AGGREGATOR_ENCRYPTION_KEY}",
                 "FederatedTaskSettings__Role": "Aggregator", "FederatedTaskSettings__ApprovedImages": runner,
                 "JobSettings__federatedTaskSchedule": "1"},
             "networks": {"orchestrator": {}},
@@ -146,7 +149,7 @@ def _orchestrator(hospitals, site):
             "image": "caddy:2.8.4", "restart": "unless-stopped",
             "ports": ["80:80", "443:443"] + [f"${{TAILSCALE_IP}}:{p}:{p}" for p in _tailnet_ports(hospitals)],
             "volumes": ["/opt/federated/caddy/data:/data", "/opt/federated/caddy/config:/config", "./Caddyfile:/etc/caddy/Caddyfile:ro",
-                        "/var/run/tailscale/tailscaled.sock:/var/run/tailscale/tailscaled.sock"],
+                        "/var/run/tailscale:/var/run/tailscale"],
             "networks": {"orchestrator": {}, **hosp_networks},
             "depends_on": {"submission-api": {"condition": "service_started"}, "keycloak": {"condition": "service_started"}}},
         # Build-only: the runner chain from the submodule, onto the host's Docker daemon, where the Agents start runs.
@@ -202,7 +205,7 @@ def _hospital(h, site):
             "volumes": ["/var/run/docker.sock:/var/run/docker.sock", "signing-public:/signing:ro"],
             "environment": {
                 **APP, **NO_JOBS, **_agent_login(f"tre-{n}", f"TRE_{k}_SECRET"), "TreName": n,
-                "TaskSigning__TrustedKeysPath": "/signing/trusted-keys.json",
+                "TaskSigning__TrustedKeysPath": "/signing/trusted-keys.json", "EncryptionSettings__Key": f"${{AGENT_{k}_ENCRYPTION_KEY}}",
                 "ConnectionStrings__DefaultConnection": _pg(pg, "DARE-TRE", f"PG_{k}_PASSWORD"),
                 "ConnectionStrings__CredentialsConnection": _pg(pg, "TRE_Credentials", f"PG_{k}_PASSWORD"),
                 "ApiEndpoints__SubmissionApiUrl": "http://submission-api:8080",
@@ -220,6 +223,7 @@ def _hospital(h, site):
             "build": _build(site, "Egress/Data-Egress-API/Dockerfile"), "restart": "unless-stopped",
             "environment": {
                 **APP, "ConnectionStrings__DefaultConnection": _pg(pg, "DataEgress", f"PG_{k}_PASSWORD"), **egress_kc,
+                "EncryptionSettings__Key": f"${{EGRESS_{k}_ENCRYPTION_KEY}}",
                 "DataEgressKeyCloakSettings__Realm": f"{n}-egress", "DataEgressKeyCloakSettings__ClientId": "Data-Egress-API",
                 "DataEgressKeyCloakSettings__ClientSecret": f"${{EGRESS_API_{k}_SECRET}}",
                 "DataEgressKeyCloakSettings__ValidAudiences": "Data-Egress-API,Data-Egress-UI",

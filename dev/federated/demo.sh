@@ -59,15 +59,15 @@ study_body() {
   local path=$1 h pairs=()
   shift
   for h in "$@"; do pairs+=("$h=$(dataset_of "$h")"); done
-  python3 - "$RUNNER_VERSION" "$DAAMS_PERMIT_ID" "$path" "${pairs[@]}" <<'PY'
+  python3 - "$RUNNER_IMAGE" "$DAAMS_PERMIT_ID" "$path" "${pairs[@]}" <<'PY'
 import hashlib, json, sys, uuid
-version, permit, path = sys.argv[1:4]
+image, permit, path = sys.argv[1:4]
 datasets = [pair.split("=", 1) for pair in sys.argv[4:]]
 hospitals = [h for h, _ in datasets]
 raw = open(path, "rb").read()
 print(json.dumps({
     "name": "Type 2 diabetes by age band",
-    "executors": [{"image": f"federated.local/spms-datalake/federated-runner:{version}",
+    "executors": [{"image": image,
                    "command": ["run-analysis", "/code/analysis.py", "/data", "/outputs/result.json"]}],
     "inputs": [{"path": "/code/analysis.py", "type": "FILE", "content": raw.decode("utf-8")}]
               + [{"name": h, "url": f"dataset://{d}", "path": f"/data/{d}", "type": "DIRECTORY"} for h, d in datasets],

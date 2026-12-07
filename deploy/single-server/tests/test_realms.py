@@ -35,6 +35,7 @@ class RealmTests(unittest.TestCase):
                          set(users(realm)))
         self.assertEqual(["dare-federated-submitter"], users(realm)["service-account-daams"]["realmRoles"])
         self.assertEqual(self.secrets["TRE_HOSPITAL_B_SECRET"], clients(realm)["tre-hospital-b"]["secret"])
+        self.assertEqual(f"https://{SITE['PUBLIC_AUTH_HOST']}", realm["attributes"]["frontendUrl"])
 
     def test_each_hospital_has_its_own_reviewer_realm(self):
         a, b = self.realms["hospital-a-egress-realm.json"], self.realms["hospital-b-egress-realm.json"]

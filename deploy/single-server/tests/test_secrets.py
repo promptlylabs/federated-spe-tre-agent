@@ -1,3 +1,4 @@
+import base64
 import os
 import re
 import subprocess
@@ -56,11 +57,15 @@ class SecretsTests(unittest.TestCase):
 
         self.assertEqual(0o600, os.stat(path).st_mode & 0o777)
         names = [line.split("=", 1)[0] for line in lines(path)]
-        self.assertTrue({"DAAMS_API_KEY", "HARBOR_ROBOT_NAME", "HARBOR_ROBOT_SECRET"} <= set(names))
+        self.assertTrue({"DAAMS_API_KEY", "HARBOR_ROBOT_NAME", "HARBOR_ROBOT_SECRET", "AGGREGATOR_ENCRYPTION_KEY",
+                         "AGENT_HOSPITAL_A_ENCRYPTION_KEY", "EGRESS_HOSPITAL_A_ENCRYPTION_KEY"} <= set(names))
         for line in lines(path):
             name, value = line.split("=", 1)
             if name in ("DAAMS_API_KEY", "HARBOR_ROBOT_NAME", "HARBOR_ROBOT_SECRET"):
                 self.assertEqual("", value, name)  # given by DAAMS and SRE, entered by hand
+                continue
+            if name.endswith("_ENCRYPTION_KEY"):
+                self.assertEqual(32, len(base64.b64decode(value, validate=True)), name)  # AES-256, as the apps require
                 continue
             self.assertRegex(value, r"^[A-Za-z0-9]{32,}$", name)
             self.assertFalse(value.startswith("dev-"), name)

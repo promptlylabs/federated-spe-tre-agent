@@ -70,6 +70,30 @@ class ComposeTests(unittest.TestCase):
         for name in ("aggregator", "agent-hospital-a", "agent-hospital-b"):
             self.assertEqual(image, services[name]["environment"]["FederatedTaskSettings__ApprovedImages"], name)
 
+    def test_vault_reads_its_config_once(self):
+        # The image's entrypoint adds -config=/vault/config itself; a second -config loads vault.hcl twice and the
+        # listener fails with "address already in use".
+        self.assertEqual(["server"], self.services["vault"]["command"])
+        self.assertIn("./vault:/vault/config:ro", self.services["vault"]["volumes"])
+
+    def test_every_agent_and_egress_api_has_its_own_encryption_key(self):
+        keys = {name: s["environment"].get("EncryptionSettings__Key") for name, s in self.services.items()
+                if isinstance(s.get("build"), dict) and s["build"].get("dockerfile") in ("Agent/Agent.Api/Dockerfile", "Egress/Data-Egress-API/Dockerfile")}
+        self.assertEqual({"aggregator", "agent-hospital-a", "agent-hospital-b", "egress-api-hospital-a", "egress-api-hospital-b"},
+                         set(keys))
+        self.assertEqual("${AGGREGATOR_ENCRYPTION_KEY}", keys["aggregator"])
+        self.assertEqual("${AGENT_HOSPITAL_A_ENCRYPTION_KEY}", keys["agent-hospital-a"])
+        self.assertEqual("${EGRESS_HOSPITAL_B_ENCRYPTION_KEY}", keys["egress-api-hospital-b"])
+
+    def test_keycloak_lives_on_the_tailnet_and_dare_control_on_the_public_host(self):
+        # The admin console and the hospital realms are on the tailnet; only Dare-Control has the public frontend URL
+        # (set in its realm), so the console never redirects to the public host, which answers it with 404.
+        self.assertEqual(f"https://{TS}:8440", self.services["keycloak"]["environment"]["KC_HOSTNAME"])
+
+    def test_caddy_mounts_the_tailscale_socket_folder(self):
+        # A file mount keeps tailscaled's old socket after it restarts; the folder follows the new one.
+        self.assertIn("/var/run/tailscale:/var/run/tailscale", self.services["caddy"]["volumes"])
+
 
 if __name__ == "__main__":
     unittest.main()

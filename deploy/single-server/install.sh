@@ -10,6 +10,22 @@ repo=$(cd "$here/../.." && pwd)
 [ "$(id -u)" = 0 ] || { echo "Run install.sh as root." >&2; exit 1; }
 [ -f /opt/federated/site.env ] || { echo "Write /opt/federated/site.env first (see $here/site.env.example)." >&2; exit 1; }
 
+# After a reboot, Docker must not start Caddy before the Tailscale IP exists: Caddy's tailnet ports are bound to it, and a
+# container whose bind fails at boot is not retried. So Docker waits for Tailscale (up to a minute), and the kernel lets
+# Caddy bind that address even if it is still missing, so the public sites start in any case.
+mkdir -p /etc/systemd/system/docker.service.d
+cat > /etc/systemd/system/docker.service.d/10-after-tailscale.conf <<'UNIT'
+[Unit]
+After=tailscaled.service
+Wants=tailscaled.service
+
+[Service]
+ExecStartPre=/bin/sh -c 'for i in $(seq 60); do tailscale ip -4 >/dev/null 2>&1 && exit 0; sleep 1; done; exit 0'
+UNIT
+echo 'net.ipv4.ip_nonlocal_bind = 1' > /etc/sysctl.d/90-federated.conf
+sysctl -q -p /etc/sysctl.d/90-federated.conf
+systemctl daemon-reload
+
 python3 "$here/make_secrets.py" --hospitals "$here/hospitals.txt" --secrets-dir /opt/federated/secrets
 python3 "$here/render.py" --site /opt/federated/site.env --hospitals "$here/hospitals.txt" \
   --secrets /opt/federated/secrets/secrets.env --out /opt/federated/run >/dev/null
