@@ -74,7 +74,9 @@ The server has no access to GitHub. The code is copied to it from a checkout on 
 
 1. Run `deploy/single-server/init-vault.sh`. It shows three unseal keys and a root token, once.
 2. Store all four in 1Password. They are never written on the server.
-3. Give two of the unseal keys when it asks. Then give the root token.
+3. Give two of the unseal keys when it asks. Then give the root token (it starts with `hvs.`).
+   If the signing step fails, fix the cause and run `deploy/single-server/setup-signing.sh`: it asks for the root token
+   again. `init-vault.sh` itself runs only once.
 4. Make sure that `fed.sh logs agent-hospital-a` shows the trusted key `task-signing:1`.
 
 ## Restart after a reboot
@@ -112,17 +114,8 @@ realms do not change. But Dare-Control already exists, so the new hospital's cli
    ```
 
    Give the token on standard input, then press Ctrl-D.
-2. Write the new public keys for the Agents. The file keeps the old versions, so studies signed before the rotation
-   still verify:
-
-   ```sh
-   VAULT_TOKEN=<root token> docker run --rm --network federated_orchestrator -e VAULT_ADDR=http://vault:8200 -e VAULT_TOKEN \
-     -e ORCHESTRATOR_CIDR=172.31.240.10/32 -v "$PWD/dev/federated/vault:/vault:ro" \
-     -v federated_signing-orchestrator:/orchestrator -v federated_signing-public:/public \
-     python:3.12.7-alpine3.20 python3 /vault/setup.py
-   ```
-
-3. Restart Submission and every Agent: `fed.sh restart submission-api agent-hospital-a agent-hospital-b agent-hospital-c`.
+2. Run `deploy/single-server/setup-signing.sh` and give the root token. It writes the public keys of every key version
+   for the Agents, so studies signed before the rotation still verify, and restarts Submission and the Agents.
 
 ## Narrow 443 to SPMS's range
 
