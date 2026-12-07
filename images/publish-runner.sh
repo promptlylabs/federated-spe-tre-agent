@@ -9,7 +9,7 @@ set -eu
 cd "$(dirname "$0")/.."
 . images/versions.env
 
-target=${1:-registry.promptly.health/promptly/federated-spe/federated-runner}:$RUNNER_VERSION
+target=${1:-registry.promptly.health/promptly/federated-runner}:$RUNNER_VERSION
 local_image=federated.local/spms-datalake/federated-runner:$RUNNER_VERSION
 
 docker image inspect "$local_image" >/dev/null 2>&1 \
