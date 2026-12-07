@@ -23,7 +23,7 @@ The files on the server:
 
 | Path | What |
 |---|---|
-| `/opt/federated/src/federated-spe-tre-agent` | This repo, at the deployed commit, with the submodule at `SPMS_TAG` |
+| `/opt/federated/src/federated-spe-tre-agent` | A copy of this repo (with `.git`), at the deployed commit |
 | `/opt/federated/site.env` | Hostnames, Tailscale name and IP, DAAMS's URL (no secrets) |
 | `/opt/federated/secrets/secrets.env` | Every secret (mode 600) |
 | `/opt/federated/run/` | The files that `render.py` writes: `compose.json`, `Caddyfile`, `realms/`, `vault/` |
@@ -35,38 +35,34 @@ In the commands below, `fed.sh` is `/opt/federated/src/federated-spe-tre-agent/d
 
 ## Install from a clean server
 
-1. Install Docker (with the Compose plugin), git, python3 and Tailscale. Connect the server to the tailnet.
+1. Install Docker (with the Compose plugin), git, python3, rsync and Tailscale. Connect the server to the tailnet.
 2. In the Hetzner firewall, open 80 and 443. Open 22 only from your address, and only for the setup.
-3. Give the server read access to the two repos (next section). Then clone them:
-
-   ```sh
-   git clone git@github.com:promptlylabs/federated-spe-tre-agent.git /opt/federated/src/federated-spe-tre-agent
-   cd /opt/federated/src/federated-spe-tre-agent
-   git checkout <commit>
-   git submodule update --init
-   ```
-
+3. Copy the code to the server (next section).
 4. Copy `deploy/single-server/site.env.example` to `/opt/federated/site.env` and fill it in. Get `TAILNET_HOST` from
    `tailscale status --self` and `TAILSCALE_IP` from `tailscale ip -4`.
+   If the runner is published in Harbor, set `RUNNER_IMAGE` to its name with its digest. If it is empty, the server
+   builds the runner from the submodule, which takes about 30 minutes.
 5. Run `deploy/single-server/install.sh`. The first run prints every new secret once. Store them in 1Password.
-6. Add the key that DAAMS sends to `DAAMS_API_KEY` in `/opt/federated/secrets/secrets.env`. Then run `install.sh` again.
+6. In `/opt/federated/secrets/secrets.env`, fill in the values that others give:
+   - `DAAMS_API_KEY`: the key DAAMS sends.
+   - `HARBOR_ROBOT_NAME` and `HARBOR_ROBOT_SECRET`: the pull-only robot account from SRE (only with `RUNNER_IMAGE`).
+
+   Then run `install.sh` again.
 7. Initialise Vault (see "First start and Vault").
 8. Do the checks in "Check the deployment".
 
-## Give the server read access to the two repos
+## Copy the code to the server
 
-1. On the server, make a key for each repo:
+The server has no access to GitHub. The code is copied to it from a checkout on your machine, with `.git`, so that
+`git log` and the deployed commit work on the server.
 
-   ```sh
-   ssh-keygen -t ed25519 -N '' -f ~/.ssh/federated-spe-tre-agent
-   ssh-keygen -t ed25519 -N '' -f ~/.ssh/spms-spe-workbench-images
-   ```
-
-2. On GitHub, add each public key (`.pub`) to its repo, under Settings > Deploy keys. Keep "Allow write access" off.
-3. In `~/.ssh/config`, give each repo a host alias with its key. Then change the submodule URL to use that alias:
+1. In your checkout, check out the commit to deploy. Run `git status` and make sure that there are no local changes.
+2. If the server builds the runner (`RUNNER_IMAGE` is empty), run `git submodule update --init` too.
+3. Copy the checkout. The `--delete` option removes files that are gone from the commit:
 
    ```sh
-   git config submodule.upstream/spms-spe-workbench-images.url <alias>:promptlylabs/spms-spe-workbench-images.git
+   rsync -az --delete --exclude .worktrees --exclude .superpowers --exclude '**/bin' --exclude '**/obj' \
+     ./ root@<server>:/opt/federated/src/federated-spe-tre-agent/
    ```
 
 ## First start and Vault
@@ -89,8 +85,8 @@ Vault starts sealed after every reboot or restart.
 
 ## Update to a new commit
 
-1. In the checkout, run `git fetch`, `git checkout <commit>` and `git submodule update --init`.
-2. Run `install.sh`. It builds what changed and keeps volumes, secrets and Vault as they are.
+1. Copy the code to the server at the new commit (see "Copy the code to the server").
+2. On the server, run `install.sh`. It builds what changed and keeps volumes, secrets and Vault as they are.
 
 ## Add a hospital
 

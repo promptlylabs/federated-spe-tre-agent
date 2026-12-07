@@ -9,7 +9,7 @@ from .hospitals import env_key
 SUBMISSION_IP = "172.31.240.10"  # Vault accepts the orchestrator's AppRole only from this address
 KEYCLOAK_PORT = 8440
 SUBMISSION_PORT = 8450
-RUNNER = "federated.local/spms-datalake/federated-runner:${RUNNER_VERSION}"
+DEV_RUNNER = "federated.local/spms-datalake/federated-runner:${RUNNER_VERSION}"  # built on the server from the submodule
 NO_JOBS = {"JobSettings__syncSchedule": "0", "JobSettings__scanSchedule": "0", "JobSettings__healthCheckSchedule": "0",
            "JobSettings__bucketCleanupSchedule": "0", "HasuraSettings__IsEnabled": "false",
            "RabbitMQ__HostAddress": "rabbitmq-not-used", "Hangfire__Username": "admin", "Hangfire__Password": "${HANGFIRE_PASSWORD}"}
@@ -79,8 +79,14 @@ def _build(site, dockerfile):
     return {"context": site["REPO_DIR"], "dockerfile": dockerfile}
 
 
+def _runner(site):
+    """The published runner (site RUNNER_IMAGE, name and digest in Harbor) or, until it is published, the server's own build."""
+    return site.get("RUNNER_IMAGE") or DEV_RUNNER
+
+
 def _orchestrator(hospitals, site):
     repo = site["REPO_DIR"]
+    runner = _runner(site)
     hosp_networks = {f"hosp-{h.name}": {} for h in hospitals}
     return {
         "postgres-orchestrator": _postgres("PG_ORCHESTRATOR_PASSWORD", "pg-orchestrator", "orchestrator", database="keycloak"),
@@ -109,7 +115,7 @@ def _orchestrator(hospitals, site):
                 "FederatedResultsStorageSettings__Url": "http://rustfs-orchestrator:9000",
                 "FederatedResultsStorageSettings__AccessKey": "${RUSTFS_ORCHESTRATOR_ACCESS_KEY}",
                 "FederatedResultsStorageSettings__SecretKey": "${RUSTFS_ORCHESTRATOR_SECRET_KEY}",
-                "FederatedTaskSettings__ApprovedRunnerImages__0": RUNNER,
+                "FederatedTaskSettings__ApprovedRunnerImages__0": runner,
                 "FederatedTaskSettings__ServiceId": f"{'.'.join(reversed(site['PUBLIC_ORCHESTRATOR_HOST'].split('.')))}.tes",
                 "FederatedTaskSettings__OrganizationName": "Federated SPE (DAAMS lab trial)",
                 "FederatedTaskSettings__OrganizationUrl": f"https://{site['PUBLIC_ORCHESTRATOR_HOST']}",
@@ -130,7 +136,7 @@ def _orchestrator(hospitals, site):
                 "ApiEndpoints__SubmissionApiUrl": "http://submission-api:8080",
                 "TreKeyCloakSettings__Authority": f"https://{site['PUBLIC_AUTH_HOST']}/realms/Dare-Control",
                 "TreKeyCloakSettings__MetadataAddress": "http://keycloak:8080/realms/Dare-Control/.well-known/openid-configuration",
-                "FederatedTaskSettings__Role": "Aggregator", "FederatedTaskSettings__ApprovedImages": RUNNER,
+                "FederatedTaskSettings__Role": "Aggregator", "FederatedTaskSettings__ApprovedImages": runner,
                 "JobSettings__federatedTaskSchedule": "1"},
             "networks": {"orchestrator": {}},
             "depends_on": {"postgres-orchestrator": {"condition": "service_healthy"}, "keycloak": {"condition": "service_healthy"},
@@ -160,7 +166,7 @@ def _orchestrator(hospitals, site):
                                "BASE_NAME": "federated.local/spms-datalake/spe-runtime-jupyter-acro:${SPMS_TAG}",
                                "RUNNER_VERSION": "${RUNNER_VERSION}", "ALLOW_UNPINNED_BASE": "1"},
                       "additional_contexts": {"federated.local/spms-datalake/spe-runtime-jupyter-acro": "service:spe-runtime-jupyter-acro"}},
-            "image": RUNNER, "platform": "linux/amd64", "entrypoint": ["true"], "restart": "no", "profiles": ["build"]},
+            "image": DEV_RUNNER, "platform": "linux/amd64", "entrypoint": ["true"], "restart": "no", "profiles": ["build"]},
     }
 
 
@@ -182,6 +188,7 @@ def _seed_tres(hospitals):
 
 
 def _hospital(h, site):
+    runner = _runner(site)
     n, k, net = h.name, env_key(h.name), f"hosp-{h.name}"
     pg = f"postgres-{n}"
     tailnet = f"https://{site['TAILNET_HOST']}"
@@ -205,7 +212,7 @@ def _hospital(h, site):
                 "FederatedEgressSettings__BaseUrl": f"http://keycloak:8080/realms/{n}-egress",
                 "FederatedEgressSettings__ClientId": "tre-agent", "FederatedEgressSettings__ClientSecret": f"${{TRE_AGENT_{k}_SECRET}}",
                 "MinioTRESettings__Url": f"http://rustfs-{n}:9000", "MinioTRESettings__AccessKey": f"${{RUSTFS_{k}_ACCESS_KEY}}",
-                "MinioTRESettings__SecretKey": f"${{RUSTFS_{k}_SECRET_KEY}}", "FederatedTaskSettings__ApprovedImages": RUNNER,
+                "MinioTRESettings__SecretKey": f"${{RUSTFS_{k}_SECRET_KEY}}", "FederatedTaskSettings__ApprovedImages": runner,
                 "JobSettings__federatedTaskSchedule": "1"},
             "networks": {net: {}},
             "depends_on": {pg: {"condition": "service_healthy"}, f"rustfs-{n}": {"condition": "service_started"}}},
@@ -271,6 +278,9 @@ def _hospital(h, site):
 def render_compose(hospitals, site, versions) -> dict:
     """versions (SPMS_TAG, RUNNER_VERSION) are read by Compose from images/versions.env, passed as a second --env-file."""
     services = _orchestrator(hospitals, site)
+    if site.get("RUNNER_IMAGE"):
+        for build_only in ("spe-workbench-jupyter-acro", "spe-runtime-jupyter-acro", "federated-runner"):
+            del services[build_only]
     for h in hospitals:
         services.update(_hospital(h, site))
     networks = {"orchestrator": {"ipam": {"config": [{"subnet": "172.31.240.0/24", "ip_range": "172.31.240.128/25"}]}}}

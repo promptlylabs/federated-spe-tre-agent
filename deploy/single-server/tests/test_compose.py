@@ -61,6 +61,15 @@ class ComposeTests(unittest.TestCase):
                          env["TreKeyCloakSettings__MetadataAddress"])
         self.assertEqual("hospital-a", env["TreName"])
 
+    def test_a_published_runner_image_replaces_the_build(self):
+        image = "harbor.example/federated-spe/federated-runner:2.0.1@sha256:" + "a" * 64
+        services = render_compose(HOSPITALS, {**SITE, "RUNNER_IMAGE": image}, VERSIONS)["services"]
+
+        self.assertFalse({"spe-workbench-jupyter-acro", "spe-runtime-jupyter-acro", "federated-runner"} & set(services))
+        self.assertEqual(image, services["submission-api"]["environment"]["FederatedTaskSettings__ApprovedRunnerImages__0"])
+        for name in ("aggregator", "agent-hospital-a", "agent-hospital-b"):
+            self.assertEqual(image, services[name]["environment"]["FederatedTaskSettings__ApprovedImages"], name)
+
 
 if __name__ == "__main__":
     unittest.main()

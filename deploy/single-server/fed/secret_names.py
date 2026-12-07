@@ -7,6 +7,9 @@ PER_HOSPITAL = ["PG_{K}_PASSWORD", "TRE_{K}_SECRET", "EGRESS_API_{K}_SECRET", "E
                 "DARE_TRE_API_{K}_SECRET", "EGRESS_APP_{K}_PASSWORD", "REVIEWER_{K}_PASSWORD", "RUSTFS_{K}_ACCESS_KEY",
                 "RUSTFS_{K}_SECRET_KEY"]
 DAAMS_API_KEY = "DAAMS_API_KEY"
+# Given by others and entered by hand in secrets.env, never generated: DAAMS's API key, and the Harbor robot account
+# (pull-only, from SRE) the server pulls the published runner image with.
+BY_HAND = [DAAMS_API_KEY, "HARBOR_ROBOT_NAME", "HARBOR_ROBOT_SECRET"]
 
 
 def secret_names(hospitals) -> list[str]:
