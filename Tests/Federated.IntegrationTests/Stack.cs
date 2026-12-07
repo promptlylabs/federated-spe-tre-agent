@@ -208,7 +208,7 @@ public sealed class SubmissionClient
     /// A code task in the shape FederatedTesProfile.BuildCodeTask builds (see docs/federated-tasks.md, "Code tasks"):
     /// the exact run-analysis command, the code inline, the dataset, the result:// output and the fed.* tags.
     /// </summary>
-    public static JsonObject CodeTask(string dataset, string code, string image = StackSettings.Image, string? sites = null, string? studyId = null)
+    public static JsonObject CodeTask(string dataset, string code, string? image = null, string? sites = null, string? studyId = null)
     {
         var tags = FederationTags(sites, studyId);
         tags["fed.code_sha256"] = CodeSha256(code);
@@ -216,7 +216,7 @@ public sealed class SubmissionClient
         {
             ["executors"] = new JsonArray(new JsonObject
             {
-                ["image"] = image,
+                ["image"] = image ?? StackSettings.Image,
                 ["command"] = new JsonArray("run-analysis", "/code/analysis.py", $"/data/{dataset}", "/outputs/result.json")
             }),
             ["inputs"] = new JsonArray(
