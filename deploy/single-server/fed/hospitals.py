@@ -35,3 +35,27 @@ def read_hospitals(path) -> list[Hospital]:
                 raise ValueError(f"{path} line {number}: hospital '{name}' is listed twice")
             hospitals.append(Hospital(name, dataset_id, seed_folder, len(hospitals) + 1))
     return hospitals
+
+
+SITE_KEYS = ("PUBLIC_ORCHESTRATOR_HOST", "PUBLIC_AUTH_HOST", "TAILNET_HOST", "TAILSCALE_IP", "DAAMS_BASE_URL", "REPO_DIR")
+
+
+def read_env_file(path) -> dict[str, str]:
+    """NAME=value lines; blank lines and # comments are skipped."""
+    values = {}
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                name, value = line.split("=", 1)
+                values[name.strip()] = value.strip()
+    return values
+
+
+def read_site(path) -> dict[str, str]:
+    """The site file (site.env.example): every key in SITE_KEYS, non-empty."""
+    site = read_env_file(path)
+    missing = [k for k in SITE_KEYS if not site.get(k)]
+    if missing:
+        raise ValueError(f"{path}: set {', '.join(missing)}")
+    return site
