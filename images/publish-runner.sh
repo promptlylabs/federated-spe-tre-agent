@@ -36,7 +36,7 @@ case $answer in
 esac
 
 docker tag "$local_image" "$target"
-docker push "$target"
+docker push "$target" || { docker rmi "$target" >/dev/null; echo "The push was refused: does this account have push rights on ${target%/*}?" >&2; exit 1; }
 digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$target" | grep "^${target%:*}@" | head -n 1)
 echo
 echo "Published: $target"
