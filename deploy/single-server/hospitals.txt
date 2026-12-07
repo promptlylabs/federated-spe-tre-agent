@@ -1,0 +1,5 @@
+# One line per hospital: <name> <dataset_id> <seed_folder>. The name: lower-case letters, digits and '-'.
+# The seed folder (relative to the repo) holds cohort.csv and schema.json, uploaded as the dataset at install.
+hospital-a t2d_hospital_a dev/federated/data/demo/hospital-a
+hospital-b t2d_hospital_b dev/federated/data/demo/hospital-b
+hospital-c t2d_hospital_c dev/federated/data/demo/hospital-c
