@@ -450,6 +450,8 @@ keep it equal too.
 4. Run `runner/test.sh`. It fails if a removed package is gone from the new
    tag, if an installer survives, or if the runner's libraries differ from
    `images/expected-libraries.txt`.
+5. After the change is merged, publish the new version (see "Publishing to
+   Harbor").
 
 ### Moving to a new runtime image digest
 
@@ -457,6 +459,52 @@ When a runtime image is published, or republished under the same tag, build
 the runner with `BASE_IMAGE=<name>@sha256:<new digest>` and a new
 `RUNNER_VERSION`, then run `runner/test.sh image` against it. The image's
 library list must still equal `images/expected-libraries.txt`.
+
+### Publishing to Harbor
+
+Sites pull the runner from Promptly's Harbor:
+`registry.promptly.health/promptly/federated-runner:<RUNNER_VERSION>`. Harbor
+accepts pushes only from GitHub's runners, so the GitHub workflow
+`.github/workflows/release-runner.yml` publishes it. It builds the runner from
+`main`, runs `runner/test.sh`, and pushes. It stops if that `RUNNER_VERSION` is
+already published: a published version is never replaced.
+
+To publish:
+
+1. Make sure that `main` has the new `RUNNER_VERSION` in `images/versions.env`.
+2. In GitHub, open Actions > "Release the runner image to Harbor" > Run
+   workflow, on `main`.
+3. When the run ends, copy the name with its digest from the job summary.
+   Sites approve that value (on the trial server, `RUNNER_IMAGE` in
+   `site.env`).
+
+The workflow needs this setup once, by a repo admin:
+
+1. In this repo, make an environment named `release` (Settings >
+   Environments) and limit it to the `main` branch.
+2. Add the Harbor robot account (in 1Password) to it, as the secrets
+   `HARBOR_USERNAME` and `HARBOR_PASSWORD`.
+3. Give the workflow read access to the private submodule. On your machine,
+   make a key pair:
+
+   ```sh
+   ssh-keygen -t ed25519 -N '' -C 'federated-spe-tre-agent release workflow' -f /tmp/spms-images-deploy
+   ```
+
+4. In `spms-spe-workbench-images`, add `/tmp/spms-images-deploy.pub` as a
+   deploy key (Settings > Deploy keys). Keep "Allow write access" off.
+5. Add the private key to the environment, then remove both files:
+
+   ```sh
+   gh secret set SPMS_IMAGES_DEPLOY_KEY --env release -R promptlylabs/federated-spe-tre-agent < /tmp/spms-images-deploy
+   rm /tmp/spms-images-deploy /tmp/spms-images-deploy.pub
+   ```
+
+6. Make sure that the Ubicloud runner `ubicloud-standard-4` is available to
+   this repo (SRE).
+
+To replace a key or the robot account, do the same steps again with new
+values. Then remove the old deploy key from `spms-spe-workbench-images`.
 
 ### Renamed from `python-runner`
 
