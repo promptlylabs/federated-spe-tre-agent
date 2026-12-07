@@ -57,7 +57,7 @@ namespace Submission.Api.Tests
             var identity = new ClaimsIdentity(username == "dare-admin"
                 ? [new Claim("preferred_username", username), new Claim("sub", "admin-sub"), new Claim(ClaimTypes.Role, "dare-control-admin")]
                 : [new Claim("preferred_username", username)], "test", "preferred_username", ClaimTypes.Role);
-            return new FederatedTaskController(db, store ?? new FakeResultStore(), settings ?? new FederatedTaskSettings(),
+            return new FederatedTaskController(db, store ?? new FakeResultStore(), settings ?? IntakeSettings.Default(),
                 dispatch ?? new AgentPollDispatch(), permits ?? new FakeDaamsPermits(), signer ?? new FakeTaskSigner())
             {
                 ControllerContext = new ControllerContext
@@ -74,7 +74,7 @@ namespace Submission.Api.Tests
             ControllerWithClaims(db, null, claims);
 
         private static FederatedTaskController ControllerWithClaims(ApplicationDbContext db, FakeResultStore? store, params Claim[] claims) =>
-            new(db, store ?? new FakeResultStore(), new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
+            new(db, store ?? new FakeResultStore(), IntakeSettings.Default(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
             {
                 ControllerContext = new ControllerContext
                 {
@@ -244,7 +244,7 @@ namespace Submission.Api.Tests
         public async Task Enqueue_sets_the_deadline_from_settings()
         {
             using var db = NewDb();
-            var settings = new FederatedTaskSettings { StudyTimeoutMinutes = 90 };
+            var settings = IntakeSettings.Default(); settings.StudyTimeoutMinutes = 90;
 
             var versionId = EnqueuedVersionId(await ControllerFor(db, "dare-admin", settings: settings).Enqueue(TwoSiteTask()));
 
@@ -406,7 +406,7 @@ namespace Submission.Api.Tests
             [
                 new TesExecutor
                 {
-                    Image = FederatedTesProfile.DevRunnerImage,
+                    Image = FederatedTesProfile.ExampleRunnerImage,
                     Command = ["run-analysis", "/code/analysis.py", "/data/cohort_2024", "/outputs/result.json"]
                 }
             ],
@@ -732,7 +732,7 @@ namespace Submission.Api.Tests
 
             foreach (var settings in new[] { new FederatedTaskSettings(), FederatedTaskSettings.FromConfiguration(empty) })
             {
-                Assert.Equal([FederatedTesProfile.DevRunnerImage], settings.ApprovedRunnerImages);
+                Assert.Empty(settings.ApprovedRunnerImages);
                 Assert.Equal(4, settings.MaxCpuCores);
                 Assert.Equal(16, settings.MaxRamGb);
                 Assert.Equal(20, settings.MaxDiskGb);
@@ -757,27 +757,11 @@ namespace Submission.Api.Tests
         }
 
         [Fact]
-        public void An_override_with_an_empty_list_refuses_every_runner_image()
-        {
-            var settings = SettingsWithOverride("{\"FederatedTaskSettings\":{\"ApprovedRunnerImages\":[]}}");
-
-            Assert.Empty(settings.ApprovedRunnerImages);
-        }
-
-        [Fact]
-        public void An_override_list_replaces_the_shipped_one_whatever_its_length()
-        {
-            var settings = SettingsWithOverride("{\"FederatedTaskSettings\":{\"ApprovedRunnerImages\":[\"federated.local/spms-datalake/federated-runner:2.0.1\"]}}");
-
-            Assert.Equal(["federated.local/spms-datalake/federated-runner:2.0.1"], settings.ApprovedRunnerImages);
-        }
-
-        [Fact]
-        public void Without_an_override_the_default_runner_image_is_approved()
+        public void Without_an_override_no_runner_image_is_approved()
         {
             var settings = SettingsWithOverride("{}");
 
-            Assert.Equal([FederatedTesProfile.DevRunnerImage], settings.ApprovedRunnerImages);
+            Assert.Empty(settings.ApprovedRunnerImages);
         }
 
         [Fact]
@@ -806,19 +790,19 @@ namespace Submission.Api.Tests
         }
 
         [Fact]
-        public void Configured_runner_images_replace_the_default()
+        public void Configured_runner_images_are_approved()
         {
             var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    ["FederatedTaskSettings:ApprovedRunnerImages:0"] = "federated.local/spms-datalake/federated-runner:2.0.1",
+                    ["FederatedTaskSettings:ApprovedRunnerImages:0"] = "registry.example/spms-datalake/federated-runner:1.0.0",
                     ["FederatedTaskSettings:MaxRamGb"] = "32"
                 })
                 .Build();
 
             var settings = FederatedTaskSettings.FromConfiguration(config);
 
-            Assert.Equal(["federated.local/spms-datalake/federated-runner:2.0.1"], settings.ApprovedRunnerImages);
+            Assert.Equal(["registry.example/spms-datalake/federated-runner:1.0.0"], settings.ApprovedRunnerImages);
             Assert.Equal(32, settings.MaxRamGb);
             Assert.Equal(4, settings.MaxCpuCores);
         }

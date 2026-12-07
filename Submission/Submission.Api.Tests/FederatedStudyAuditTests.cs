@@ -54,10 +54,10 @@ namespace Submission.Api.Tests
         };
 
         private FederatedTaskController Studies(string user = "control-admin") =>
-            new(_db, _store, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner()) { ControllerContext = As(user, admin: true) };
+            new(_db, _store, IntakeSettings.Default(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner()) { ControllerContext = As(user, admin: true) };
 
         private FederatedTaskController StudiesAsSubmitter(string sub) =>
-            new(_db, _store, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner()) { ControllerContext = AsSubmitter(sub) };
+            new(_db, _store, IntakeSettings.Default(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner()) { ControllerContext = AsSubmitter(sub) };
 
         private FederatedAggregationController Aggregation(string user) => new(_db, _store) { ControllerContext = As(user) };
 

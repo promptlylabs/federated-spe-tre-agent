@@ -440,17 +440,14 @@ keep it equal too.
    `jupyter-acro/thresholds.yaml`. Copy the file to `dev/federated/.env`.
    If `safe_threshold` changed, change both `DefaultSmallNumberMinimum`
    constants (the Agent's and Submission's `FederatedTaskSettings`).
-3. Set the runner's new name in the places that can't read that file:
-   `FederatedTesProfile.DevRunnerImage`, the Agent's `appsettings.Development*.json`,
-   `Tests/Federated.IntegrationTests/Stack.cs`,
-   `dev/federated/tes-conformance/proxy.py` and the task example in
-   `docs/federated-tasks.md` (with its copy in Submission's tests).
-   Submission's `RunnerImageVersionsTests` fails until they all match.
-4. Run `images/build.sh`, then `images/list-expected-libraries.sh`, and
+   Nothing else names the version: the dev stack's Compose file gives
+   Submission and the Agents the runner image from `RUNNER_VERSION`, and
+   the tests that run the image read it from `images/versions.env`.
+3. Run `images/build.sh`, then `images/list-expected-libraries.sh`, and
    commit `images/expected-libraries.txt`: `jupyter-acro`'s libraries less
    the removed packages and the installers. Pass the image the SPE runs, by
    digest, to take the list from it instead of the local build.
-5. Run `runner/test.sh`. It fails if a removed package is gone from the new
+4. Run `runner/test.sh`. It fails if a removed package is gone from the new
    tag, if an installer survives, or if the runner's libraries differ from
    `images/expected-libraries.txt`.
 

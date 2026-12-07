@@ -50,7 +50,7 @@ public sealed class StackSettings
 
     /// <summary>The fake DAAMS's active permit (dev/federated/fake-daams/permits.json).</summary>
     public const string ActivePermit = "PERMIT-DEV-ACTIVE";
-    public const string Image = "federated.local/spms-datalake/federated-runner:2.0.1";
+    public static readonly string Image = DevRunnerImage.Name;
 }
 
 /// <summary>Fetches a password-grant token from the dev Keycloak, and reuses it until shortly before it expires.</summary>

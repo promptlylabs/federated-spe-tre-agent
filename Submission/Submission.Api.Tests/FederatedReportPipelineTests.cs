@@ -87,7 +87,7 @@ namespace Submission.Api.Tests
             var dbName = Guid.NewGuid().ToString();
             builder.Services.AddSingleton(store);
             builder.Services.AddSingleton<IFederatedResultStore>(store);
-            builder.Services.AddSingleton(new FederatedTaskSettings());
+            builder.Services.AddSingleton(IntakeSettings.Default());
             builder.Services.AddSingleton<IFederatedTaskDispatch, AgentPollDispatch>();
             builder.Services.AddSingleton<IDaamsPermits>(new FakeDaamsPermits());
             builder.Services.AddSingleton<Submission.Api.Services.TaskSigning.ITaskSigner>(new FakeTaskSigner());

@@ -8,6 +8,7 @@ TARGET = os.environ.get("TARGET", "http://host.docker.internal:5034")
 KEYCLOAK = os.environ.get("KEYCLOAK", "http://host.docker.internal:8180/realms/Dare-Control")
 MODE = os.environ.get("MODE", "stock")
 CREATED = os.environ.get("CREATED", "/out/created.txt")
+IMAGE = "federated.local/spms-datalake/federated-runner:" + os.environ["RUNNER_VERSION"]  # run.sh passes it from images/versions.env
 CODE = "def site_analysis(df):\n    return {'n': len(df)}\n\n\ndef aggregate(results):\n    return {'n': sum(r['n'] for r in results)}\n"
 _token = {"value": None, "at": 0}
 _lock = threading.Lock()
@@ -26,7 +27,7 @@ def federated(suite):
     tags = {k: v for k, v in (suite.get("tags") or {}).items() if not k.lower().startswith("fed.")}
     tags.update({"fed.sites": "my-tre|other-tre", "fed.study_id": f"compliance-{uuid.uuid4().hex[:12]}",
                  "fed.code_sha256": hashlib.sha256(CODE.encode()).hexdigest()})
-    task = {"executors": [{"image": "federated.local/spms-datalake/federated-runner:2.0.1", "command": ["run-analysis", "/code/analysis.py", "/data/cohort_2024", "/outputs/result.json"]}],
+    task = {"executors": [{"image": IMAGE, "command": ["run-analysis", "/code/analysis.py", "/data/cohort_2024", "/outputs/result.json"]}],
             "inputs": [{"path": "/code/analysis.py", "type": "FILE", "content": CODE},
                        {"url": "dataset://cohort_2024", "path": "/data/cohort_2024", "type": "DIRECTORY"}],
             "outputs": [{"path": "/outputs/result.json", "url": "result://", "type": "FILE"}], "tags": tags}
