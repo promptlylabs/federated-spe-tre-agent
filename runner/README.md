@@ -474,7 +474,7 @@ the same, before sending tasks that use it.
 The runner has exactly the libraries in `images/expected-libraries.txt`:
 `jupyter-acro`'s less the removed packages and pip, uv, micropipenv and
 virtualenv (`runner/test.sh` checks it). The same list is in
-`/opt/runner/libraries.txt` in the image. Among them, at tag `1.2.0`: pandas
+`/opt/runner/libraries.txt` in the image. Among them, at tag `1.2.1`: pandas
 2.3.3, numpy 2.3.5, scipy 1.16.3, statsmodels 0.15.0, scikit-learn 1.7.2,
 matplotlib 3.10.8, plotly 6.3.1, pyarrow 21.0.0, lifelines 0.30.3 and ACRO
 1.1.0. seaborn is not in the SPE's image, so not here either. The code scan
