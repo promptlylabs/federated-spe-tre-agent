@@ -30,12 +30,14 @@ python3 "$here/make_secrets.py" --hospitals "$here/hospitals.txt" --secrets-dir 
 python3 "$here/render.py" --site /opt/federated/site.env --hospitals "$here/hospitals.txt" \
   --secrets /opt/federated/secrets/secrets.env --out /opt/federated/run >/dev/null
 
-runner_image=$(sed -n 's/^RUNNER_IMAGE=//p' /opt/federated/site.env)
+# A value from an env file, without the quotes Compose also strips (a robot name has a $, so it is written in '…').
+value() { sed -n "s/^$1=//p" "$2" | sed "s/^'\(.*\)'\$/\1/; s/^\"\(.*\)\"\$/\1/"; }
+runner_image=$(value RUNNER_IMAGE /opt/federated/site.env)
 if [ -n "$runner_image" ]; then
   registry=${runner_image%%/*}
-  robot=$(sed -n 's/^HARBOR_ROBOT_NAME=//p' /opt/federated/secrets/secrets.env)
+  robot=$(value HARBOR_ROBOT_NAME /opt/federated/secrets/secrets.env)
   [ -n "$robot" ] || { echo "Set HARBOR_ROBOT_NAME and HARBOR_ROBOT_SECRET in /opt/federated/secrets/secrets.env." >&2; exit 1; }
-  sed -n 's/^HARBOR_ROBOT_SECRET=//p' /opt/federated/secrets/secrets.env | docker login "$registry" -u "$robot" --password-stdin >/dev/null
+  value HARBOR_ROBOT_SECRET /opt/federated/secrets/secrets.env | docker login "$registry" -u "$robot" --password-stdin >/dev/null
   docker pull "$runner_image"
   docker logout "$registry" >/dev/null  # the robot's secret stays only in secrets.env
 else
