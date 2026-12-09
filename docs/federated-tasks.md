@@ -615,6 +615,7 @@ Besides the profile's own refusals, intake can answer:
 | 400 | `permit_expired` | DAAMS reports the permit as expired | "This data permit has expired" |
 | 400 | `permit_revoked` | DAAMS reports the permit as revoked | "This data permit was revoked" |
 | 400 | `permit_not_started` | DAAMS reports the permit as active but not valid yet (its start date is in the future) | "This data permit has not started yet" |
+| 400 | `permit_mismatch` | The permit doesn't cover one of the study's hospitals, or that hospital's dataset, or isn't a federated study's permit (DAAMS's answer has no `hospitals`) | "This data permit does not cover this study's hospitals or datasets" |
 | 503 | `permit_unavailable` | The permit could not be checked with DAAMS | "Try again later"; nothing was submitted |
 | 404 | `study_not_found` | The study belongs to another submitter, or was created before submitters were recorded (checked before the permit) | "This study was not found" |
 | 409 | `study_version_open` | The study's latest version is still open; the body has its `version_id` | "A version of this study is still running" |
@@ -836,6 +837,7 @@ TODO: researcher access scoped by study once study_id → project mapping exists
 | `permit_expired` | Intake only. DAAMS reports the study's data permit as expired. |
 | `permit_revoked` | Intake, 400: DAAMS reports the study's data permit as revoked. The same word is also an `outcome_reason` (a version Lake Admin halted because its permit was revoked); read it from `error_code` for a refused submission and from `outcome_reason` for a stopped version. Likewise intake's `permit_expired` is not the outcome reason `permit_ended`. |
 | `permit_not_started` | Intake only. DAAMS reports the study's data permit as active but not valid yet. |
+| `permit_mismatch` | Intake only. The study's data permit doesn't cover one of its hospitals or that hospital's dataset, or it isn't a federated study's permit (see "The data permit check"). |
 | `permit_unavailable` | Intake only, status 503. The data permit could not be checked with DAAMS; try again later. |
 | `storage_unavailable` | API only. The orchestrator bucket is not reachable. |
 

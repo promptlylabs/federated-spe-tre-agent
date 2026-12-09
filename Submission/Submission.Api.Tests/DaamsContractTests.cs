@@ -15,7 +15,7 @@ namespace Submission.Api.Tests
             "aggregate_missing", "aggregation_timeout", "ambiguous_dataset", "code_error", "code_hash_mismatch", "code_too_large",
             "dataset_not_found", "dataset_too_large", "image_not_approved", "internal_error", "invalid_dataset",
             "invalid_dataset_name", "invalid_result", "invalid_schema", "invalid_signature", "invalid_task", "invalid_transition", "out_of_memory",
-            "permit_expired", "permit_missing", "permit_not_started", "permit_revoked", "permit_unavailable", "rejected_by_reviewer",
+            "permit_expired", "permit_mismatch", "permit_missing", "permit_not_started", "permit_revoked", "permit_unavailable", "rejected_by_reviewer",
             "request_id_conflict", "result_changed_after_review", "result_not_found", "result_too_large", "run_failed",
             "schema_mismatch", "schema_not_found", "signing_unavailable", "small_numbers", "storage_unavailable", "study_not_found",
             "study_version_open", "task_already_finished", "task_already_reported", "task_busy", "task_canceling",
