@@ -82,6 +82,24 @@ namespace Agent.Api.FederatedTasks
             {
                 await _cleanup.RecordAsync(taskId, CleanupRecords.Item(FederatedCleanupItem.DatasetCopy, FederatedCleanupItem.Deleted,
                     sha, _clock.GetUtcNow().UtcDateTime), ended: false, ct);
+                return;
+            }
+
+            // No run left to read the hash from: the staged data an earlier, failed removal left behind. If the record
+            // says that removal failed, it is now done, with the hash recorded then.
+            try
+            {
+                var failed = (await _cleanup.GetAsync(taskId, ct))?.Items.FirstOrDefault(i =>
+                    i.Item == FederatedCleanupItem.DatasetCopy && i.Action == FederatedCleanupItem.Failed);
+                if (failed?.Sha256 is { } failedSha)
+                {
+                    await _cleanup.RecordAsync(taskId, CleanupRecords.Item(FederatedCleanupItem.DatasetCopy, FederatedCleanupItem.Deleted,
+                        failedSha, _clock.GetUtcNow().UtcDateTime), ended: false, ct);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Error(ex, "Federated tasks: could not read the clean-up record of task {TaskId}", taskId);
             }
         }
 

@@ -453,6 +453,25 @@ public class CodeExecutionTests
         Assert.False(_cleanup.Records[T1].Reported);
     }
 
+    // A removal that failed after the run container was gone leaves the staged data as an orphan; the sweep removes it
+    // and the record, which said failed, now says deleted.
+    [Fact]
+    public async Task A_failed_dataset_copy_removal_finished_by_the_sweep_is_recorded_as_deleted()
+    {
+        _runner.States[T1] = new CodeRunState(CodeRunStatus.Exited, Now, Now, 0, false, CsvSha);
+        _runner.FailRemove.Add(T1);
+        var execution = Execution();
+        await Assert.ThrowsAnyAsync<Exception>(() => execution.RemoveRunAsync(T1, CancellationToken.None));
+
+        _runner.FailRemove.Remove(T1);
+        _runner.States.Remove(T1);
+        _runner.Orphans.Add(T1);
+        await execution.SweepAsync([], CancellationToken.None);
+
+        var item = Assert.Single(_cleanup.Records[T1].Items);
+        Assert.Equal(("dataset_copy", "deleted", CsvSha, (string?)null), (item.Item, item.Action, item.Sha256, item.Reason));
+    }
+
     [Fact]
     public async Task CanStart_FalseAtMaxConcurrentRuns()
     {

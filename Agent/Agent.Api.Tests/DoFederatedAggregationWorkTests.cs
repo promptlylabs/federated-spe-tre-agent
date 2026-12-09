@@ -54,6 +54,8 @@ public class DoFederatedAggregationWorkTests
         public Task<FederatedReportOutcome> ReportAsync(FederatedTaskResultReport report, byte[]? resultFile) => throw new NotSupportedException();
         public Task<FederatedReportOutcome> ReportProgressAsync(string taskId, FederatedTaskPhase phase) => throw new NotSupportedException();
 
+        public Task<TesState?> GetStateAsync(string taskId) => throw new NotSupportedException();
+
         public Task<FederatedReportOutcome> ReportCleanupAsync(string taskId, IReadOnlyList<FederatedCleanupItem> items) =>
             throw new NotSupportedException();
     }

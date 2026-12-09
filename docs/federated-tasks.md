@@ -222,7 +222,7 @@ Clean-up record. Each deletion, kept result or failed deletion is written to `fe
 - `action` is `deleted`, `kept` (only a released result) or `failed`. A failed item has a fixed `reason`: `the TRE storage did not answer` or `the container runtime did not answer`, never an error text.
 - `Ended` is set once the part's final report is settled. `Reported` is set once Submission accepted the record as it is now. Any change clears it.
 
-At each poll, the Agent goes through the records of the parts that have ended. It deletes again a result whose deletion failed, and sends each record that Submission has not accepted. A later success replaces the `failed` item with `deleted`, and the record is sent again. A result that waits for its review, or that was released, has no `failed` item, so it is never deleted. The sweep of finished runs retries a dataset copy whose removal failed.
+At each poll, the Agent goes through the records of the parts that have ended. It deletes again a result whose deletion failed, and sends each record that Submission has not accepted. A later success replaces the `failed` item with `deleted`, and the record is sent again. A result that waits for its review, or that was released, has no `failed` item, so it is never deleted. The sweep of finished runs retries a dataset copy whose removal failed, and a later success replaces its `failed` item with `deleted`. A record that has not ended, for a task that is no longer pending, is a final report whose answer was lost: the Agent reads the part's state (`GET /v1/tasks/<taskId>`) and, if it is final, ends the record as above (a `COMPLETE` part's result kept, any other deleted).
 
 `POST /api/FederatedTask/ReportCleanup` takes a JSON body with the record's items:
 

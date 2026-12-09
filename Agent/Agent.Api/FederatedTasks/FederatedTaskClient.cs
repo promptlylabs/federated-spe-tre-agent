@@ -115,6 +115,19 @@ namespace Agent.Api.FederatedTasks
                 : ErrorOutcome(status, body);
         }
 
+        public async Task<TesState?> GetStateAsync(string taskId)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, Url($"/v1/tasks/{Uri.EscapeDataString(taskId)}?view=MINIMAL"));
+            await Authorize(request);
+
+            using var response = await _httpClientFactory.CreateClient().SendAsync(request);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+            response.EnsureSuccessStatusCode();
+
+            var body = await response.Content.ReadAsStringAsync();
+            return JsonConvert.DeserializeObject<TesTask>(body)?.State;
+        }
+
         public async Task<FederatedReportOutcome> ReportCleanupAsync(string taskId, IReadOnlyList<FederatedCleanupItem> items)
         {
             var payload = new FederatedCleanupReport { TaskId = taskId, Items = items.ToList<FederatedCleanupItem?>() };

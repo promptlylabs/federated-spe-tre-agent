@@ -66,6 +66,11 @@ public class DoFederatedTaskWorkTests
         public Task<FederatedReportOutcome> ReportAggregationAsync(FederatedAggregationReport report, byte[]? pooledFile) =>
             throw new NotSupportedException();
 
+        public Dictionary<string, TesState> States { get; } = new();
+
+        public Task<TesState?> GetStateAsync(string taskId) =>
+            Task.FromResult(States.TryGetValue(taskId, out var s) ? s : (TesState?)null);
+
         public List<(string TaskId, List<FederatedCleanupItem> Items)> CleanupCalls { get; } = new();
         public Queue<FederatedReportOutcome> CleanupOutcomes { get; } = new();
 
@@ -1559,6 +1564,32 @@ public class DoFederatedTaskWorkTests
         Assert.True(outputs.Files.ContainsKey(T2));
         Assert.Equal(T2, Assert.Single(client.CleanupCalls).TaskId);
         Assert.False(cleanup.Records[T1].Reported);
+    }
+
+    // Submission recorded the part's final report but its answer was lost: the task is final there, so it is no longer
+    // pending and its end never ran here. The record is ended from the part's state: a released result kept, any other
+    // deleted.
+    [Theory]
+    [InlineData(TesState.CANCELEDEnum, "deleted", false)]
+    [InlineData(TesState.COMPLETEEnum, "kept", true)]
+    public async Task A_part_whose_final_answer_was_lost_is_ended_from_its_state(TesState state, string action, bool fileKept)
+    {
+        var client = new FakeClient();
+        var outputs = Saved();
+        var sha = ShaOf(outputs.Files[T1]);
+        var cleanup = new FakeCleanupRecords();
+        cleanup.Records[T1] = new CleanupRecord
+        {
+            Items = [new FederatedCleanupItem { Item = "dataset_copy", Action = "deleted", Sha256 = new string('d', 64), At = Now.UtcDateTime }]
+        };
+        client.States[T1] = state;
+
+        await Work(client, new FindingReader(), outputs: outputs, cleanup: cleanup).Execute();
+
+        Assert.True(cleanup.Records[T1].Ended);
+        Assert.Equal(("result", action, sha), cleanup.Records[T1].Items.Where(i => i.Item == "result").Select(i => (i.Item!, i.Action!, i.Sha256!)).Single());
+        Assert.Equal(fileKept, outputs.Files.ContainsKey(T1));
+        Assert.Equal(T1, Assert.Single(client.CleanupCalls).TaskId);
     }
 
     [Fact]

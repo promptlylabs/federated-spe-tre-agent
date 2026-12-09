@@ -78,15 +78,16 @@ namespace Agent.Api
 
             var pending = await _client.GetPendingAsync() ?? new List<TesTask>();
 
+            var pendingIds = pending
+                .Select(t => Guid.TryParse(t.Id, out var g) ? g.ToString("D") : null)
+                .OfType<string>()
+                .ToList();
+
             // Runs of researcher code outlive the poll that starts them. Those that are provably finished are removed
             // first, even when nothing is pending; a run still in use is left alone. A failure here must not stop the
             // poll: the next sweep tries again.
             try
             {
-                var pendingIds = pending
-                    .Select(t => Guid.TryParse(t.Id, out var g) ? g.ToString("D") : null)
-                    .OfType<string>()
-                    .ToList();
                 await _execution.SweepAsync(pendingIds, CancellationToken.None);
             }
             catch (Exception ex)
@@ -97,7 +98,7 @@ namespace Agent.Api
             if (pending.Count > 0) await HandlePendingAsync(pending, treName.Trim());
 
             // After the tasks, so a part that ended in this poll is reported in the same poll.
-            await SendPendingCleanupAsync();
+            await SendPendingCleanupAsync(pendingIds);
         }
 
         private async Task HandlePendingAsync(List<TesTask> pending, string treName)
@@ -146,7 +147,7 @@ namespace Agent.Api
         /// for review or released has no such item) and sends a record Submission hasn't accepted yet. A failure on one
         /// record is logged and tried again at the next poll.
         /// </summary>
-        private async Task SendPendingCleanupAsync()
+        private async Task SendPendingCleanupAsync(IReadOnlyCollection<string> pendingIds)
         {
             List<string> taskIds;
             try
@@ -164,7 +165,15 @@ namespace Agent.Api
                 try
                 {
                     var record = await _cleanup.GetAsync(taskId, CancellationToken.None);
-                    if (record is not { Ended: true }) continue;
+                    if (record == null) continue;
+                    if (!record.Ended)
+                    {
+                        // Not pending yet not ended here: maybe Submission recorded the final report and its answer was
+                        // lost. Its state there says how the part ended.
+                        if (pendingIds.Contains(taskId) || !await EndFromStateAsync(taskId)) continue;
+                        record = await _cleanup.GetAsync(taskId, CancellationToken.None);
+                        if (record is not { Ended: true }) continue;
+                    }
 
                     var failed = record.Items.FirstOrDefault(i =>
                         i.Item == FederatedCleanupItem.Result && i.Action == FederatedCleanupItem.Failed);
@@ -189,6 +198,34 @@ namespace Agent.Api
                     Log.Error(ex, "Federated tasks: the clean-up of task {TaskId} could not be reported this poll; it is tried again at the next poll", taskId);
                 }
             }
+        }
+
+        /// <summary>
+        /// Ends the part from its TES state at Submission when that is final: a released result (COMPLETE) is kept, any
+        /// other end deletes it. False when the part isn't final there, or Submission doesn't know it.
+        /// </summary>
+        private async Task<bool> EndFromStateAsync(string taskId)
+        {
+            var state = await _client.GetStateAsync(taskId);
+            if (state is not (TesState.COMPLETEEnum or TesState.CANCELEDEnum or TesState.EXECUTORERROREnum or TesState.SYSTEMERROREnum))
+            {
+                return false;
+            }
+
+            Log.Information("Federated tasks: task {TaskId} ended at Submission ({State}) without its answer reaching this Agent; its clean-up is finished now",
+                taskId, state);
+            if (state != TesState.COMPLETEEnum)
+            {
+                await EndWithoutReleaseAsync(taskId);
+                return true;
+            }
+
+            var kept = await _outputs.TryGetAsync(taskId, CancellationToken.None) is { } bytes
+                ? CleanupRecords.Item(FederatedCleanupItem.Result, FederatedCleanupItem.Kept, FederatedResultDocumentJson.Sha256Hex(bytes),
+                    _clock.GetUtcNow().UtcDateTime)
+                : null;
+            await _cleanup.RecordAsync(taskId, kept, ended: true, CancellationToken.None);
+            return true;
         }
 
         /// <summary>Deletes a result whose earlier deletion failed; true when it now succeeded (and was recorded).</summary>
