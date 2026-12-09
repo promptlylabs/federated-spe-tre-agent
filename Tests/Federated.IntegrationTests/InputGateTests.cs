@@ -112,6 +112,8 @@ public class InputGateTests
     [InlineData("PERMIT-DEV-REVOKED", "permit_revoked")]
     [InlineData("PERMIT-DEV-NOT-STARTED", "permit_not_started")]
     [InlineData("PERMIT-UNKNOWN", "permit_missing")]
+    // An active permit with no hospitals list isn't a federated study's permit.
+    [InlineData("PERMIT-DEV-NOT-FEDERATED", "permit_mismatch")]
     public async Task Intake_refuses_a_permit_DAAMS_does_not_allow(string permitId, string code)
     {
         stack.EnsureReady();
