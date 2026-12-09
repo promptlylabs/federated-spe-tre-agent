@@ -94,8 +94,14 @@ namespace Agent.Api
                 Log.Error(ex, "Federated tasks: finished code runs could not be removed this poll; they are tried again at the next poll");
             }
 
-            if (pending.Count == 0) return;
+            if (pending.Count > 0) await HandlePendingAsync(pending, treName.Trim());
 
+            // After the tasks, so a part that ended in this poll is reported in the same poll.
+            await SendPendingCleanupAsync();
+        }
+
+        private async Task HandlePendingAsync(List<TesTask> pending, string treName)
+        {
             Log.Information("Federated tasks: {Count} pending task(s)", pending.Count);
             var held = 0;
             var heldForEgress = 0;
@@ -112,7 +118,7 @@ namespace Agent.Api
 
                 try
                 {
-                    switch (await ProcessAsync(task, treName.Trim()))
+                    switch (await ProcessAsync(task, treName))
                     {
                         case Hold.InputChecks: held++; break;
                         case Hold.Egress: heldForEgress++; break;
@@ -132,6 +138,75 @@ namespace Agent.Api
             if (heldForEgress > 0)
                 Log.Error("Federated tasks: FederatedEgressSettings BaseUrl/ClientId/ClientSecret are not configured; {Count} result(s) are held for output approval and not released",
                     heldForEgress);
+        }
+
+        /// <summary>
+        /// Goes through the clean-up records: for a part that has ended, retries a result deletion that failed (only those:
+        /// a result is deletable when its part ended without a release, which the failed item already says; a result waiting
+        /// for review or released has no such item) and sends a record Submission hasn't accepted yet. A failure on one
+        /// record is logged and tried again at the next poll.
+        /// </summary>
+        private async Task SendPendingCleanupAsync()
+        {
+            List<string> taskIds;
+            try
+            {
+                taskIds = await _cleanup.ListTaskIdsAsync(CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Error(ex, "Federated tasks: could not list the clean-up records; they are tried again at the next poll");
+                return;
+            }
+
+            foreach (var taskId in taskIds)
+            {
+                try
+                {
+                    var record = await _cleanup.GetAsync(taskId, CancellationToken.None);
+                    if (record is not { Ended: true }) continue;
+
+                    var failed = record.Items.FirstOrDefault(i =>
+                        i.Item == FederatedCleanupItem.Result && i.Action == FederatedCleanupItem.Failed);
+                    if (failed != null && await RetryResultDeletionAsync(taskId, failed))
+                        record = await _cleanup.GetAsync(taskId, CancellationToken.None) ?? record;
+
+                    if (record.Reported) continue;
+
+                    var outcome = await _client.ReportCleanupAsync(taskId, record.Items);
+                    if (!outcome.Accepted)
+                    {
+                        Log.Warning("Federated tasks: Submission did not accept the clean-up report for task {TaskId} (status {Status}, {ErrorCode}); it is sent again at the next poll",
+                            taskId, outcome.StatusCode, outcome.ErrorCode);
+                        continue;
+                    }
+
+                    record.Reported = true;
+                    await _cleanup.SaveAsync(taskId, record, CancellationToken.None);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Log.Error(ex, "Federated tasks: the clean-up of task {TaskId} could not be reported this poll; it is tried again at the next poll", taskId);
+                }
+            }
+        }
+
+        /// <summary>Deletes a result whose earlier deletion failed; true when it now succeeded (and was recorded).</summary>
+        private async Task<bool> RetryResultDeletionAsync(string taskId, FederatedCleanupItem failed)
+        {
+            try
+            {
+                await _outputs.DeleteAsync(taskId, CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Warning(ex, "Federated tasks: could not delete the result of task {TaskId} again; it is tried at the next poll", taskId);
+                return false;
+            }
+
+            await _cleanup.RecordAsync(taskId, CleanupRecords.Item(FederatedCleanupItem.Result, FederatedCleanupItem.Deleted,
+                failed.Sha256!, _clock.GetUtcNow().UtcDateTime), ended: true, CancellationToken.None);
+            return true;
         }
 
         /// <summary>Why a task was left without a report because the site has not configured something.</summary>

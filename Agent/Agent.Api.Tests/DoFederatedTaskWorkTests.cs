@@ -66,6 +66,15 @@ public class DoFederatedTaskWorkTests
         public Task<FederatedReportOutcome> ReportAggregationAsync(FederatedAggregationReport report, byte[]? pooledFile) =>
             throw new NotSupportedException();
 
+        public List<(string TaskId, List<FederatedCleanupItem> Items)> CleanupCalls { get; } = new();
+        public Queue<FederatedReportOutcome> CleanupOutcomes { get; } = new();
+
+        public Task<FederatedReportOutcome> ReportCleanupAsync(string taskId, IReadOnlyList<FederatedCleanupItem> items)
+        {
+            CleanupCalls.Add((taskId, items.ToList()));
+            return Task.FromResult(CleanupOutcomes.Count > 0 ? CleanupOutcomes.Dequeue() : new FederatedReportOutcome(200, null, null, null, null));
+        }
+
         public Task<FederatedReportOutcome> ReportAsync(FederatedTaskResultReport report, byte[]? resultFile)
         {
             Order.Add("report:" + report.State);
@@ -1457,6 +1466,99 @@ public class DoFederatedTaskWorkTests
         var item = Assert.Single(cleanup.Records[T1].Items);
         Assert.Equal(("result", "deleted", sha), (item.Item, item.Action, item.Sha256));
         Assert.True(cleanup.Records[T1].Ended);
+    }
+
+    // The record goes to Submission in the poll its part ends, and once accepted it isn't sent again.
+    [Fact]
+    public async Task An_ended_record_is_reported_once_accepted()
+    {
+        var client = OneTask();
+        Waiting(client.Pending[0]);
+        var outputs = Saved();
+        var sha = ShaOf(outputs.Files[T1]);
+        var approval = new FakeOutputApproval { AutoApprove = false }.Preset(T1, Rejected(sha, "small cells"));
+        var cleanup = new FakeCleanupRecords();
+        var work = Work(client, new FindingReader(), outputs: outputs, approval: approval, cleanup: cleanup);
+
+        await work.Execute();
+        client.Pending.Clear();
+        await work.Execute();
+
+        var call = Assert.Single(client.CleanupCalls);
+        Assert.Equal(T1, call.TaskId);
+        var item = Assert.Single(call.Items);
+        Assert.Equal(("result", "deleted", sha), (item.Item, item.Action, item.Sha256));
+        Assert.True(cleanup.Records[T1].Reported);
+    }
+
+    [Fact]
+    public async Task A_refused_cleanup_report_is_sent_again_at_the_next_poll()
+    {
+        var client = OneTask();
+        Waiting(client.Pending[0]);
+        var outputs = Saved();
+        var approval = new FakeOutputApproval { AutoApprove = false }.Preset(T1, Rejected(ShaOf(outputs.Files[T1]), "small cells"));
+        var cleanup = new FakeCleanupRecords();
+        var work = Work(client, new FindingReader(), outputs: outputs, approval: approval, cleanup: cleanup);
+        client.CleanupOutcomes.Enqueue(new FederatedReportOutcome(503, null, null, null, null));
+
+        await work.Execute();
+        Assert.False(cleanup.Records[T1].Reported);
+        client.Pending.Clear();
+        await work.Execute();
+
+        Assert.Equal(2, client.CleanupCalls.Count);
+        Assert.True(cleanup.Records[T1].Reported);
+    }
+
+    [Fact]
+    public async Task A_failed_deletion_is_retried_and_reported_again()
+    {
+        var client = OneTask();
+        Waiting(client.Pending[0]);
+        var outputs = Saved();
+        outputs.FailDelete = true;
+        var sha = ShaOf(outputs.Files[T1]);
+        var approval = new FakeOutputApproval { AutoApprove = false }.Preset(T1, Rejected(sha, "small cells"));
+        var cleanup = new FakeCleanupRecords();
+        var work = Work(client, new FindingReader(), outputs: outputs, approval: approval, cleanup: cleanup);
+
+        await work.Execute();
+        outputs.FailDelete = false;
+        client.Pending.Clear();
+        await work.Execute();
+
+        Assert.False(outputs.Files.ContainsKey(T1));
+        Assert.Equal(new[] { "failed", "deleted" }, client.CleanupCalls.Select(c => Assert.Single(c.Items).Action));
+        Assert.Equal(sha, client.CleanupCalls[1].Items[0].Sha256);
+        Assert.True(cleanup.Records[T1].Reported);
+    }
+
+    // T1 waits for its review (its part hasn't ended); T2 was released. Neither result is deleted, and only an ended
+    // record is sent.
+    [Fact]
+    public async Task The_retry_never_deletes_a_result_waiting_for_review_or_released()
+    {
+        var client = new FakeClient();
+        var outputs = Saved();
+        outputs.Files[T2] = Encoding.UTF8.GetBytes("{\"schemaVersion\":1}");
+        var cleanup = new FakeCleanupRecords();
+        cleanup.Records[T1] = new CleanupRecord
+        {
+            Items = [new FederatedCleanupItem { Item = "dataset_copy", Action = "deleted", Sha256 = new string('d', 64), At = Now.UtcDateTime }]
+        };
+        cleanup.Records[T2] = new CleanupRecord
+        {
+            Items = [new FederatedCleanupItem { Item = "result", Action = "kept", Sha256 = ShaOf(outputs.Files[T2]), At = Now.UtcDateTime }],
+            Ended = true
+        };
+
+        await Work(client, new FindingReader(), outputs: outputs, cleanup: cleanup).Execute();
+
+        Assert.True(outputs.Files.ContainsKey(T1));
+        Assert.True(outputs.Files.ContainsKey(T2));
+        Assert.Equal(T2, Assert.Single(client.CleanupCalls).TaskId);
+        Assert.False(cleanup.Records[T1].Reported);
     }
 
     [Fact]

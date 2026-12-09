@@ -27,6 +27,12 @@ namespace Agent.Api.FederatedTasks
         /// </summary>
         Task<FederatedReportOutcome> ReportProgressAsync(string taskId, FederatedTaskPhase phase);
 
+        /// <summary>
+        /// Sends what the hospital deleted or kept for its part of the task (the latest list replaces an earlier one).
+        /// Parses the answer like <see cref="ReportAsync"/>; throws only on a network or token failure.
+        /// </summary>
+        Task<FederatedReportOutcome> ReportCleanupAsync(string taskId, IReadOnlyList<FederatedCleanupItem> items);
+
         /// <summary>Aggregator role: the study versions ready for aggregation, each with the released hospitals' values.</summary>
         Task<List<FederatedAggregationJob>> GetPendingAggregationsAsync();
 
