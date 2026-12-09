@@ -2,17 +2,30 @@
 # Usage: deploy/single-server/check-public.sh <public-ip> <tailnet-host>, from a machine OUTSIDE the tailnet.
 # Checks what the internet sees: only ports 80 and 443 open (22 too while ALLOW_SSH=1), only DAAMS's routes and
 # Dare-Control's token routes answer, and the tailnet sites give nothing. Asks for the daams client secret (not shown).
-# Needs nmap and curl. Prints one line per check and exits 1 if any fails.
+# Needs python3 and curl. Prints one line per check and exits 1 if any fails.
 set -u
 ip=$1 tailnet=$2
-command -v nmap >/dev/null || { echo "nmap is needed for the port scan: install it (brew install nmap, apt install nmap)." >&2; exit 1; }
 orch=https://${ORCHESTRATOR_HOST:-orchestrator.spe-lab.promptlyhealth.ai}
 auth=https://${AUTH_HOST:-auth.spe-lab.promptlyhealth.ai}
 failures=0
 check() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: got $2, expected $3"; failures=$((failures + 1)); fi; }
 status() { curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$@"; }
 
-open_ports=$(nmap -Pn -T4 -p- --open -oG - "$ip" | sed -n 's/.*Ports: //p' | tr ',' '\n' | sed -n 's#^ *\([0-9]*\)/open.*#\1#p' | sort -n | tr '\n' ' ')
+# Every TCP port, with Python's standard library only (nothing to install): a port is open when a connection is accepted.
+# The firewall drops the rest, so each waits for the timeout; 500 at a time takes a few minutes.
+open_ports=$(python3 - "$ip" <<'PY'
+import socket, sys
+from concurrent.futures import ThreadPoolExecutor
+
+def is_open(port):
+    with socket.socket() as s:
+        s.settimeout(1.5)
+        return port if s.connect_ex((sys.argv[1], port)) == 0 else None
+
+with ThreadPoolExecutor(500) as pool:
+    print(" ".join(str(p) for p in pool.map(is_open, range(1, 65536)) if p) + " ")
+PY
+)
 check "open ports" "$open_ports" "$([ "${ALLOW_SSH:-0}" = 1 ] && echo '22 80 443 ' || echo '80 443 ')"
 
 check "service-info answers" "$(status "$orch/v1/service-info")" 200
