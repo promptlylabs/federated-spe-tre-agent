@@ -1,0 +1,83 @@
+name: Release the runner image to Harbor
+
+# Builds the runner (runner/) on SPMS's jupyter-acro from the submodule at SPMS_TAG, checks it with runner/test.sh (the
+# workbench drift check, the unit tests and the image checks), and publishes it to Promptly's Harbor as
+# promptly/federated-runner:<RUNNER_VERSION> from images/versions.env. The job summary gives the name with its digest:
+# what each site approves. A published version is never replaced: images/publish-runner.sh refuses, and the release
+# stops before the build. Harbor accepts pushes only from GitHub's runners, so this is how the runner is published.
+#
+# Runs in the `release` environment, limited to main, which holds the Harbor robot (HARBOR_USERNAME / HARBOR_PASSWORD)
+# and the read-only deploy key of the private submodule spms-spe-workbench-images (SPMS_IMAGES_DEPLOY_KEY).
+
+on:
+    workflow_dispatch:
+
+# One release at a time, never cancelled halfway.
+concurrency:
+    group: ${{ github.workflow }}
+    cancel-in-progress: false
+
+permissions:
+    contents: read
+
+env:
+    HARBOR_REGISTRY: registry.promptly.health
+
+jobs:
+    release:
+        name: Build, check and publish the runner
+        runs-on: ubicloud-standard-4
+        timeout-minutes: 120
+        environment: release
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0 # the check below walks main
+
+            - name: Check the commit is on main
+              run: |
+                  set -euo pipefail
+                  if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+                      echo "::error::$GITHUB_SHA ($GITHUB_REF_NAME) is not on main. The runner is released from main."
+                      exit 1
+                  fi
+
+            # The submodule is private: fetched over SSH with its read-only deploy key, checked against GitHub's
+            # published host key.
+            - name: Fetch the submodule
+              env:
+                  DEPLOY_KEY: ${{ secrets.SPMS_IMAGES_DEPLOY_KEY }}
+              run: |
+                  set -euo pipefail
+                  install -m 700 -d ~/.ssh
+                  printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/spms-images
+                  chmod 600 ~/.ssh/spms-images
+                  echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.ssh/known_hosts
+                  git config submodule.upstream/spms-spe-workbench-images.url git@github.com:promptlylabs/spms-spe-workbench-images.git
+                  GIT_SSH_COMMAND='ssh -i ~/.ssh/spms-images -o IdentitiesOnly=yes' git submodule update --init
+                  rm ~/.ssh/spms-images
+
+            - name: Authenticate to Harbor
+              uses: docker/login-action@v3
+              with:
+                  registry: ${{ env.HARBOR_REGISTRY }}
+                  username: ${{ secrets.HARBOR_USERNAME }}
+                  password: ${{ secrets.HARBOR_PASSWORD }}
+
+            - name: Check the version is not published yet
+              run: images/publish-runner.sh --check
+
+            - name: Build and check the runner
+              run: runner/test.sh
+
+            - name: Publish the runner
+              run: |
+                  set -euo pipefail
+                  images/publish-runner.sh | tee publish.log
+                  {
+                      echo "## Published the runner"
+                      echo
+                      echo "Approve it by digest:"
+                      echo
+                      echo "\`$(sed -n 's/^Approve it by digest: //p' publish.log)\`"
+                  } >> "$GITHUB_STEP_SUMMARY"
