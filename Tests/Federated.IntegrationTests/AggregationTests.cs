@@ -69,7 +69,8 @@ public class AggregationTests
         Assert.Equal(ended.PooledResultSha256, audit["result_sha256"]!.GetValue<string>());
         Assert.NotNull(audit["aggregation_started_at"]?.GetValue<string>());
         // Written by the real stack: the submitter and the aggregator's service account, from their tokens.
-        var log = audit["audit_log"]!.AsArray();
+        // my-tre's clean-up report is in it too, whenever it arrives; checked below.
+        var log = audit["audit_log"]!.AsArray().Where(e => e!["type"]!.GetValue<string>() != "cleanup_reported").ToList();
         Assert.Equal(new[] { ("study_submitted", "control-admin"), ("pooled_result_stored", "service-account-federated-aggregator") },
             log.Select(e => (e!["type"]!.GetValue<string>(), e["user"]!.GetValue<string>())));
         Assert.Contains(ended.PooledResultSha256!, log[1]!["details"]!.GetValue<string>());
@@ -80,6 +81,26 @@ public class AggregationTests
             Assert.Matches("^[0-9a-f]{64}$", h!["result_sha256"]!.GetValue<string>());
             Assert.Equal("released", h["phases"]!.AsArray().Last()!["phase"]!.GetValue<string>());
         });
+
+        // my-tre's Agent reports its clean-up at a poll after the release: the dataset copy deleted, the released result kept.
+        var cleanup = await MyCleanupAsync(version.VersionId!);
+        Assert.Equal(new[] { ("dataset_copy", "deleted"), ("result", "kept") },
+            cleanup.Select(i => (i!["item"]!.GetValue<string>(), i["action"]!.GetValue<string>())).OrderBy(x => x.Item1));
+    }
+
+    /// <summary>Polls GetStudyAudit until my-tre's clean-up is in it, triggering the Agent's poll every 15 s.</summary>
+    private async Task<JsonArray> MyCleanupAsync(string versionId)
+    {
+        var until = DateTime.UtcNow + Await.PhaseWait;
+        while (true)
+        {
+            await stack.Agent.TriggerAsync();
+            var audit = await stack.Submission.GetStudyAuditAsync(versionId);
+            var mine = audit["hospitals"]!.AsArray().Single(h => h!["tre"]!.GetValue<string>() == StackSettings.Tre);
+            if (mine!["cleanup"] is JsonArray cleanup) return cleanup;
+            if (DateTime.UtcNow > until) throw new TimeoutException($"study version {versionId}: no clean-up from my-tre after {Await.PhaseWait}");
+            await Task.Delay(TimeSpan.FromSeconds(15));
+        }
     }
 
     [SkippableFact]
