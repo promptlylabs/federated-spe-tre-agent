@@ -66,7 +66,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
             foreach (var part in version.Parts.Where(p => !FederatedTaskPhases.IsFinal(p.Phase)))
             {
-                part.RequestCancel(nowUtc);
+                part.RequestCancel(nowUtc, FederatedActor.Orchestrator);
             }
 
             return true;

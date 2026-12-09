@@ -76,5 +76,11 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         [JsonProperty("phase")] public string Phase { get; set; } = "";
         [JsonProperty("at")] public DateTime At { get; set; }
         [JsonProperty("error_code", NullValueHandling = NullValueHandling.Ignore)] public string? ErrorCode { get; set; }
+
+        /// <summary>The reason: the reviewer's for a rejection at output approval, otherwise the Agent's or Submission's message.</summary>
+        [JsonProperty("error_message", NullValueHandling = NullValueHandling.Ignore)] public string? ErrorMessage { get; set; }
+
+        /// <summary>Who made the change: the hospital for what it reports, a user or the orchestrator for a cancel or a rename.</summary>
+        [JsonProperty("actor")] public FederatedActor? Actor { get; set; }
     }
 }

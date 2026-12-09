@@ -144,7 +144,7 @@ namespace Submission.Api.Services
         /// Gives the version the canceled outcome and asks every unfinished part to cancel: a queued part is cancelled at
         /// once, a running or waiting one waits in canceling until its hospital confirms. Nothing is saved here.
         /// </summary>
-        public static void RequestCancel(FederatedStudyVersion version, DateTime atUtc, FederatedStop stop)
+        public static void RequestCancel(FederatedStudyVersion version, DateTime atUtc, FederatedStop stop, FederatedActor actor)
         {
             version.Outcome = FederatedStudyOutcome.Canceled;
             version.OutcomeReason = stop.Reason;
@@ -154,7 +154,7 @@ namespace Submission.Api.Services
             version.OutcomeAt = atUtc;
             foreach (var part in version.Parts)
             {
-                part.RequestCancel(atUtc);
+                part.RequestCancel(atUtc, actor);
             }
         }
 
@@ -189,12 +189,14 @@ namespace Submission.Api.Services
                     {
                         Tre = p.TreName,
                         TaskId = p.TaskId,
-                        Phases = p.PhaseChanges.OrderBy(c => c.At).ThenBy(c => c.Id)
-                            .Select(c => new FederatedPhaseAudit
+                        Phases = Ordered(p.PhaseChanges)
+                            .Select((c, i) => new FederatedPhaseAudit
                             {
                                 Phase = FederatedTaskPhases.ToWire(c.Phase),
                                 At = DateTime.SpecifyKind(c.At, DateTimeKind.Utc),
-                                ErrorCode = c.ErrorCode
+                                ErrorCode = c.ErrorCode,
+                                ErrorMessage = c.ErrorMessage,
+                                Actor = PhaseActor(version, p, c, i == 0 ? null : Ordered(p.PhaseChanges)[i - 1])
                             })
                             .ToList(),
                         ResultSha256 = p.Phase == FederatedTaskPhase.Released ? p.ResultSha256 : null,
@@ -202,6 +204,38 @@ namespace Submission.Api.Services
                     })
                     .ToList()
             };
+        }
+
+        private static List<FederatedTaskPhaseChange> Ordered(IEnumerable<FederatedTaskPhaseChange> changes) =>
+            changes.OrderBy(c => c.At).ThenBy(c => c.Id).ToList();
+
+        /// <summary>
+        /// Who made a phase change: the stored actor, or for a row from before it was stored: queued is the submitter's;
+        /// canceling, or canceled straight from queued, is the person who stopped the study (stopped_by) or else the
+        /// orchestrator; failed with tre_renamed is the orchestrator's; anything else the hospital reported.
+        /// </summary>
+        public static FederatedActor PhaseActor(FederatedStudyVersion version, FederatedTask part, FederatedTaskPhaseChange change,
+            FederatedTaskPhaseChange? previous)
+        {
+            if (change.ActorKind is { } kind && change.ActorName is { } name)
+            {
+                return new FederatedActor(kind, name);
+            }
+
+            switch (change.Phase)
+            {
+                case FederatedTaskPhase.Queued:
+                    return version.SubmittedBy is { } by ? FederatedActor.User(by) : FederatedActor.Orchestrator;
+                case FederatedTaskPhase.Canceling:
+                case FederatedTaskPhase.Canceled when previous is null || previous.Phase == FederatedTaskPhase.Queued:
+                    return version.StoppedBy is { } stopper && stopper != FederatedStop.Orchestrator
+                        ? FederatedActor.User(stopper)
+                        : FederatedActor.Orchestrator;
+                case FederatedTaskPhase.Failed when change.ErrorCode == FederatedTaskErrorCodes.TreRenamed:
+                    return FederatedActor.Orchestrator;
+                default:
+                    return FederatedActor.Hospital(part.TreName);
+            }
         }
 
         /// <summary>Shown when a hospital's n is hidden so that a small one can't be worked out by subtraction.</summary>

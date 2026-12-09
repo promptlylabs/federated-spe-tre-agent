@@ -53,7 +53,8 @@ namespace Submission.Api.Services
                         $"version {version.Version} of study '{version.StudyId}' already ended: {outcome.ToWire()}");
                 }
 
-                FederatedStudyVersions.RequestCancel(version, DateTime.UtcNow, stop);
+                FederatedStudyVersions.RequestCancel(version, DateTime.UtcNow, stop,
+                    FederatedActor.User(user.FindFirst("preferred_username")?.Value ?? "unknown"));
                 FederatedAudit.Add(_db, auditType, user, http,
                     new { versionId = version.VersionId, studyId = version.StudyId, version = version.Version, reason = stop.Reason,
                         stoppedBy = stop.StoppedBy, stopReason = stop.StopReason });

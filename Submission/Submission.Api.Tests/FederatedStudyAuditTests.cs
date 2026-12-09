@@ -115,6 +115,100 @@ namespace Submission.Api.Tests
             Assert.Equal((status, code), (obj.StatusCode!.Value, Assert.IsType<FederatedApiError>(obj.Value).ErrorCode));
         }
 
+        /// <summary>A version for tre-a and tre-b, both running, no outcome yet.</summary>
+        private FederatedStudyVersion SeedRunning()
+        {
+            var version = new FederatedStudyVersion
+            {
+                VersionId = Guid.NewGuid(), StudyId = "study-1", Version = 1, Sites = "tre-a|tre-b", CodeSha256 = new string('c', 64),
+                TesTaskJson = "{}", SubmittedAt = At, SubmittedBy = "control-admin", DeadlineAt = At.AddDays(7)
+            };
+            foreach (var (treId, tre) in new[] { (1, "tre-a"), (2, "tre-b") })
+            {
+                var part = new FederatedTask { TaskId = Guid.NewGuid(), TreId = treId, TreName = tre, StudyId = "study-1", TesTaskJson = "{}", SubmittedAt = At };
+                part.MoveTo(FederatedTaskPhase.Queued, At, FederatedActor.User("control-admin"));
+                part.MoveTo(FederatedTaskPhase.Running, At.AddMinutes(1), FederatedActor.Hospital(tre));
+                version.Parts.Add(part);
+            }
+
+            _db.FederatedStudyVersions.Add(version);
+            _db.SaveChanges();
+            return version;
+        }
+
+        private async Task<FederatedPhaseAudit> LastPhaseOfAsync(FederatedStudyVersion version, string tre)
+        {
+            var audit = Assert.IsType<FederatedStudyAuditView>(Assert.IsType<OkObjectResult>(await Studies().GetStudyAudit(version.VersionId.ToString())).Value);
+            return audit.Hospitals.Single(h => h.Tre == tre).Phases.Last();
+        }
+
+        // The hospital moves its own part; an admin's cancel, the deadline and a TRE rename move it too, and are named.
+        [Theory]
+        [InlineData("hospital", "waiting_for_output_approval", "hospital", "tre-b")]
+        [InlineData("cancel", "canceling", "user", "control-admin")]
+        [InlineData("deadline", "canceling", "orchestrator", "orchestrator")]
+        [InlineData("rename", "failed", "user", "tre-admin")]
+        public async Task Each_phase_change_names_its_actor(string path, string phase, string kind, string name)
+        {
+            var version = SeedRunning();
+            var partB = version.Parts.Single(p => p.TreName == "tre-b");
+            switch (path)
+            {
+                case "hospital":
+                    var agent = new FederatedTaskController(_db, _store, IntakeSettings.Default(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
+                    {
+                        ControllerContext = new ControllerContext
+                        {
+                            HttpContext = new DefaultHttpContext
+                            {
+                                User = new ClaimsPrincipal(new ClaimsIdentity(
+                                    [new Claim("azp", "tre-b-client"), new Claim("preferred_username", "service-account-tre-b-client")], "test"))
+                            }
+                        }
+                    };
+                    Assert.IsType<OkObjectResult>(await agent.ReportProgress(new FederatedTaskProgressReport
+                        { TaskId = partB.TaskId.ToString(), Phase = "waiting_for_output_approval" }));
+                    break;
+                case "cancel":
+                    Assert.IsType<OkObjectResult>(await Studies().Cancel(version.VersionId.ToString()));
+                    break;
+                case "deadline":
+                    await FederatedStudySweep.SweepOnceAsync(_db, At.AddDays(8), 1440, CancellationToken.None);
+                    break;
+                case "rename":
+                    _db.Tres.Single(t => t.Id == 2).Name = "tre-b2";
+                    await FederatedTaskRenames.SaveWithSweepAsync(_db, 2, "tre-b2", FederatedActor.User("tre-admin"));
+                    break;
+            }
+
+            var last = await LastPhaseOfAsync(version, "tre-b");
+            Assert.Equal((phase, kind, name), (last.Phase, last.Actor!.Kind, last.Actor.Name));
+        }
+
+        // Rows from before the actor was stored get one when read: queued is the submitter's, a reported phase the
+        // hospital's, a cancel the person who stopped the study or else the orchestrator.
+        [Theory]
+        [InlineData(null, "orchestrator", "orchestrator")]
+        [InlineData("dana", "user", "dana")]
+        [InlineData(FederatedStop.Orchestrator, "orchestrator", "orchestrator")]
+        public async Task An_older_phase_change_without_an_actor_is_given_one_when_read(string? stoppedBy, string kind, string name)
+        {
+            var version = Seed(bReleased: false);
+            var audit = Assert.IsType<FederatedStudyAuditView>(Assert.IsType<OkObjectResult>(await Studies().GetStudyAudit(version.VersionId.ToString())).Value);
+            var b = audit.Hospitals.Single(h => h.Tre == "tre-b").Phases;
+            Assert.Equal(("user", "control-admin"), (b[0].Actor!.Kind, b[0].Actor!.Name));
+            Assert.Equal(("hospital", "tre-b", "small cells"), (b.Last().Actor!.Kind, b.Last().Actor!.Name, b.Last().ErrorMessage));
+
+            var open = SeedRunning();
+            foreach (var part in open.Parts) part.PhaseChanges.ForEach(c => { c.ActorKind = null; c.ActorName = null; });
+            open.StoppedBy = stoppedBy;
+            open.Parts[0].RequestCancel(At.AddMinutes(5));
+            _db.SaveChanges();
+
+            var canceling = await LastPhaseOfAsync(open, "tre-a");
+            Assert.Equal(("canceling", kind, name), (canceling.Phase, canceling.Actor!.Kind, canceling.Actor.Name));
+        }
+
         [Fact]
         public async Task Enqueue_records_the_submitter_and_writes_an_audit_entry()
         {

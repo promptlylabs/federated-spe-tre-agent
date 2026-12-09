@@ -263,7 +263,7 @@ namespace Submission.Api.Controllers
                 var n = validation.AnalysisDocument!.Result.N;
                 apply = t =>
                 {
-                    t.MoveTo(FederatedTaskPhase.Released, DateTime.UtcNow);
+                    t.MoveTo(FederatedTaskPhase.Released, DateTime.UtcNow, FederatedActor.Hospital(t.TreName));
                     t.ResultN = n;
                     t.ResultBucket = bucket;
                     t.ResultKey = key;
@@ -286,14 +286,14 @@ namespace Submission.Api.Controllers
                 apply = rejectedPhase is { } rejected
                     ? t =>
                     {
-                        t.Reject(rejected, DateTime.UtcNow, errorCode, form.ErrorMessage!);
+                        t.Reject(rejected, DateTime.UtcNow, errorCode, form.ErrorMessage!, FederatedActor.Hospital(t.TreName));
                         t.DatasetSha256 = form.DatasetSha256;
                         t.ScanRulesVersion = form.ScanRulesVersion;
                         t.ScanRulesSha256 = form.ScanRulesSha256;
                     }
                     : t =>
                     {
-                        t.Fail(DateTime.UtcNow, state.Value, errorCode, form.ErrorMessage);
+                        t.Fail(DateTime.UtcNow, state.Value, errorCode, form.ErrorMessage, FederatedActor.Hospital(t.TreName));
                         t.DatasetSha256 = form.DatasetSha256;
                         t.ScanRulesVersion = form.ScanRulesVersion;
                         t.ScanRulesSha256 = form.ScanRulesSha256;
@@ -487,7 +487,7 @@ namespace Submission.Api.Controllers
                     }
                 }
 
-                task.MoveTo(phase, DateTime.UtcNow);
+                task.MoveTo(phase, DateTime.UtcNow, FederatedActor.Hospital(task.TreName));
                 try
                 {
                     await _DbContext.SaveChangesAsync(cancellationToken);
