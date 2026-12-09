@@ -228,7 +228,11 @@ public class DoFederatedAggregationWorkTests
 
         await Work().Execute();
 
-        var result = JsonDocument.Parse(_client.Reports[^1].File!).RootElement.GetProperty("result");
+        var document = JsonDocument.Parse(_client.Reports[^1].File!).RootElement;
+        var result = document.GetProperty("result");
+        // Pooled from two hospitals: the duplicates note, exactly once.
+        Assert.Equal("[{\"code\":\"duplicates_possible\",\"text\":\"Pooled from several hospitals: a person treated at more than one of them can be counted more than once.\"}]",
+            document.GetProperty("notes").GetRawText());
         // M (4) is withheld, then F (11) with it, so M is not the pooled n minus F.
         Assert.Equal("[[null],[null]]", result.GetProperty("tables")[0].GetProperty("cells").GetRawText());
         Assert.Equal(2, result.GetProperty("checks").GetProperty("withheldCells").GetInt32());

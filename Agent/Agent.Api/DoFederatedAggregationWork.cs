@@ -330,6 +330,7 @@ namespace Agent.Api
                 CodeSha256 = job.CodeSha256,
                 Sites = sites,
                 CompletedAt = completedAt,
+                Notes = FederatedPooledResultDocument.NotesFor(sites),
                 Result = new FederatedPooledResult
                 {
                     N = n, Value = value.Clone(), Tables = tables.Tables,

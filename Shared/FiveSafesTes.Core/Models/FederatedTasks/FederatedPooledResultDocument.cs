@@ -16,7 +16,22 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         public string CodeSha256 { get; set; } = string.Empty;
         public int Sites { get; set; }
         public DateTimeOffset CompletedAt { get; set; }
+        /// <summary>
+        /// How to read the result: fixed notes, each a code (for DAAMS to word in its own language) and an English sentence.
+        /// A result pooled from several hospitals always carries <see cref="DuplicatesPossible"/>; see <see cref="NotesFor"/>.
+        /// </summary>
+        public List<FederatedResultNote> Notes { get; set; } = [];
         public FederatedPooledResult Result { get; set; } = new();
+
+        /// <summary>No person identifiers cross hospitals, so a person seen at several of them is counted at each.</summary>
+        public static FederatedResultNote DuplicatesPossible => new()
+        {
+            Code = "duplicates_possible",
+            Text = "Pooled from several hospitals: a person treated at more than one of them can be counted more than once."
+        };
+
+        /// <summary>The notes a pooled result from this many hospitals carries: the duplicates note from 2 hospitals up.</summary>
+        public static List<FederatedResultNote> NotesFor(int sites) => sites >= 2 ? [DuplicatesPossible] : [];
 
         private static readonly JsonSerializerOptions Options = new()
         {
@@ -98,8 +113,22 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                 return "field 'sites' is not the number of hospitals that released a result";
             }
 
+            var expectedNotes = NotesFor(releasedSites);
+            if (doc.Notes.Count != expectedNotes.Count
+                || doc.Notes.Zip(expectedNotes).Any(pair => pair.First.Code != pair.Second.Code || pair.First.Text != pair.Second.Text))
+            {
+                return $"field 'notes' is not the notes for {releasedSites} hospitals";
+            }
+
             return null;
         }
+    }
+
+    /// <summary>A fixed note on how to read a result: <see cref="Code"/> for programs, <see cref="Text"/> for people.</summary>
+    public sealed class FederatedResultNote
+    {
+        public string Code { get; set; } = string.Empty;
+        public string Text { get; set; } = string.Empty;
     }
 
     public sealed class FederatedPooledResult

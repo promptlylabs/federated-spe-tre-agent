@@ -117,11 +117,12 @@ namespace Submission.Api.Tests
         private const string Checks = "{\"minimum\":10,\"withheldCells\":0,\"valueChecked\":false}";
 
         private static byte[] Pooled(FederatedStudyVersion v, int sites = 2, long n = 4, string value = "{\"n\":4,\"mean_age\":35.0}",
-            string? checks = Checks) =>
+            string? checks = Checks, IEnumerable<FederatedResultNote>? notes = null) =>
             Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
             {
                 schemaVersion = 1, studyId = v.StudyId, version = v.Version, versionId = v.VersionId, codeSha256 = v.CodeSha256,
                 sites, completedAt = Ready,
+                notes = (notes ?? FederatedPooledResultDocument.NotesFor(sites)).Select(x => new { code = x.Code, text = x.Text }),
                 result = checks == null
                     ? (object)new { kind = "aggregate", n, value = JsonDocument.Parse(value).RootElement, tables = Array.Empty<object>() }
                     : new { kind = "aggregate", n, value = JsonDocument.Parse(value).RootElement, tables = Array.Empty<object>(), checks = JsonDocument.Parse(checks).RootElement }
@@ -257,6 +258,9 @@ namespace Submission.Api.Tests
         [InlineData("no checks")]
         [InlineData("value checked")]
         [InlineData("none")]
+        [InlineData("no notes")]
+        [InlineData("other note text")]
+        [InlineData("extra note")]
         public async Task Aggregated_with_a_document_that_does_not_match_is_refused(string wrong)
         {
             var version = Seed(FederatedStudyOutcome.ReadyForAggregation, "{\"n\":3}", "{\"n\":1}");
@@ -270,6 +274,11 @@ namespace Submission.Api.Tests
                 // The marker that aggregate()'s values were not checked for small numbers must be there, and must say so.
                 "no checks" => Pooled(version, checks: null),
                 "value checked" => Pooled(version, checks: Checks.Replace("false", "true")),
+                // A result pooled from several hospitals must carry the duplicates note, exactly and only once.
+                "no notes" => Pooled(version, notes: []),
+                "other note text" => Pooled(version, notes: [new FederatedResultNote
+                    { Code = "duplicates_possible", Text = FederatedPooledResultDocument.DuplicatesPossible.Text + " " }]),
+                "extra note" => Pooled(version, notes: [FederatedPooledResultDocument.DuplicatesPossible, FederatedPooledResultDocument.DuplicatesPossible]),
                 _ => null
             };
 
