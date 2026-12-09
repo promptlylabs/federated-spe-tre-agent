@@ -128,6 +128,13 @@ namespace Submission.Api.Tests
                     : new { kind = "aggregate", n, value = JsonDocument.Parse(value).RootElement, tables = Array.Empty<object>(), checks = JsonDocument.Parse(checks).RootElement }
             }));
 
+        private static byte[] WithNullNotes(byte[] document)
+        {
+            var json = System.Text.Json.Nodes.JsonNode.Parse(document)!.AsObject();
+            json["notes"] = null;
+            return Encoding.UTF8.GetBytes(json.ToJsonString());
+        }
+
         private static IFormFile File(byte[] bytes) => new FormFile(new MemoryStream(bytes), 0, bytes.Length, FederatedReportFields.ResultFile, "pooled.json");
 
         private Task<IActionResult> Report(FederatedStudyVersion v, string phase, string? errorCode = null, byte[]? file = null, int? errorLine = null) =>
@@ -261,6 +268,7 @@ namespace Submission.Api.Tests
         [InlineData("no notes")]
         [InlineData("other note text")]
         [InlineData("extra note")]
+        [InlineData("null notes")]
         public async Task Aggregated_with_a_document_that_does_not_match_is_refused(string wrong)
         {
             var version = Seed(FederatedStudyOutcome.ReadyForAggregation, "{\"n\":3}", "{\"n\":1}");
@@ -279,6 +287,7 @@ namespace Submission.Api.Tests
                 "other note text" => Pooled(version, notes: [new FederatedResultNote
                     { Code = "duplicates_possible", Text = FederatedPooledResultDocument.DuplicatesPossible.Text + " " }]),
                 "extra note" => Pooled(version, notes: [FederatedPooledResultDocument.DuplicatesPossible, FederatedPooledResultDocument.DuplicatesPossible]),
+                "null notes" => WithNullNotes(Pooled(version)),
                 _ => null
             };
 

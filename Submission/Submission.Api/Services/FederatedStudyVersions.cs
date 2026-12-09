@@ -161,7 +161,10 @@ namespace Submission.Api.Services
             }
         }
 
-        /// <summary>The study-deadline reasons: a part cut off by them timed out, it wasn't cancelled by a person.</summary>
+        /// <summary>
+        /// The study-deadline reasons: a part cut off by them timed out, it wasn't cancelled by a person. Read only for parts
+        /// cancelled before the deadline cause was recorded on their cancel step (<see cref="FederatedStudyOutcomes.DeadlineCause"/>).
+        /// </summary>
         private static readonly HashSet<string> DeadlineReasons =
             [FederatedStudyOutcomeReasons.Timeout, FederatedStudyOutcomeReasons.TimeoutBelowMinimum];
 
@@ -179,8 +182,11 @@ namespace Submission.Api.Services
                 FederatedTaskPhase.RejectedAtOutputApproval => (false, "rejected_at_output_approval"),
                 FederatedTaskPhase.Failed when part.ErrorCode == FederatedTaskErrorCodes.Timeout => (false, "timed_out"),
                 FederatedTaskPhase.Failed => (false, "failed"),
-                FederatedTaskPhase.Canceled when version.OutcomeReason is { } reason && DeadlineReasons.Contains(reason) => (false, "timed_out"),
-                FederatedTaskPhase.Canceled => (false, "canceled"),
+                // Cancelled, or still stopping in a version that has its outcome (its hospital hasn't confirmed yet).
+                FederatedTaskPhase.Canceled or FederatedTaskPhase.Canceling when version.Outcome is not null =>
+                    part.PhaseChanges.Any(c => c.ErrorCode == FederatedStudyOutcomes.DeadlineCause)
+                    || version.OutcomeReason is { } reason && DeadlineReasons.Contains(reason)
+                        ? (false, "timed_out") : (false, "canceled"),
                 _ => (false, "not_finished")
             };
 
@@ -211,8 +217,11 @@ namespace Submission.Api.Services
                 PooledResultSha256 = version.PooledResultSha256,
                 Hospitals = version.Parts
                     .OrderBy(p => sites.IndexOf(p.TreName))
-                    .Select(p => new FederatedHospitalAudit
+                    .Select(p =>
                     {
+                        var (contributed, reason) = Contribution(p, version);
+                        return new FederatedHospitalAudit
+                        {
                         Tre = p.TreName,
                         TaskId = p.TaskId,
                         Phases = p.PhaseChanges.OrderBy(c => c.At).ThenBy(c => c.Id)
@@ -225,8 +234,9 @@ namespace Submission.Api.Services
                             .ToList(),
                         ResultSha256 = p.Phase == FederatedTaskPhase.Released ? p.ResultSha256 : null,
                         AcroEvidenceSha256 = p.Phase == FederatedTaskPhase.Released ? p.AcroEvidenceSha256 : null,
-                        Contributed = Contribution(p, version).Contributed,
-                        NotContributedReason = Contribution(p, version).Reason
+                        Contributed = contributed,
+                        NotContributedReason = reason
+                        };
                     })
                     .ToList()
             };

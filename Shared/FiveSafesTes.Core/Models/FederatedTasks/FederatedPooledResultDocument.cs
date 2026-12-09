@@ -114,7 +114,8 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             }
 
             var expectedNotes = NotesFor(releasedSites);
-            if (doc.Notes.Count != expectedNotes.Count
+            // "notes": null, or a null entry, reads as null: refused like any other wrong notes.
+            if (doc.Notes is null || doc.Notes.Any(note => note is null) || doc.Notes.Count != expectedNotes.Count
                 || doc.Notes.Zip(expectedNotes).Any(pair => pair.First.Code != pair.Second.Code || pair.First.Text != pair.Second.Text))
             {
                 return $"field 'notes' is not the notes for {releasedSites} hospitals";

@@ -106,15 +106,20 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>
         /// Cancels the task as the phase graph allows: a queued task to canceled at once, a running or waiting task to
         /// canceling until its hospital confirms. Returns what happened; only <see cref="FederatedTaskTransition.Apply"/>
-        /// changes the task.
+        /// changes the task. A <paramref name="cause"/> is kept on the recorded step only (see
+        /// <see cref="FederatedStudyOutcomes.DeadlineCause"/>), never as the task's own error code.
         /// </summary>
-        public FederatedTaskTransition RequestCancel(DateTime atUtc)
+        public FederatedTaskTransition RequestCancel(DateTime atUtc, string? cause = null)
         {
             var next = Phase == FederatedTaskPhase.Queued ? FederatedTaskPhase.Canceled : FederatedTaskPhase.Canceling;
             var transition = FederatedTaskPhases.Check(Phase, next);
             if (transition == FederatedTaskTransition.Apply)
             {
                 MoveTo(next, atUtc);
+                if (cause != null)
+                {
+                    PhaseChanges[^1].ErrorCode = cause;
+                }
             }
 
             return transition;

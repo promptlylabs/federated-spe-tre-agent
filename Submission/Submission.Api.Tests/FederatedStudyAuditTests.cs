@@ -273,8 +273,13 @@ namespace Submission.Api.Tests
         [InlineData("tre-a|tre-b", "Canceled", null, "Incomplete", "timeout_below_minimum", false, "timed_out")]
         [InlineData("tre-a|tre-b", "Canceled", null, "Canceled", "canceled_by_researcher", false, "canceled")]
         [InlineData("tre-a|tre-b", "WaitingForOutputApproval", null, null, null, false, "not_finished")]
+        // Cut off by the deadline, then the version stopped by the researcher before it was pooled: still timed out.
+        [InlineData("tre-a|tre-b", "Canceled", null, "Canceled", "canceled_by_researcher", false, "timed_out", true)]
+        // Still stopping in a version that has its outcome: as a cancelled hospital, not "not finished".
+        [InlineData("tre-a|tre-b", "Canceling", null, "Canceled", "canceled_by_researcher", false, "canceled")]
+        [InlineData("tre-a|tre-b", "Canceling", null, "Incomplete", "timeout_below_minimum", false, "timed_out", true)]
         public void The_audit_says_whether_each_hospital_contributed(string sites, string phase, string? errorCode, string? outcome,
-            string? reason, bool contributed, string? notContributedReason)
+            string? reason, bool contributed, string? notContributedReason, bool cutByDeadline = false)
         {
             var version = new FederatedStudyVersion
             {
@@ -287,6 +292,11 @@ namespace Submission.Api.Tests
                 TaskId = Guid.NewGuid(), TreId = 1, TreName = "tre-a", StudyId = "study-1", TesTaskJson = "{}", SubmittedAt = At,
                 Phase = Enum.Parse<FederatedTaskPhase>(phase), ErrorCode = errorCode
             });
+            if (cutByDeadline)
+            {
+                version.Parts[0].PhaseChanges.Add(new FederatedTaskPhaseChange
+                    { Phase = FederatedTaskPhase.Canceling, At = At, ErrorCode = FederatedStudyOutcomes.DeadlineCause });
+            }
 
             var hospital = Assert.Single(FederatedStudyVersions.ToAudit(version).Hospitals);
 
