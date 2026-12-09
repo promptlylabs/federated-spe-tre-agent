@@ -264,6 +264,7 @@ namespace Submission.Api.Tests
         [InlineData("tre-a|tre-b", "Released", null, "Aggregated", "all_final", true, null)]
         [InlineData("tre-a", "Released", null, "Aggregated", "all_final", true, null)]
         [InlineData("tre-a|tre-b", "Released", null, "Incomplete", "minimum_unreachable", false, "no_pooled_result")]
+        [InlineData("tre-a|tre-b", "Released", null, "ReadyForAggregation", "all_final", false, "not_finished")]
         [InlineData("tre-a|tre-b", "RejectedByInputChecks", "unsafe_code", "Incomplete", "minimum_unreachable", false, "rejected_by_input_checks")]
         [InlineData("tre-a|tre-b", "RejectedAtOutputApproval", "rejected_by_reviewer", "Aggregated", "all_final", false, "rejected_at_output_approval")]
         [InlineData("tre-a|tre-b", "Failed", "run_failed", "Aggregated", "all_final", false, "failed")]

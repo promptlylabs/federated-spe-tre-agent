@@ -173,7 +173,7 @@ namespace Submission.Api.Services
             part.Phase switch
             {
                 FederatedTaskPhase.Released when version.Outcome == FederatedStudyOutcome.Aggregated => (true, null),
-                FederatedTaskPhase.Released when version.Outcome is null => (false, "not_finished"),
+                FederatedTaskPhase.Released when version.Outcome is null or FederatedStudyOutcome.ReadyForAggregation => (false, "not_finished"),
                 FederatedTaskPhase.Released => (false, "no_pooled_result"),
                 FederatedTaskPhase.RejectedByInputChecks => (false, "rejected_by_input_checks"),
                 FederatedTaskPhase.RejectedAtOutputApproval => (false, "rejected_at_output_approval"),
