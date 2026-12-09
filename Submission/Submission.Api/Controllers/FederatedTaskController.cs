@@ -734,6 +734,7 @@ namespace Submission.Api.Controllers
                 Details = x.HistoricFormData,
                 Actor = FederatedAudit.ActorOf(x)
             }).ToList();
+            audit.Trail = FederatedStudyVersions.Trail(version, entries);
             return Ok(audit);
         }
 

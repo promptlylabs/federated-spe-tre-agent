@@ -837,13 +837,14 @@ namespace Submission.Api.Tests
         [InlineData(4L, 16.0, 20.0, "FederatedTaskSettings:StudyTimeoutMinutes must be more than 0", 0)]
         [InlineData(4L, 16.0, 20.0, "FederatedTaskSettings:StudySweepSeconds must be more than 0", 10080, 0)]
         [InlineData(4L, 16.0, 20.0, "FederatedTaskSettings:AggregationTimeoutMinutes must be more than 0", 10080, 300, 0)]
-        public void Non_positive_maximums_are_problems(long cpu, double ram, double disk, string problem, int timeoutMinutes = 10080,
-            int sweepSeconds = 300, int aggregationMinutes = 1440)
+        [InlineData(4L, 16.0, 20.0, "FederatedTaskSettings:AuditRetentionDays must be at least 365", 10080, 300, 1440, 364)]
+        public void Wrong_settings_are_problems(long cpu, double ram, double disk, string problem, int timeoutMinutes = 10080,
+            int sweepSeconds = 300, int aggregationMinutes = 1440, int retentionDays = 365)
         {
             var settings = new FederatedTaskSettings
             {
                 MaxCpuCores = cpu, MaxRamGb = ram, MaxDiskGb = disk, StudyTimeoutMinutes = timeoutMinutes, StudySweepSeconds = sweepSeconds,
-                AggregationTimeoutMinutes = aggregationMinutes
+                AggregationTimeoutMinutes = aggregationMinutes, AuditRetentionDays = retentionDays
             };
 
             Assert.Equal([problem], settings.Problems());

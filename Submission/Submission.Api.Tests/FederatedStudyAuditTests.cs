@@ -267,6 +267,35 @@ namespace Submission.Api.Tests
                 : await Studies("reader").GetTaskResult(taskA), 503, "storage_unavailable");
         }
 
+        private async Task<List<FederatedTrailItem>> TrailOfAsync(FederatedStudyVersion version) =>
+            Assert.IsType<FederatedStudyAuditView>(Assert.IsType<OkObjectResult>(await Studies().GetStudyAudit(version.VersionId.ToString())).Value).Trail;
+
+        // One list in time order: the hospitals' phase changes and the audit entries, each with its actor. At the same
+        // instant an entry comes before a phase change, so the order is the same on every read.
+        [Fact]
+        public async Task GetStudyAudit_merges_the_entries_and_the_phase_changes_in_time_order()
+        {
+            var version = SeedRunning();
+            version.Parts.Single(p => p.TreName == "tre-b").Reject(FederatedTaskPhase.RejectedAtOutputApproval, At.AddMinutes(2),
+                FederatedTaskErrorCodes.RejectedByReviewer, "small cells", FederatedActor.Hospital("tre-b"));
+            _db.AuditLogs.Add(new AuditLog { LogType = LogType.FederatedStudySubmitted, Date = At, LoggedInUserName = "control-admin",
+                HistoricFormData = $"{{\"versionId\":\"{version.VersionId}\"}}" });
+            _db.SaveChanges();
+            Assert.IsType<OkObjectResult>(await Studies().Cancel(version.VersionId.ToString()));
+
+            var trail = await TrailOfAsync(version);
+
+            Assert.Equal(new[]
+            {
+                ("study_submitted", "user"), ("phase_changed", "user"), ("phase_changed", "user"), ("phase_changed", "hospital"),
+                ("phase_changed", "hospital"), ("phase_changed", "hospital"), ("phase_changed", "user"), ("study_canceled", "user")
+            }, trail.Select(i => (i.Type, i.Actor.Kind)));
+            var rejection = trail.Single(i => i.Phase == "rejected_at_output_approval");
+            Assert.Equal(("tre-b", "rejected_by_reviewer", "small cells", At.AddMinutes(2)), (rejection.Tre, rejection.ErrorCode, rejection.ErrorMessage, rejection.At));
+            Assert.Equal(version.Parts.Single(p => p.TreName == "tre-b").TaskId, rejection.TaskId);
+            Assert.Equal(trail.Select(i => (i.Type, i.Tre, i.Phase)), (await TrailOfAsync(version)).Select(i => (i.Type, i.Tre, i.Phase)));
+        }
+
         private async Task<List<FederatedAuditLogEntry>> LogOfAsync(FederatedStudyVersion version) =>
             Assert.IsType<FederatedStudyAuditView>(Assert.IsType<OkObjectResult>(await Studies().GetStudyAudit(version.VersionId.ToString())).Value).Log;
 

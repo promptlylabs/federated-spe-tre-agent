@@ -1,3 +1,4 @@
+using FiveSafesTes.Core.Models;
 using FiveSafesTes.Core.Models.FederatedTasks;
 using FiveSafesTes.Core.Models.Tes;
 using Newtonsoft.Json;
@@ -204,6 +205,39 @@ namespace Submission.Api.Services
                     })
                     .ToList()
             };
+        }
+
+        /// <summary>
+        /// The version's trail: its audit entries and every hospital's phase changes, merged in time order. At the same
+        /// instant an entry comes first; then each kind by id, so every read gives the same order. The parts and their phase
+        /// changes must be loaded.
+        /// </summary>
+        public static List<FederatedTrailItem> Trail(FederatedStudyVersion version, IEnumerable<AuditLog> entries)
+        {
+            var items = entries.Select(e => (At: DateTime.SpecifyKind(e.Date, DateTimeKind.Utc), Kind: 0, Id: e.Id, Item: new FederatedTrailItem
+            {
+                At = DateTime.SpecifyKind(e.Date, DateTimeKind.Utc),
+                Type = FederatedAudit.Types[e.LogType],
+                Actor = FederatedAudit.ActorOf(e),
+                Details = e.HistoricFormData
+            })).ToList();
+            foreach (var part in version.Parts)
+            {
+                var changes = Ordered(part.PhaseChanges);
+                items.AddRange(changes.Select((c, i) => (At: DateTime.SpecifyKind(c.At, DateTimeKind.Utc), Kind: 1, Id: c.Id, Item: new FederatedTrailItem
+                {
+                    At = DateTime.SpecifyKind(c.At, DateTimeKind.Utc),
+                    Type = "phase_changed",
+                    Actor = PhaseActor(version, part, c, i == 0 ? null : changes[i - 1]),
+                    Tre = part.TreName,
+                    TaskId = part.TaskId,
+                    Phase = FederatedTaskPhases.ToWire(c.Phase),
+                    ErrorCode = c.ErrorCode,
+                    ErrorMessage = c.ErrorMessage
+                })));
+            }
+
+            return items.OrderBy(x => x.At.Ticks).ThenBy(x => x.Kind).ThenBy(x => x.Id).Select(x => x.Item).ToList();
         }
 
         private static List<FederatedTaskPhaseChange> Ordered(IEnumerable<FederatedTaskPhaseChange> changes) =>
