@@ -102,6 +102,9 @@ namespace Submission.Api.Services
                 ? version.AggregationErrorLine?.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
             Add(metadata, "result_sha256", version.PooledResultSha256);
             var sites = version.Sites.Split('|').ToList();
+            // The stored result's notes, by code, from the same list the pooled file carries (none for one hospital's result).
+            Add(metadata, "result_notes", version.PooledResultSha256 is null ? null
+                : string.Join(',', FederatedPooledResultDocument.NotesFor(sites.Count).Select(n => n.Code)) is { Length: > 0 } codes ? codes : null);
             // Only once the version has an outcome, when no other hospital can release: a figure shown earlier could be masked
             // by a later release, and subtracting it from the pooled n would undo the masking.
             var shownN = version.Outcome is null
