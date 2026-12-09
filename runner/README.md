@@ -478,6 +478,16 @@ To publish:
    Sites approve that value (on the trial server, `RUNNER_IMAGE` in
    `site.env`).
 
+Published versions. A site approves the full name with its digest
+(Submission's `ApprovedRunnerImages`, each Agent's `ApprovedImages`), and
+DAAMS puts the same value in each task's executor `image`:
+
+| Version | Base (SPMS tag) | Name with digest | Published |
+|---|---|---|---|
+| 2.0.1 | `spe-runtime-jupyter-acro` 1.2.1 | `registry.promptly.health/promptly/federated-runner:2.0.1@sha256:e5d407c1afc4fae0cbb68f1ee42dd3fe1aa00f99a99011f866549f56fa1d2cdd` | 9 Dec 2026, release run [48264736808](https://github.com/promptlylabs/federated-spe-tre-agent/actions/runs/48264736808) |
+
+Add a row for each new version, from the job summary.
+
 The workflow needs this setup once, by a repo admin:
 
 1. In this repo, make an environment named `release` (Settings >
