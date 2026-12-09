@@ -49,6 +49,10 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         [MaxLength(64)]
         public string? ResultSha256 { get; set; }
 
+        /// <summary>Lowercase hex SHA-256 of the result's ACRO evidence (result.acro as written), when it has one.</summary>
+        [MaxLength(64)]
+        public string? AcroEvidenceSha256 { get; set; }
+
         /// <summary>
         /// The hospital's n (the result's n), kept when its result arrives so the study's metadata can show it to DAAMS for the
         /// SPMS reviewer, masked below the minimum. Never the hospital's values.

@@ -195,11 +195,21 @@ namespace Submission.Api.Tests
             Assert.Equal(TesState.QUEUEDEnum, host.Row().State);
         }
 
-        [Fact]
-        public async Task Valid_report_passes_the_pipeline()
+        // The ACRO evidence hash is over result.acro exactly as written (the spaces too), so anyone can recompute it from the
+        // released file; a result without evidence, or with "acro": null, has none.
+        [Theory]
+        [InlineData("{ \"tables\" : [ ] }")]
+        [InlineData("null")]
+        [InlineData(null)]
+        public async Task Valid_report_passes_the_pipeline(string? acro)
         {
             await using var host = await StartAsync();
             var bytes = ValidDocument(host.TaskId);
+            if (acro != null)
+            {
+                bytes = System.Text.Encoding.UTF8.GetBytes(System.Text.Encoding.UTF8.GetString(bytes)
+                    .Replace("\"result\":{", "\"result\":{\"acro\":" + acro + ","));
+            }
 
             using var response = await host.Client.PostAsync("api/FederatedTask/ReportResult", Report(host.TaskId, bytes));
 
@@ -213,6 +223,8 @@ namespace Submission.Api.Tests
             Assert.Equal(sha, row.ResultSha256);
             Assert.Equal(new string('a', 64), row.DatasetSha256);
             Assert.Equal(bytes, stored.Value);
+            Assert.Equal(acro is null or "null" ? null : Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(acro))), row.AcroEvidenceSha256);
         }
     }
 }

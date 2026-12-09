@@ -260,6 +260,7 @@ namespace Submission.Api.Controllers
 
                 var bucket = _resultStore.Bucket;
                 var datasetSha = validation.DatasetSha256;
+                var acroSha = validation.AcroEvidenceSha256;
                 var n = validation.AnalysisDocument!.Result.N;
                 apply = t =>
                 {
@@ -268,6 +269,7 @@ namespace Submission.Api.Controllers
                     t.ResultBucket = bucket;
                     t.ResultKey = key;
                     t.ResultSha256 = sha;
+                    t.AcroEvidenceSha256 = acroSha;
                     t.DatasetSha256 = datasetSha;
                     t.ScanRulesVersion = form.ScanRulesVersion;
                     t.ScanRulesSha256 = form.ScanRulesSha256;
