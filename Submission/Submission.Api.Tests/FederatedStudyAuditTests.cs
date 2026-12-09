@@ -20,12 +20,21 @@ namespace Submission.Api.Tests
     public class FederatedStudyAuditTests
     {
         private static readonly DateTime At = new(2026, 11, 25, 12, 0, 0, DateTimeKind.Utc);
-        private readonly ApplicationDbContext _db;
+        private readonly SaveFailingDb _db;
         private readonly FakeResultStore _store = new();
+
+        /// <summary>The database, with a switch to make the next saves fail (a database that doesn't answer).</summary>
+        private sealed class SaveFailingDb(DbContextOptions<ApplicationDbContext> options) : ApplicationDbContext(options)
+        {
+            public bool FailSaves { get; set; }
+
+            public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) =>
+                FailSaves ? throw new InvalidOperationException("the database did not answer") : base.SaveChangesAsync(cancellationToken);
+        }
 
         public FederatedStudyAuditTests()
         {
-            _db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+            _db = new SaveFailingDb(new DbContextOptionsBuilder<ApplicationDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
             _db.Tres.Add(new Tre { Id = 1, Name = "tre-a", AdminUsername = "a", KeycloakClientId = "tre-a-client", About = "", FormData = "" });
             _db.Tres.Add(new Tre { Id = 2, Name = "tre-b", AdminUsername = "b", KeycloakClientId = "tre-b-client", About = "", FormData = "" });
             _db.SaveChanges();
@@ -207,6 +216,55 @@ namespace Submission.Api.Tests
 
             var canceling = await LastPhaseOfAsync(open, "tre-a");
             Assert.Equal(("canceling", kind, name), (canceling.Phase, canceling.Actor!.Kind, canceling.Actor.Name));
+        }
+
+        /// <summary>A version whose pooled result and tre-a's result are stored; returns tre-a's task id.</summary>
+        private (FederatedStudyVersion Version, string TaskA, byte[] Pooled, byte[] Hospital) SeedReadable()
+        {
+            var pooled = Encoding.UTF8.GetBytes("{\"pooled\":true}");
+            var version = Seed(bReleased: true, pooled);
+            var hospital = Encoding.UTF8.GetBytes("{\"hospital\":\"a\"}");
+            var partA = version.Parts.Single(p => p.TreName == "tre-a");
+            partA.ResultBucket = _store.Bucket;
+            partA.ResultKey = "1/a.json";
+            partA.ResultSha256 = FederatedResultDocumentJson.Sha256Hex(hospital);
+            _store.Objects["1/a.json"] = hospital;
+            _db.SaveChanges();
+            return (version, partA.TaskId.ToString(), pooled, hospital);
+        }
+
+        // A served result is an entry with the reader and the SHA-256 served; a 404 writes nothing.
+        [Theory]
+        [InlineData("result_read")]
+        [InlineData("hospital_result_read")]
+        public async Task Reading_a_result_is_recorded(string type)
+        {
+            var (version, taskA, pooled, hospital) = SeedReadable();
+            var read = type == "result_read"
+                ? await Studies("reader").GetStudyResult(version.VersionId.ToString())
+                : await Studies("reader").GetTaskResult(taskA);
+            Assert.IsType<FileContentResult>(read);
+            AssertError(type == "result_read"
+                ? await Studies("reader").GetStudyResult(Guid.NewGuid().ToString())
+                : await Studies("reader").GetTaskResult(Guid.NewGuid().ToString()), 404, type == "result_read" ? "study_not_found" : "task_not_found");
+
+            var entry = Assert.Single(await LogOfAsync(version), e => e.Type.EndsWith("read"));
+            Assert.Equal((type, "user", "reader"), (entry.Type, entry.Actor!.Kind, entry.Actor.Name));
+            Assert.Contains(FederatedResultDocumentJson.Sha256Hex(type == "result_read" ? pooled : hospital), entry.Details);
+        }
+
+        // No read without its entry: when the entry can't be saved, nothing is served.
+        [Theory]
+        [InlineData("result_read")]
+        [InlineData("hospital_result_read")]
+        public async Task A_read_whose_entry_cannot_be_saved_serves_nothing(string type)
+        {
+            var (version, taskA, _, _) = SeedReadable();
+            _db.FailSaves = true;
+
+            AssertError(type == "result_read"
+                ? await Studies("reader").GetStudyResult(version.VersionId.ToString())
+                : await Studies("reader").GetTaskResult(taskA), 503, "storage_unavailable");
         }
 
         private async Task<List<FederatedAuditLogEntry>> LogOfAsync(FederatedStudyVersion version) =>

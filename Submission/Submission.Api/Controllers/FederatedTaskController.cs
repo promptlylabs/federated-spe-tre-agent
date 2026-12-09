@@ -685,6 +685,13 @@ namespace Submission.Api.Controllers
                 return Error(StatusCodes.Status500InternalServerError, FederatedTaskErrorCodes.InternalError, "the stored pooled result does not match its hash");
             }
 
+            if (await RecordReadAsync(FiveSafesTes.Core.Models.LogType.FederatedResultRead,
+                    new { versionId = version.VersionId, studyId = version.StudyId, version = version.Version, sha256 = version.PooledResultSha256 },
+                    cancellationToken) is { } notRecorded)
+            {
+                return notRecorded;
+            }
+
             Response.Headers["X-Content-Type-Options"] = "nosniff";
             return File(bytes, "application/json", $"{versionId}.json");
         }
@@ -775,6 +782,7 @@ namespace Submission.Api.Controllers
 
             var task = await _DbContext.FederatedTasks
                 .AsNoTracking()
+                .Include(x => x.StudyVersion)
                 .FirstOrDefaultAsync(x => x.TaskId == taskId, cancellationToken);
             if (task == null)
             {
@@ -812,8 +820,36 @@ namespace Submission.Api.Controllers
                     "stored result failed its integrity check");
             }
 
+            if (await RecordReadAsync(FiveSafesTes.Core.Models.LogType.FederatedHospitalResultRead,
+                    new { versionId = task.StudyVersion?.VersionId, tre = task.TreName, taskId = task.TaskId, sha256 = task.ResultSha256 },
+                    cancellationToken) is { } notRecorded)
+            {
+                return notRecorded;
+            }
+
             Response.Headers["X-Content-Type-Options"] = "nosniff";
             return File(bytes, "application/json", $"{task.TaskId}.json");
+        }
+
+        /// <summary>
+        /// Records a read of a result before it is served: null when saved, otherwise 503 storage_unavailable, and nothing
+        /// is served (no read without its entry).
+        /// </summary>
+        private async Task<ObjectResult?> RecordReadAsync(FiveSafesTes.Core.Models.LogType type, object details, CancellationToken cancellationToken)
+        {
+            var entry = FederatedAudit.Add(_DbContext, type, User, HttpContext, details);
+            try
+            {
+                await _DbContext.SaveChangesAsync(cancellationToken);
+                return null;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _DbContext.Entry(entry).State = EntityState.Detached;
+                Log.Error(ex, "The read of a federated result could not be recorded ({Type}); it is not served", type);
+                return Error(StatusCodes.Status503ServiceUnavailable, FederatedTaskErrorCodes.StorageUnavailable,
+                    "the read could not be recorded, try again later");
+            }
         }
 
         /// <summary>
