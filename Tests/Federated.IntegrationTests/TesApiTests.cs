@@ -120,6 +120,7 @@ public class TesApiTests
     {
         stack.EnsureReady();
         var dataset = $"daams_{Guid.NewGuid():N}";
+        await stack.CoverAsync(StackSettings.Tre, dataset);
         try
         {
             await stack.Storage.PutDatasetFileAsync(dataset, "cohort.csv",

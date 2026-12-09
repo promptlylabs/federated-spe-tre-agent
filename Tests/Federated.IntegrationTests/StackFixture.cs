@@ -49,6 +49,23 @@ public sealed class StackFixture : IAsyncLifetime
     public ResultStore Results { get; }
     public OtherTreAgent OtherTre { get; }
 
+    /// <summary>
+    /// Adds a dataset with a fresh name to what the dev permit covers at a hospital (the fake DAAMS's dev-only route), so a
+    /// study on it passes the permit check; the hospital's own checks then judge the dataset.
+    /// </summary>
+    public async Task CoverAsync(string site, string dataset, string permitId = StackSettings.ActivePermit)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"http://{Host}:5040/api/permits/{Uri.EscapeDataString(permitId)}/hospitals")
+        {
+            // A string body carries its Content-Length, which the fake DAAMS reads (JsonContent streams without one).
+            Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(new { taxNumber = site, dataset }),
+                System.Text.Encoding.UTF8, "application/json")
+        };
+        request.Headers.Add("X-API-Key", "dev-daams-key");
+        using var response = await http.SendAsync(request);
+        response.EnsureSuccessStatusCode();
+    }
+
     public async Task InitializeAsync()
     {
         var readiness = await CheckAsync(Host, SubmissionAnswersAsync, FindProblemAsync);

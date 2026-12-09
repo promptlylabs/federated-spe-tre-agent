@@ -15,7 +15,11 @@ public class InputGateTests
     public async Task Hospital_input_checks_stop_a_task_for_a_dataset_the_hospital_does_not_hold()
     {
         stack.EnsureReady();
-        var queued = await stack.Submission.EnqueueCodeAsync($"missing_{Guid.NewGuid():N}", Code.CountRows);
+        var missing = $"missing_{Guid.NewGuid():N}";
+        // The permit covers it: the hospital's own check must be what stops it.
+        await stack.CoverAsync(StackSettings.Tre, missing);
+        await stack.CoverAsync(StackSettings.OtherTre, missing);
+        var queued = await stack.Submission.EnqueueCodeAsync(missing, Code.CountRows);
         Assert.Equal(200, queued.Status);
 
         var end = await Await.UntilSettledAsync(stack, queued.Id!, Await.PhaseWait);
@@ -32,6 +36,8 @@ public class InputGateTests
     {
         stack.EnsureReady();
         var dataset = $"ambiguous_{Guid.NewGuid():N}";
+        await stack.CoverAsync(StackSettings.Tre, dataset);
+        await stack.CoverAsync(StackSettings.OtherTre, dataset);
         try
         {
             await stack.Storage.PutDatasetFileAsync(dataset, "a.csv", "age,sex\n30,F\n");
