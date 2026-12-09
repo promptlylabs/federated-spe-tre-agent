@@ -42,8 +42,9 @@ namespace Agent.Api
         public DoFederatedTaskWork(IFederatedTaskClient client, IDatasetReader reader, IFederatedTaskExecution execution,
             IResultOutputStore outputs, IOutputApproval approval, IEgressReviewClient egress, IConfiguration config,
             TimeProvider clock, FederatedTaskSettings settings, AgentStartTime startedAt, ICodeScanner scanner,
-            TrustedTaskKeys trustedKeys, DockerFaultTimes? dockerFaults = null)
+            TrustedTaskKeys trustedKeys, ICleanupRecordStore cleanup, DockerFaultTimes? dockerFaults = null)
         {
+            _cleanup = cleanup;
             _trustedKeys = trustedKeys;
             _dockerFaults = dockerFaults ?? new DockerFaultTimes();
             _client = client;
@@ -514,9 +515,15 @@ namespace Agent.Api
                 await _approval.WithdrawAndCloseAsync(storeKey, CanceledReason, CancellationToken.None);
 
             // A store error is thrown: the task keeps its phase and the cancel is tried again at the next poll.
+            var saved = await _outputs.TryGetAsync(storeKey, CancellationToken.None);
             await _outputs.DeleteAsync(storeKey, CancellationToken.None);
+            if (saved != null)
+                await _cleanup.RecordAsync(storeKey, CleanupRecords.Item(FederatedCleanupItem.Result, FederatedCleanupItem.Deleted,
+                    FederatedResultDocumentJson.Sha256Hex(saved), _clock.GetUtcNow().UtcDateTime), ended: false, CancellationToken.None);
 
             var outcome = await _client.ReportProgressAsync(taskId, FederatedTaskPhase.Canceled);
+            if (outcome.Accepted)
+                await _cleanup.RecordAsync(storeKey, null, ended: true, CancellationToken.None);
             if (outcome.Accepted)
                 Log.Information("Federated tasks: task {TaskId} cancelled; its review is closed and its result removed from the TRE", taskId);
             else
@@ -635,6 +642,9 @@ namespace Agent.Api
             if (IsAlreadyFinal(outcome))
             {
                 Log.Warning("Federated tasks: task {TaskId} was already reported to Submission; the error report was not recorded", report.TaskId);
+                // It may have been released: the result is never deleted on this answer, the part is only marked ended.
+                if (Guid.TryParse(report.TaskId, out var final))
+                    await _cleanup.RecordAsync(final.ToString("D"), null, ended: true, CancellationToken.None);
                 return true;
             }
 
@@ -645,7 +655,46 @@ namespace Agent.Api
                 return false;
             }
 
+            await EndWithoutReleaseAsync(report.TaskId);
             return true;
+        }
+
+        private readonly ICleanupRecordStore _cleanup;
+
+        /// <summary>
+        /// The part ended without a release (its final report is settled): its result, if one was saved, never left the
+        /// hospital, so it is deleted (or recorded as failed, for the clean-up retry); the record is marked ended. The run,
+        /// and with it the dataset copy, is removed by the caller and recorded by the execution.
+        /// </summary>
+        private async Task EndWithoutReleaseAsync(string taskId)
+        {
+            if (!Guid.TryParse(taskId, out var guid)) return;
+            var storeKey = guid.ToString("D");
+            FederatedCleanupItem? item = null;
+            try
+            {
+                if (await _outputs.TryGetAsync(storeKey, CancellationToken.None) is { } bytes)
+                {
+                    var sha = FederatedResultDocumentJson.Sha256Hex(bytes);
+                    try
+                    {
+                        await _outputs.DeleteAsync(storeKey, CancellationToken.None);
+                        item = CleanupRecords.Item(FederatedCleanupItem.Result, FederatedCleanupItem.Deleted, sha, _clock.GetUtcNow().UtcDateTime);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        Log.Warning(ex, "Federated tasks: could not delete the result of task {TaskId}; it is tried again", storeKey);
+                        item = CleanupRecords.Item(FederatedCleanupItem.Result, FederatedCleanupItem.Failed, sha, _clock.GetUtcNow().UtcDateTime,
+                            CleanupRecords.StorageReason);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Error(ex, "Federated tasks: could not read the saved result of task {TaskId} to delete it", storeKey);
+            }
+
+            await _cleanup.RecordAsync(storeKey, item, ended: true, CancellationToken.None);
         }
 
         /// <summary>Sets the rules the task's code was scanned with on a final report.</summary>
@@ -692,6 +741,10 @@ namespace Agent.Api
 
         private async Task VerifyAndMarkReleasedAsync(string taskId, string storeKey, string sha, FederatedReportOutcome outcome)
         {
+            // Released: the result is kept, as the hospital's record of what left.
+            await _cleanup.RecordAsync(storeKey, CleanupRecords.Item(FederatedCleanupItem.Result, FederatedCleanupItem.Kept, sha,
+                _clock.GetUtcNow().UtcDateTime), ended: true, CancellationToken.None);
+
             if (outcome.ResultKey == null || outcome.ResultSha256 == null)
             {
                 Log.Warning("Federated tasks: Submission's answer for task {TaskId} had no result key or sha256; the TRE copy is not tagged", taskId);

@@ -444,6 +444,7 @@ void AddDependencies(WebApplicationBuilder builder, ConfigurationManager configu
     builder.Services.AddSingleton<ICodeScanner, SemgrepCodeScanner>();
     builder.Services.AddScoped<IFederatedTaskExecution, CodeExecution>();
     builder.Services.AddScoped<IResultOutputStore, MinioResultOutputStore>();
+    builder.Services.AddScoped<ICleanupRecordStore, MinioCleanupRecordStore>();
     builder.Services.AddScoped<IFederatedTokenSource, KeycloakFederatedTokenSource>();
     builder.Services.AddScoped<IFederatedTaskClient, FederatedTaskClient>();
     builder.Services.AddScoped<IOutputReviewStore, MinioOutputReviewStore>();
