@@ -161,6 +161,29 @@ namespace Submission.Api.Services
             }
         }
 
+        /// <summary>The study-deadline reasons: a part cut off by them timed out, it wasn't cancelled by a person.</summary>
+        private static readonly HashSet<string> DeadlineReasons =
+            [FederatedStudyOutcomeReasons.Timeout, FederatedStudyOutcomeReasons.TimeoutBelowMinimum];
+
+        /// <summary>
+        /// Whether a hospital's result went into the version's result, and why not: a released part contributed only to a version
+        /// whose result is stored (result_ready); otherwise its final phase, a run timeout or the study's deadline says why.
+        /// </summary>
+        private static (bool Contributed, string? Reason) Contribution(FederatedTask part, FederatedStudyVersion version) =>
+            part.Phase switch
+            {
+                FederatedTaskPhase.Released when version.Outcome == FederatedStudyOutcome.Aggregated => (true, null),
+                FederatedTaskPhase.Released when version.Outcome is null => (false, "not_finished"),
+                FederatedTaskPhase.Released => (false, "no_pooled_result"),
+                FederatedTaskPhase.RejectedByInputChecks => (false, "rejected_by_input_checks"),
+                FederatedTaskPhase.RejectedAtOutputApproval => (false, "rejected_at_output_approval"),
+                FederatedTaskPhase.Failed when part.ErrorCode == FederatedTaskErrorCodes.Timeout => (false, "timed_out"),
+                FederatedTaskPhase.Failed => (false, "failed"),
+                FederatedTaskPhase.Canceled when version.OutcomeReason is { } reason && DeadlineReasons.Contains(reason) => (false, "timed_out"),
+                FederatedTaskPhase.Canceled => (false, "canceled"),
+                _ => (false, "not_finished")
+            };
+
         /// <summary>The audit trail of a version. The parts and their phase changes must be loaded.</summary>
         public static FederatedStudyAuditView ToAudit(FederatedStudyVersion version)
         {
@@ -200,7 +223,10 @@ namespace Submission.Api.Services
                                 ErrorCode = c.ErrorCode
                             })
                             .ToList(),
-                        ResultSha256 = p.Phase == FederatedTaskPhase.Released ? p.ResultSha256 : null
+                        ResultSha256 = p.Phase == FederatedTaskPhase.Released ? p.ResultSha256 : null,
+                        AcroEvidenceSha256 = p.Phase == FederatedTaskPhase.Released ? p.AcroEvidenceSha256 : null,
+                        Contributed = Contribution(p, version).Contributed,
+                        NotContributedReason = Contribution(p, version).Reason
                     })
                     .ToList()
             };
