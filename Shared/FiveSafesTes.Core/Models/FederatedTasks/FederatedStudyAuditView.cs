@@ -52,6 +52,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         /// <summary>The entry's JSON details (version, study, and the pooled hash or the failure a retry followed).</summary>
         [JsonProperty("details")] public string? Details { get; set; }
+
+        /// <summary>Who did it: a user, a hospital, the orchestrator or the aggregator.</summary>
+        [JsonProperty("actor")] public FederatedActor? Actor { get; set; }
     }
 
     [JsonObject(IsReference = false)]

@@ -401,7 +401,7 @@ namespace Submission.Api.Controllers
             var items = report.Items!.Select(i => i!).ToList();
             task.CleanupJson = JsonConvert.SerializeObject(items);
             task.CleanupReportedAt = DateTime.UtcNow;
-            FederatedAudit.Add(_DbContext, FiveSafesTes.Core.Models.LogType.FederatedCleanupReported, User, HttpContext,
+            FederatedAudit.Add(_DbContext, FiveSafesTes.Core.Models.LogType.FederatedCleanupReported, FederatedActor.Hospital(task.TreName), User, HttpContext,
                 new { versionId = task.StudyVersion?.VersionId, tre = task.TreName, taskId = task.TaskId, items });
             await _DbContext.SaveChangesAsync(cancellationToken);
             Log.Information("Federated task {TaskId}: clean-up reported by TRE {Tre}: {Items}", task.TaskId, task.TreName,
@@ -724,7 +724,8 @@ namespace Submission.Api.Controllers
                 Type = FederatedAudit.Types[x.LogType],
                 User = x.LoggedInUserName,
                 At = DateTime.SpecifyKind(x.Date, DateTimeKind.Utc),
-                Details = x.HistoricFormData
+                Details = x.HistoricFormData,
+                Actor = FederatedAudit.ActorOf(x)
             }).ToList();
             return Ok(audit);
         }

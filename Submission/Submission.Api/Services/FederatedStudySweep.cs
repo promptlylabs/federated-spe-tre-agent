@@ -67,6 +67,7 @@ namespace Submission.Api.Services
                     var version = await db.FederatedStudyVersions.SingleAsync(x => x.Id == id, ct);
                     if (FederatedStudyOutcomes.EndAtPermitEnd(version, nowUtc))
                     {
+                        FederatedAudit.OutcomeDecided(db, version, FederatedActor.Orchestrator);
                         await db.SaveChangesAsync(ct);
                         failed++;
                         Log.Information("Federated study version {VersionId} ({StudyId} v{Version}) was not pooled before its data permit ended: canceled, permit_ended",
@@ -79,6 +80,7 @@ namespace Submission.Api.Services
                         continue;
                     }
 
+                    FederatedAudit.OutcomeDecided(db, version, FederatedActor.Orchestrator);
                     await db.SaveChangesAsync(ct);
                     failed++;
                     Log.Warning("Federated study version {VersionId} ({StudyId} v{Version}) was not pooled within {Minutes} minutes: failed, aggregation_timeout",
@@ -131,6 +133,7 @@ namespace Submission.Api.Services
                         continue;
                     }
 
+                    FederatedAudit.OutcomeDecided(db, version, FederatedActor.Orchestrator);
                     await db.SaveChangesAsync(ct);
                     decided++;
                     Log.Information(

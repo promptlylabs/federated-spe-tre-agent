@@ -209,6 +209,66 @@ namespace Submission.Api.Tests
             Assert.Equal(("canceling", kind, name), (canceling.Phase, canceling.Actor!.Kind, canceling.Actor.Name));
         }
 
+        private async Task<List<FederatedAuditLogEntry>> LogOfAsync(FederatedStudyVersion version) =>
+            Assert.IsType<FederatedStudyAuditView>(Assert.IsType<OkObjectResult>(await Studies().GetStudyAudit(version.VersionId.ToString())).Value).Log;
+
+        // What the orchestrator decides on its own, and what the aggregator reports, is in the trail with who decided it.
+        [Theory]
+        [InlineData("deadline", "outcome_decided", "orchestrator", "incomplete")]
+        [InlineData("ready", "outcome_decided", "orchestrator", "ready_for_aggregation")]
+        [InlineData("aggregation_timeout", "outcome_decided", "orchestrator", "failed")]
+        [InlineData("permit_end_at_poll", "outcome_decided", "orchestrator", "canceled")]
+        [InlineData("running", "aggregation_started", "aggregator", null)]
+        [InlineData("failed", "outcome_decided", "aggregator", "failed")]
+        public async Task Each_decision_of_the_orchestrator_is_an_entry(string path, string type, string kind, string? outcome)
+        {
+            FederatedStudyVersion version;
+            const string aggregator = "service-account-federated-aggregator";
+            switch (path)
+            {
+                case "deadline":
+                    version = SeedRunning();
+                    await FederatedStudySweep.SweepOnceAsync(_db, At.AddDays(8), 1440, CancellationToken.None);
+                    break;
+                case "ready":
+                    version = SeedRunning();
+                    foreach (var part in version.Parts) part.MoveTo(FederatedTaskPhase.Released, At.AddMinutes(2), FederatedActor.Hospital(part.TreName));
+                    _db.SaveChanges();
+                    await FederatedStudySweep.SweepOnceAsync(_db, At.AddMinutes(3), 1440, CancellationToken.None);
+                    break;
+                case "aggregation_timeout":
+                    version = Seed(bReleased: true);
+                    await FederatedStudySweep.SweepOnceAsync(_db, At.AddDays(3), 1440, CancellationToken.None);
+                    break;
+                case "permit_end_at_poll":
+                    version = Seed(bReleased: true);
+                    version.PermitEndsAt = At.AddMinutes(10);
+                    _db.SaveChanges();
+                    await Aggregation(aggregator).GetPendingAggregations();
+                    // The sweep sees it already ended: still one entry.
+                    await FederatedStudySweep.SweepOnceAsync(_db, DateTime.UtcNow, 1440, CancellationToken.None);
+                    break;
+                case "running":
+                    version = Seed(bReleased: true);
+                    version.AggregationStartedAt = null;
+                    _db.SaveChanges();
+                    Assert.IsType<OkObjectResult>(await Aggregation(aggregator).ReportAggregation(
+                        new FederatedAggregationReportForm { VersionId = version.VersionId.ToString(), Phase = "running" }, null));
+                    break;
+                default:
+                    version = Seed(bReleased: true);
+                    Assert.IsType<OkObjectResult>(await Aggregation(aggregator).ReportAggregation(
+                        new FederatedAggregationReportForm { VersionId = version.VersionId.ToString(), Phase = "failed", ErrorCode = "code_error" }, null));
+                    break;
+            }
+
+            var entry = Assert.Single(await LogOfAsync(version), e => e.Type == type);
+            Assert.Equal(kind, entry.Actor!.Kind);
+            Assert.Equal(kind == "aggregator" ? aggregator : "orchestrator", entry.Actor.Name);
+            if (outcome != null) Assert.Contains($"\"outcome\":\"{outcome}\"", entry.Details);
+            Assert.Contains(version.VersionId.ToString(), entry.Details);
+        }
+
         [Fact]
         public async Task Enqueue_records_the_submitter_and_writes_an_audit_entry()
         {
@@ -225,7 +285,7 @@ namespace Submission.Api.Tests
         }
 
         [Fact]
-        public async Task Cancel_and_retry_write_audit_entries_but_a_failed_report_does_not()
+        public async Task Cancel_retry_and_the_aggregator_s_reports_write_audit_entries()
         {
             var open = new FederatedStudyVersion
             {
@@ -251,9 +311,10 @@ namespace Submission.Api.Tests
             await Aggregation("service-account-federated-aggregator").ReportAggregation(
                 new FederatedAggregationReportForm { VersionId = ready.VersionId.ToString(), Phase = "failed", ErrorCode = "code_error" }, null);
 
-            Assert.Equal(new[] { LogType.FederatedStudyCanceled, LogType.FederatedAggregationRetried },
+            Assert.Equal(new[] { LogType.FederatedStudyCanceled, LogType.FederatedAggregationRetried, LogType.FederatedAggregationStarted, LogType.FederatedOutcomeDecided },
                 _db.AuditLogs.OrderBy(a => a.Id).Select(a => a.LogType));
-            Assert.Equal(new[] { "alice", "bob" }, _db.AuditLogs.OrderBy(a => a.Id).Select(a => a.LoggedInUserName));
+            Assert.Equal(new[] { "alice", "bob", "service-account-federated-aggregator", "service-account-federated-aggregator" },
+                _db.AuditLogs.OrderBy(a => a.Id).Select(a => a.LoggedInUserName));
         }
 
         [Fact]
@@ -286,8 +347,7 @@ namespace Submission.Api.Tests
                 new FederatedAggregationReportForm { VersionId = version.VersionId.ToString(), Phase = "aggregated" },
                 new FormFile(new MemoryStream(pooled), 0, pooled.Length, "result", "pooled.json")));
 
-            var audit = Assert.Single(_db.AuditLogs);
-            Assert.Equal(LogType.FederatedPooledResultStored, audit.LogType);
+            var audit = Assert.Single(_db.AuditLogs, a => a.LogType == LogType.FederatedPooledResultStored);
             Assert.Contains(FederatedResultDocumentJson.Sha256Hex(pooled), audit.HistoricFormData);
         }
 
@@ -387,9 +447,16 @@ namespace Submission.Api.Tests
 
             var audit = Assert.IsType<FederatedStudyAuditView>(Assert.IsType<OkObjectResult>(await Studies().GetStudyAudit(version.VersionId.ToString())).Value);
 
-            var entry = Assert.Single(audit.Log);
+            var entry = Assert.Single(audit.Log, e => e.Type == "aggregation_retried");
             Assert.Equal(("aggregation_retried", "bob"), (entry.Type, entry.User));
             Assert.Contains("run_failed", entry.Details);
+            Assert.Equal(("user", "bob"), (entry.Actor!.Kind, entry.Actor.Name));
+
+            // An entry written before the actor was stored, with no user: the orchestrator.
+            _db.AuditLogs.Add(new AuditLog { LogType = LogType.FederatedStudyCanceled, Date = At, HistoricFormData = $"{{\"versionId\":\"{version.VersionId}\"}}" });
+            _db.SaveChanges();
+            var old = Assert.Single(await LogOfAsync(version), e => e.Type == "study_canceled");
+            Assert.Equal(("orchestrator", "orchestrator"), (old.Actor!.Kind, old.Actor.Name));
         }
 
         [Fact]
