@@ -63,6 +63,11 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         /// <summary>The hash of the hospital's released result file, when it released one.</summary>
         [JsonProperty("result_sha256")] public string? ResultSha256 { get; set; }
+        /// <summary>
+        /// What the hospital reported it deleted or kept after the task (its latest report): [] for nothing to clean,
+        /// absent when it hasn't reported (an Agent not yet updated, or a report still on its way).
+        /// </summary>
+        [JsonProperty("cleanup", NullValueHandling = NullValueHandling.Ignore)] public List<FederatedCleanupItem>? Cleanup { get; set; }
     }
 
     [JsonObject(IsReference = false)]

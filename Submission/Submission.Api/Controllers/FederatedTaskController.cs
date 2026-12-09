@@ -351,6 +351,64 @@ namespace Submission.Api.Controllers
                 "the task is being updated by other reports, try again");
         }
 
+        /// <summary>
+        /// A TRE Agent reports what it deleted or kept for one of its ended tasks (its copy of the dataset, the result). The
+        /// latest report is kept on the task and shown in GetStudyAudit; each report is also an audit-log entry. A report may
+        /// come again with changed items (a failed deletion that later succeeded).
+        /// </summary>
+        [Authorize(Roles = "dare-tre-admin")]
+        [HttpPost]
+        [Route("ReportCleanup")]
+        [ValidateModelState]
+        [SwaggerOperation("ReportCleanup")]
+        [SwaggerResponse(statusCode: 200, description: "Recorded")]
+        [SwaggerResponse(statusCode: 400, type: typeof(FederatedApiError), description: "")]
+        [SwaggerResponse(statusCode: 403, description: "The caller is not a TRE Agent service account")]
+        [SwaggerResponse(statusCode: 404, type: typeof(FederatedApiError), description: "")]
+        [SwaggerResponse(statusCode: 409, type: typeof(FederatedApiError), description: "")]
+        public virtual async Task<IActionResult> ReportCleanup([FromBody] FederatedCleanupReport report, CancellationToken cancellationToken = default)
+        {
+            var tre = ControllerHelpers.GetAgentTre(User, _DbContext);
+            if (tre == null)
+            {
+                return Forbid();
+            }
+
+            if (!Guid.TryParse(report.TaskId, out var taskId))
+            {
+                return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask, "TaskId must be a GUID");
+            }
+
+            if (FederatedCleanupItem.Problem(report.Items) is { } problem)
+            {
+                return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask, "cleanup: " + problem);
+            }
+
+            // A task that belongs to another TRE is indistinguishable from one that doesn't exist.
+            var task = await _DbContext.FederatedTasks.Include(x => x.StudyVersion)
+                .FirstOrDefaultAsync(x => x.TaskId == taskId && x.TreId == tre.Id, cancellationToken);
+            if (task == null)
+            {
+                return TaskNotFound();
+            }
+
+            if (!FederatedTaskPhases.IsFinal(task.Phase))
+            {
+                return Error(StatusCodes.Status409Conflict, FederatedTaskErrorCodes.InvalidTransition,
+                    "a clean-up can be reported only for a task that has ended");
+            }
+
+            var items = report.Items!.Select(i => i!).ToList();
+            task.CleanupJson = JsonConvert.SerializeObject(items);
+            task.CleanupReportedAt = DateTime.UtcNow;
+            FederatedAudit.Add(_DbContext, FiveSafesTes.Core.Models.LogType.FederatedCleanupReported, User, HttpContext,
+                new { versionId = task.StudyVersion?.VersionId, tre = task.TreName, taskId = task.TaskId, items });
+            await _DbContext.SaveChangesAsync(cancellationToken);
+            Log.Information("Federated task {TaskId}: clean-up reported by TRE {Tre}: {Items}", task.TaskId, task.TreName,
+                string.Join(", ", items.Select(i => $"{i.Item} {i.Action}")));
+            return Ok();
+        }
+
         [Authorize(Roles = "dare-tre-admin")]
         [HttpPost]
         [Route("ReportProgress")]

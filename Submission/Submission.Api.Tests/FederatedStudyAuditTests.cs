@@ -256,6 +256,30 @@ namespace Submission.Api.Tests
             Assert.EndsWith("Z\"", Newtonsoft.Json.JsonConvert.SerializeObject(audit.SubmittedAt));
         }
 
+        // Each hospital's clean-up as it reported it: its items, [] for nothing to clean, absent when it hasn't reported.
+        [Fact]
+        public async Task GetStudyAudit_shows_each_hospitals_cleanup()
+        {
+            var version = Seed(bReleased: true, Encoding.UTF8.GetBytes("{\"pooled\":true}"));
+            var items = "[{\"item\":\"dataset_copy\",\"action\":\"deleted\",\"sha256\":\"" + new string('d', 64) + "\",\"at\":\"2026-12-09T10:00:00Z\"},"
+                + "{\"item\":\"result\",\"action\":\"kept\",\"sha256\":\"" + new string('a', 64) + "\",\"at\":\"2026-12-09T10:05:00Z\"}]";
+            version.Parts.Single(p => p.TreName == "tre-a").CleanupJson = items;
+            version.Parts.Single(p => p.TreName == "tre-b").CleanupJson = "[]";
+            _db.SaveChanges();
+
+            var audit = Assert.IsType<FederatedStudyAuditView>(Assert.IsType<OkObjectResult>(await Studies().GetStudyAudit(version.VersionId.ToString())).Value);
+
+            var a = audit.Hospitals.Single(h => h.Tre == "tre-a").Cleanup!;
+            Assert.Equal(new[] { ("dataset_copy", "deleted"), ("result", "kept") }, a.Select(i => (i.Item, i.Action)));
+            Assert.Empty(audit.Hospitals.Single(h => h.Tre == "tre-b").Cleanup!);
+
+            version.Parts.ForEach(p => p.CleanupJson = null);
+            _db.SaveChanges();
+            var none = Assert.IsType<FederatedStudyAuditView>(Assert.IsType<OkObjectResult>(await Studies().GetStudyAudit(version.VersionId.ToString())).Value);
+            Assert.All(none.Hospitals, h => Assert.Null(h.Cleanup));
+            Assert.DoesNotContain("\"cleanup\"", Newtonsoft.Json.JsonConvert.SerializeObject(none));
+        }
+
         [Fact]
         public async Task GetStudyAudit_lists_the_version_s_audit_log_entries_so_a_retry_stays_visible()
         {

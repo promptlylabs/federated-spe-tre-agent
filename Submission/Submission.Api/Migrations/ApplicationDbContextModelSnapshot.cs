@@ -194,6 +194,12 @@ namespace Submission.Api.Migrations
                     b.Property<string>("ApprovalReference")
                         .HasColumnType("text");
 
+                    b.Property<string>("CleanupJson")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("CleanupReportedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("CompletedAt")
                         .HasColumnType("timestamp with time zone");
 
