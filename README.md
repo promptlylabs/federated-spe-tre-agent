@@ -42,7 +42,7 @@ An alternative to the Agent.Web built with Next.js and TypeScript. More informat
 
 ## Data Egress
 
-`Egress/` holds the Data Egress app, forked from Swansea's Orchestrator (see `Egress/README.md`).
+`Egress/` holds the Data Egress app, forked from Swansea's DARE-Control (see `Egress/README.md`).
 
 - Data-Egress-API and Data-Egress-UI: a reviewer at the TRE approves or rejects each output before it leaves.
 - Reviews native 5S-TES outputs, and federated task results with their study, code and SHA-256 (see `docs/federated-tasks.md`, "Output approval").
