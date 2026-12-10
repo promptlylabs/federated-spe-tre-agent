@@ -1,0 +1,149 @@
+using System.Reflection;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using FiveSafesTes.Core.Models;
+using FiveSafesTes.Core.Models.FederatedTasks;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Submission.Api.Controllers;
+using Submission.Api.Repositories.DbContexts;
+using Submission.Api.Services.Contract;
+using Xunit;
+
+namespace Submission.Api.Tests
+{
+    /// <summary>The hospitals' (and the aggregator's) public keys: registered by an operator, never replaced, served to Keycloak.</summary>
+    public class FederatedKeysTests
+    {
+        private readonly ApplicationDbContext _db;
+        private readonly FakeKeycloakAdmin _keycloak = new();
+
+        public FederatedKeysTests()
+        {
+            _db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+            _db.Tres.Add(new Tre { Id = 1, Name = "hospital-a", AdminUsername = "a", KeycloakClientId = "tre-hospital-a", About = "", FormData = "" });
+            _db.SaveChanges();
+        }
+
+        private sealed class FakeKeycloakAdmin : IKeycloakAdminService
+        {
+            public int CacheClears { get; private set; }
+            public bool FailClear { get; set; }
+            public Task ClearKeysCacheAsync() { CacheClears++; return FailClear ? throw new HttpRequestException("down") : Task.CompletedTask; }
+            public Task<(string clientUuid, string clientId, string clientSecret)> CreateServiceAccountAsync(string treName) => throw new NotSupportedException();
+            public Task<bool> DeleteServiceAccountAsync(string clientUuid) => throw new NotSupportedException();
+            public Task<string> GetServiceAccountTokenAsync(string clientId, string clientSecret) => throw new NotSupportedException();
+        }
+
+        private FederatedKeysController Keys() => new(_db, _keycloak)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("preferred_username", "operator-1")], "test"))
+                }
+            }
+        };
+
+        /// <summary>A new P-256 public key as a JWK, and its RFC 7638 thumbprint computed here from the canonical members.</summary>
+        private static (JsonObject Jwk, string Fingerprint) NewKey()
+        {
+            using var ec = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var p = ec.ExportParameters(false);
+            var x = Base64Url(p.Q.X!);
+            var y = Base64Url(p.Q.Y!);
+            var canonical = $"{{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"{x}\",\"y\":\"{y}\"}}";
+            return (new JsonObject { ["kty"] = "EC", ["crv"] = "P-256", ["x"] = x, ["y"] = y },
+                "SHA256:" + Base64Url(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))));
+        }
+
+        private static string Base64Url(byte[] b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+        private static void AssertError(IActionResult result, int status, string code)
+        {
+            var obj = Assert.IsType<ObjectResult>(result);
+            Assert.Equal((status, code), (obj.StatusCode!.Value, Assert.IsType<FederatedApiError>(obj.Value).ErrorCode));
+        }
+
+        private async Task<string> RegisterAsync(string owner, JsonObject jwk, string fingerprint)
+        {
+            var ok = Assert.IsType<OkObjectResult>(await Keys().Register(new FederatedKeyRegistration { Owner = owner, Jwk = jwk.ToJsonString(), Fingerprint = fingerprint }));
+            return Assert.IsType<FederatedKeyView>(ok.Value).Kid;
+        }
+
+        [Fact]
+        public async Task Registering_a_key_checks_its_fingerprint_and_numbers_it()
+        {
+            var (first, firstFp) = NewKey();
+            var (second, secondFp) = NewKey();
+
+            Assert.Equal("hospital-a:1", await RegisterAsync("hospital-a", first, firstFp));
+            Assert.Equal("hospital-a:2", await RegisterAsync("hospital-a", second, secondFp));
+            var (aggregator, aggregatorFp) = NewKey();
+            Assert.Equal("aggregator:1", await RegisterAsync("aggregator", aggregator, aggregatorFp));
+
+            // The fingerprint the hospital gave must be this key's; anything else isn't a P-256 public key.
+            var (third, _) = NewKey();
+            AssertError(await Keys().Register(new FederatedKeyRegistration { Owner = "hospital-a", Jwk = third.ToJsonString(), Fingerprint = firstFp }), 400, "invalid_key");
+            var withPrivate = third.DeepClone().AsObject();
+            withPrivate["d"] = "AAAA";
+            AssertError(await Keys().Register(new FederatedKeyRegistration { Owner = "hospital-a", Jwk = withPrivate.ToJsonString(), Fingerprint = firstFp }), 400, "invalid_key");
+            AssertError(await Keys().Register(new FederatedKeyRegistration { Owner = "hospital-a", Jwk = "{\"kty\":\"RSA\",\"n\":\"x\",\"e\":\"AQAB\"}", Fingerprint = firstFp }), 400, "invalid_key");
+            AssertError(await Keys().Register(new FederatedKeyRegistration { Owner = "nobody", Jwk = third.ToJsonString(), Fingerprint = firstFp }), 400, "invalid_key");
+
+            var entry = Assert.Single(_db.AuditLogs, a => a.LogType == LogType.FederatedKeyRegistered && a.HistoricFormData!.Contains("hospital-a:1"));
+            Assert.Equal("operator-1", entry.LoggedInUserName);
+        }
+
+        [Fact]
+        public async Task A_removed_key_leaves_the_jwks_but_stays_in_the_list()
+        {
+            var (first, firstFp) = NewKey();
+            var (second, secondFp) = NewKey();
+            await RegisterAsync("hospital-a", first, firstFp);
+            await RegisterAsync("hospital-a", second, secondFp);
+            _keycloak.FailClear = true; // the removal stands even when Keycloak doesn't answer
+
+            Assert.IsType<OkObjectResult>(await Keys().Remove(new FederatedKeyRemoval { Kid = "hospital-a:1", Reason = "compromised" }));
+
+            Assert.Equal(1, _keycloak.CacheClears);
+            var jwks = JsonNode.Parse(Assert.IsType<ContentResult>(await Keys().Jwks("hospital-a")).Content!)!;
+            var only = Assert.Single(jwks["keys"]!.AsArray())!;
+            Assert.Equal(("hospital-a:2", "ES256", "sig"), (only["kid"]!.GetValue<string>(), only["alg"]!.GetValue<string>(), only["use"]!.GetValue<string>()));
+            var all = Assert.IsType<List<FederatedKeyView>>(Assert.IsType<OkObjectResult>(await Keys().List("hospital-a")).Value);
+            var removed = all.Single(k => k.Kid == "hospital-a:1");
+            Assert.Equal(("operator-1", "compromised", firstFp), (removed.RemovedBy, removed.RemovalReason, removed.Fingerprint));
+            Assert.NotNull(removed.RemovedAt);
+            Assert.Single(_db.AuditLogs, a => a.LogType == LogType.FederatedKeyRemoved);
+            AssertError(await Keys().Remove(new FederatedKeyRemoval { Kid = "hospital-a:2", Reason = "lost" }), 400, "invalid_key");
+        }
+
+        [Theory]
+        [InlineData(-1, false)]
+        [InlineData(0, true)]
+        [InlineData(5, true)]
+        [InlineData(10, false)]
+        public void ValidAt_follows_the_history(int minutes, bool valid)
+        {
+            var added = new DateTime(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc);
+            var key = new FederatedKey { AddedAt = added, RemovedAt = added.AddMinutes(10) };
+
+            Assert.Equal(valid, FederatedKeys.ValidAt(key, added.AddMinutes(minutes)));
+        }
+
+        [Theory]
+        [InlineData(nameof(FederatedKeysController.Register), "dare-control-admin")]
+        [InlineData(nameof(FederatedKeysController.Remove), "dare-control-admin")]
+        [InlineData(nameof(FederatedKeysController.List), "dare-control-admin,dare-control-auditor")]
+        public void Key_routes_need_these_roles(string action, string roles)
+        {
+            Assert.Equal(roles, typeof(FederatedKeysController).GetMethod(action)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles);
+            Assert.NotNull(typeof(FederatedKeysController).GetMethod(nameof(FederatedKeysController.Jwks))!.GetCustomAttribute<AllowAnonymousAttribute>());
+        }
+    }
+}

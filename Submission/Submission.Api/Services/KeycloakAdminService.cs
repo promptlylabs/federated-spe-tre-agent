@@ -36,6 +36,15 @@ namespace Submission.Api.Services
             return (clientUuid, clientId, clientSecret);
         }
 
+        public async Task ClearKeysCacheAsync()
+        {
+            var adminToken = await GetAdminTokenAsync();
+            using var client = new HttpClient(_keycloakSettings.getProxyHandler);
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+            var response = await client.PostAsync($"{GetKeycloakBaseUrl()}/admin/realms/{_keycloakSettings.Realm}/clear-keys-cache", null);
+            response.EnsureSuccessStatusCode();
+        }
+
         public async Task<bool> DeleteServiceAccountAsync(string clientUuid)
         {
             var adminToken = await GetAdminTokenAsync();
