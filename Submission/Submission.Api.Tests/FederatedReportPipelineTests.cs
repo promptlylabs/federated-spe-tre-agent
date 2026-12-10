@@ -145,7 +145,8 @@ namespace Submission.Api.Tests
             var content = new MultipartFormDataContent
             {
                 { new StringContent(taskId.ToString()), FederatedReportFields.TaskId },
-                { new StringContent("COMPLETE"), FederatedReportFields.State }
+                { new StringContent("COMPLETE"), FederatedReportFields.State },
+                { new StringContent(FederatedResultDocumentJson.Sha256Hex(result)), FederatedReportFields.ResultSha256 }
             };
             var file = new ByteArrayContent(result);
             file.Headers.ContentType = new MediaTypeHeaderValue("application/json");
@@ -211,7 +212,6 @@ namespace Submission.Api.Tests
             Assert.Equal(stored.Key, row.ResultKey);
             Assert.Equal(FederatedResultKeys.For(1, host.TaskId, sha), row.ResultKey);
             Assert.Equal(sha, row.ResultSha256);
-            Assert.Equal(new string('a', 64), row.DatasetSha256);
             Assert.Equal(bytes, stored.Value);
         }
     }
