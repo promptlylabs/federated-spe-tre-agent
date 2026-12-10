@@ -121,9 +121,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             return null;
         }
 
-        private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        internal static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-        private static byte[] FromBase64Url(string s)
+        internal static byte[] FromBase64Url(string s)
         {
             var b64 = s.Replace('-', '+').Replace('_', '/');
             return Convert.FromBase64String(b64.PadRight(b64.Length + (4 - b64.Length % 4) % 4, '='));

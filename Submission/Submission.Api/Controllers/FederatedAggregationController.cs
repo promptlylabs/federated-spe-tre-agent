@@ -38,7 +38,8 @@ namespace Submission.Api.Controllers
             [FederatedTaskErrorCodes.OutOfMemory] = "aggregate() ran out of memory",
             [FederatedTaskErrorCodes.RunFailed] = "the pooling run ended without a result; an admin can retry",
             [FederatedTaskErrorCodes.InternalError] = "the orchestrator could not pool the results; an admin can retry",
-            [FederatedTaskErrorCodes.ResultUnreadable] = "a hospital's result could not be decrypted or does not match the hash its reviewer approved; an admin can retry once the aggregator's key is fixed, otherwise submit a new version"
+            [FederatedTaskErrorCodes.ResultUnreadable] = "a hospital's result could not be decrypted or does not match the hash its reviewer approved; an admin can retry once the aggregator's key is fixed, otherwise submit a new version",
+            [FederatedTaskErrorCodes.InvalidSignature] = "a hospital's signature on its result does not hold, or its key was removed as compromised; submit a new version"
         };
 
         private readonly ApplicationDbContext _db;
@@ -142,6 +143,9 @@ namespace Submission.Api.Controllers
         {
             var sites = version.Sites.Split('|').ToList();
             var results = new List<FederatedEncryptedResult>();
+            // The key each release was signed with, as the registry holds it now: removed keys stay in its history.
+            var kids = version.Parts.Select(p => p.ResultSignatureKid).OfType<string>().ToList();
+            var keys = await _db.FederatedKeys.AsNoTracking().Where(k => kids.Contains(k.Kid)).ToDictionaryAsync(k => k.Kid, ct);
             foreach (var part in version.Parts.Where(p => p.Phase == FederatedTaskPhase.Released).OrderBy(p => sites.IndexOf(p.TreName)))
             {
                 if (part.ResultBucket is null || part.ResultKey is null || part.ResultSha256 is null || part.ResultCiphertextSha256 is null)
@@ -158,7 +162,11 @@ namespace Submission.Api.Controllers
                 results.Add(new FederatedEncryptedResult
                 {
                     TaskId = part.TaskId, Tre = part.TreName, Operation = part.Operation, Dataset = part.Dataset,
-                    CiphertextBase64 = Convert.ToBase64String(bytes), ResultSha256 = part.ResultSha256
+                    CiphertextBase64 = Convert.ToBase64String(bytes), ResultSha256 = part.ResultSha256,
+                    Signature = part.ResultSignature, SignatureKid = part.ResultSignatureKid,
+                    KeyJwk = part.ResultSignatureKid is { } kid && keys.TryGetValue(kid, out var key) ? key.PublicJwk : null,
+                    // A key rotated after the release still holds; one removed as compromised makes every result it signed untrusted.
+                    KeyCompromised = part.ResultSignatureKid is { } k && keys.TryGetValue(k, out var removed) && removed.RemovalReason == FederatedKeys.Compromised
                 });
             }
 

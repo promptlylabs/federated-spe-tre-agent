@@ -42,8 +42,10 @@ namespace Agent.Api
         public DoFederatedTaskWork(IFederatedTaskClient client, IDatasetReader reader, IFederatedTaskExecution execution,
             IResultOutputStore outputs, IOutputApproval approval, IEgressReviewClient egress, IConfiguration config,
             TimeProvider clock, FederatedTaskSettings settings, AgentStartTime startedAt, ICodeScanner scanner,
-            TrustedTaskKeys trustedKeys, IResultCipher cipher, ICleanupRecordStore cleanup, DockerFaultTimes? dockerFaults = null)
+            TrustedTaskKeys trustedKeys, IResultCipher cipher, ICleanupRecordStore cleanup, ReleaseSigner signer,
+            DockerFaultTimes? dockerFaults = null)
         {
+            _signer = signer;
             _cipher = cipher;
             _cleanup = cleanup;
             _trustedKeys = trustedKeys;
@@ -65,7 +67,7 @@ namespace Agent.Api
             // Don't execute if no credentials have been uploaded.
             if (!_client.IsConfigured)
             {
-                Log.Warning("Federated tasks: the TRE service account is not configured (ConfigInputMethod Upload with ClientId and ClientSecret); not polling");
+                Log.Warning("Federated tasks: the TRE service account is not configured (ConfigInputMethod Upload with ClientId, and PrivateKeyPath and KeyId or ClientSecret); not polling");
                 return;
             }
 
@@ -607,10 +609,22 @@ namespace Agent.Api
             // Only the aggregator can read what leaves: the approved bytes encrypted to its key, with the approved hash. Without
             // the key this throws and nothing is sent; the decision stays recorded and the release is tried again.
             var encrypted = await _cipher.EncryptAsync(bytes, CancellationToken.None);
+
+            // The hospital signs what leaves, with the key it logs in with: Submission refuses an unsigned release, and anyone
+            // can later check the stored ciphertext against this signature. Without a key nothing is sent; tried again later.
+            var datasetSha = DatasetShaFrom(bytes);
+            var signature = _signer.Sign(ReleaseStatement.Claims(taskId, _config["TreName"] ?? string.Empty,
+                FederatedResultDocumentJson.Sha256Hex(encrypted), sha, datasetSha, _clock.GetUtcNow().ToUnixTimeSeconds()));
+            if (signature == null)
+            {
+                Log.Error("Federated tasks: the result of task {TaskId} is approved but not released: the Agent has no key to sign it (SubmissionKeyCloakSettings PrivateKeyPath and KeyId)", taskId);
+                return;
+            }
+
             var outcome = await _client.ReportAsync(
                 WithScan(new FederatedTaskResultReport
                 {
-                    TaskId = taskId, State = TesState.COMPLETEEnum, ResultSha256 = sha, DatasetSha256 = DatasetShaFrom(bytes)
+                    TaskId = taskId, State = TesState.COMPLETEEnum, ResultSha256 = sha, DatasetSha256 = datasetSha, Signature = signature
                 }, scan), encrypted);
             await HandleOutcomeAsync(taskId, storeKey, sha, bytes, outcome, scan);
         }
@@ -780,6 +794,7 @@ namespace Agent.Api
 
         private readonly ICleanupRecordStore _cleanup;
         private readonly IResultCipher _cipher;
+        private readonly ReleaseSigner _signer;
 
         /// <summary>
         /// The part ended without a release (its final report is settled): its result, if one was saved, never left the
@@ -855,8 +870,16 @@ namespace Agent.Api
                 return;
             }
 
-            Log.Warning("Federated tasks: Submission did not accept the result for task {TaskId} (status {Status}, {ErrorCode}); it keeps its phase",
-                taskId, outcome.StatusCode, outcome.ErrorCode);
+            if (outcome.ErrorCode == FederatedTaskErrorCodes.InvalidSignature)
+            {
+                // Submission's fixed reason says which check failed (a wrong KeyId, a removed key, another TreName…).
+                Log.Error("Federated tasks: Submission refused the signature on the release of task {TaskId}: {Reason}. Check SubmissionKeyCloakSettings KeyId and PrivateKeyPath, TreName, and that the key is registered; it is tried again at the next poll",
+                    taskId, outcome.ErrorMessage);
+                return;
+            }
+
+            Log.Warning("Federated tasks: Submission did not accept the result for task {TaskId} (status {Status}, {ErrorCode}: {ErrorMessage}); it keeps its phase",
+                taskId, outcome.StatusCode, outcome.ErrorCode, outcome.ErrorMessage);
         }
 
         private async Task VerifyAndMarkReleasedAsync(string taskId, string storeKey, string sha, FederatedReportOutcome outcome)

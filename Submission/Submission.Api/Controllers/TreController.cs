@@ -53,6 +53,18 @@ namespace Submission.Api.Controllers
                 Tre tre = JsonConvert.DeserializeObject<Tre>(data.FormIoString);
                 tre.Name = tre.Name?.Trim();
 
+                // "aggregator" is the aggregator's owner name in the key registry: a TRE with it would share its keys and login.
+                if (string.Equals(tre.Name, FiveSafesTes.Core.Models.FederatedTasks.FederatedKeys.Aggregator, StringComparison.OrdinalIgnoreCase))
+                {
+                    return BadRequest("A TRE cannot be named \"aggregator\": the name is reserved for the orchestrator's aggregator");
+                }
+
+                // The name is part of the TRE's key address in Keycloak (…/FederatedKeys/<name>/jwks), which a "/" would break.
+                if (tre.Name?.Contains('/') == true)
+                {
+                    return BadRequest("A TRE name cannot contain \"/\"");
+                }
+
                 if (_DbContext.Tres.Any(x => x.Name.ToLower() == tre.Name.ToLower().Trim() && x.Id != tre.Id))
                 {
                     return BadRequest("Another tre already exists with the same name");

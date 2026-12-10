@@ -25,6 +25,9 @@ namespace Submission.Api.Models
         /// <summary>COMPLETE only: lowercase hex SHA-256 of the plaintext result the hospital's reviewer approved. The file is its crypt4gh encryption.</summary>
         public string? ResultSha256 { get; set; }
 
+        /// <summary>COMPLETE only: the hospital's signature on the release, a compact JWS (ReleaseStatement).</summary>
+        public string? Signature { get; set; }
+
         /// <summary>For a CANCELED report: <c>input_checks</c> or <c>output_approval</c>.</summary>
         public string? RejectedAt { get; set; }
     }

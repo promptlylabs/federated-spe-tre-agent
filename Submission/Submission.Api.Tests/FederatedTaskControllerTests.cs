@@ -26,8 +26,30 @@ namespace Submission.Api.Tests
             var db = OpenDb(Guid.NewGuid().ToString());
             db.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
             db.Tres.Add(NewTre(2, "tre-b", "tre-b-admin", "tre-b-client"));
+            RegisterReleaseKeys(db);
             db.SaveChanges();
             return db;
+        }
+
+        // Each hospital's release key (tre-a:1, tre-b:1), as an operator registers it; ReportAs signs releases with tre-a's.
+        private static readonly System.Security.Cryptography.ECDsa TreAKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        private static readonly System.Security.Cryptography.ECDsa TreBKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+
+        private static void RegisterReleaseKeys(ApplicationDbContext db)
+        {
+            foreach (var (owner, key) in new[] { ("tre-a", TreAKey), ("tre-b", TreBKey) })
+            {
+                var q = key.ExportParameters(false).Q;
+                var jwk = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["kty"] = "EC", ["crv"] = "P-256", ["x"] = FederatedKeys.Base64Url(q.X!), ["y"] = FederatedKeys.Base64Url(q.Y!)
+                };
+                db.FederatedKeys.Add(new FederatedKey
+                {
+                    Owner = owner, Number = 1, Kid = owner + ":1", PublicJwk = jwk.ToJsonString(), Fingerprint = FederatedKeys.Thumbprint(jwk),
+                    AddedAt = DateTime.UtcNow.AddDays(-1)
+                });
+            }
         }
 
         // A second context on the same database stands in for a second request.
@@ -380,6 +402,7 @@ namespace Submission.Api.Tests
             var root = new Microsoft.EntityFrameworkCore.Storage.InMemoryDatabaseRoot();
             using var setup = OpenDb(name, root);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.Tres.Add(NewTre(2, "tre-b", "tre-b-admin", "tre-b-client"));
             setup.SaveChanges();
             // Another submission saves an open v1 first; the in-memory provider has no unique index, so the collision
@@ -410,6 +433,7 @@ namespace Submission.Api.Tests
             var root = new Microsoft.EntityFrameworkCore.Storage.InMemoryDatabaseRoot();
             using var setup = OpenDb(name, root);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.Tres.Add(NewTre(2, "tre-b", "tre-b-admin", "tre-b-client"));
             setup.SaveChanges();
             var interceptor = new BeforeFirstSave(() => throw new DbUpdateException("insert or update violates foreign key constraint",
@@ -1168,8 +1192,16 @@ namespace Submission.Api.Tests
                 RejectedAt = fields.GetValueOrDefault(FederatedReportFields.RejectedAt),
                 ScanRulesVersion = fields.GetValueOrDefault(FederatedReportFields.ScanRulesVersion),
                 ScanRulesSha256 = fields.GetValueOrDefault(FederatedReportFields.ScanRulesSha256),
-                ResultSha256 = fields.GetValueOrDefault(FederatedReportFields.ResultSha256)
+                ResultSha256 = fields.GetValueOrDefault(FederatedReportFields.ResultSha256),
+                Signature = fields.GetValueOrDefault(FederatedReportFields.Signature) is { Length: > 0 } jws ? jws : null
             };
+            // A release is signed as tre-a's Agent signs it, unless the test sets the signature (empty: none).
+            if (form.State == "COMPLETE" && form.Signature == null && !fields.ContainsKey(FederatedReportFields.Signature)
+                && files.Length == 1 && Guid.TryParse(form.TaskId, out _))
+            {
+                form.Signature = ReleaseStatement.Sign(ReleaseStatement.Claims(form.TaskId!, "tre-a", FederatedResultDocumentJson.Sha256Hex(files[0].Content),
+                    form.ResultSha256 ?? "", form.DatasetSha256, 1_765_000_000), TreAKey, "tre-a:1");
+            }
             return controller.ReportResult(form);
         }
 
@@ -1327,6 +1359,77 @@ namespace Submission.Api.Tests
             var error = Assert.IsType<FederatedApiError>(Assert.IsType<ObjectResult>(again).Value);
             Assert.Equal((FederatedTaskErrorCodes.TaskAlreadyReported, sha), (error.ErrorCode, error.ResultSha256));
             Assert.Single(store.Objects);
+            // The resend carries a new signature (another ciphertext); the first one stays with the stored result.
+            var row = db.FederatedTasks.AsNoTracking().Single();
+            Assert.True(ReleaseStatement.Verify(row.ResultSignature, new Dictionary<string, System.Security.Cryptography.ECDsa> { ["tre-a:1"] = TreAKey },
+                new System.Text.Json.Nodes.JsonObject { ["ciphertext_sha256"] = FederatedResultDocumentJson.Sha256Hex("crypt4gh-first"u8.ToArray()) }, out _) == null);
+        }
+
+        private static string SignedJws(string header, string payload)
+        {
+            var input = Jws(header, payload);
+            return input + "." + FederatedKeys.Base64Url(TreAKey.SignData(System.Text.Encoding.ASCII.GetBytes(input),
+                System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
+        }
+
+        private static string Jws(string header, string payload) =>
+            $"{FederatedKeys.Base64Url(System.Text.Encoding.UTF8.GetBytes(header))}.{FederatedKeys.Base64Url(System.Text.Encoding.UTF8.GetBytes(payload))}";
+
+        // A release is stored only with a valid signature by a current key of the hospital that sends it, over the hashes it sends.
+        [Theory]
+        [InlineData("valid")]
+        [InlineData("missing")]
+        [InlineData("unknown_kid")]
+        [InlineData("other_hospital")]
+        [InlineData("removed_key")]
+        [InlineData("other_ciphertext")]
+        [InlineData("other_result")]
+        [InlineData("alg_hs256")]
+        [InlineData("unreadable")]
+        [InlineData("duplicate_claims")]
+        [InlineData("too_long")]
+        public async Task A_release_signature_is_checked(string variant)
+        {
+            using var db = NewDb();
+            var store = new FakeResultStore();
+            var seeded = SeededTask(db);
+            var bytes = "crypt4gh-bytes"u8.ToArray();
+            var sha = new string('e', 64);
+            var claims = ReleaseStatement.Claims(seeded.TaskId.ToString(), "tre-a", FederatedResultDocumentJson.Sha256Hex(bytes), sha, null, 1_765_000_000);
+            var (key, kid) = (TreAKey, "tre-a:1");
+            switch (variant)
+            {
+                case "unknown_kid": kid = "tre-a:9"; break;
+                case "other_hospital": (key, kid) = (TreBKey, "tre-b:1"); break; // verifies, but it isn't tre-a's key
+                case "removed_key": db.FederatedKeys.Single(k => k.Kid == "tre-a:1").RemovedAt = DateTime.UtcNow.AddMinutes(-1); db.SaveChanges(); break;
+                case "other_ciphertext": claims["ciphertext_sha256"] = new string('0', 64); break;
+                case "other_result": claims["result_sha256"] = new string('0', 64); break;
+            }
+            var fields = Fields(seeded.TaskId, "COMPLETE");
+            fields[FederatedReportFields.ResultSha256] = sha;
+            fields[FederatedReportFields.Signature] = variant switch
+            {
+                "missing" => "",
+                // A JWS that names another algorithm, can't be read, repeats a claim, or is far longer than any real one.
+                "alg_hs256" => Jws("{\"alg\":\"HS256\",\"kid\":\"tre-a:1\"}", claims.ToJsonString()) + ".c2ln",
+                "unreadable" => "a.b.c",
+                "duplicate_claims" => SignedJws("{\"alg\":\"ES256\",\"kid\":\"tre-a:1\"}", "{\"tre\":\"tre-a\",\"tre\":\"tre-a\"}"),
+                "too_long" => ReleaseStatement.Sign(claims, key, kid) + new string('A', FederatedResultLimits.MaxSignatureLength),
+                _ => ReleaseStatement.Sign(claims, key, kid)
+            };
+
+            var result = await ReportAs(AgentControllerFor(db, "tre-a-client", store), fields, (FederatedReportFields.ResultFile, "result.json", bytes));
+
+            var row = db.FederatedTasks.AsNoTracking().Single();
+            if (variant == "valid")
+            {
+                Assert.Equal("tre-a:1", Assert.IsType<FederatedReportResponse>(Assert.IsType<OkObjectResult>(result).Value).SignatureKid);
+                Assert.Equal((fields[FederatedReportFields.Signature], "tre-a:1"), (row.ResultSignature, row.ResultSignatureKid));
+                return;
+            }
+            AssertError(result, 400, FederatedTaskErrorCodes.InvalidSignature);
+            Assert.Empty(store.Objects);
+            Assert.Equal((TesState.QUEUEDEnum, null), (row.State, row.ResultSignature));
         }
 
         [Fact]
@@ -1535,6 +1638,7 @@ namespace Submission.Api.Tests
             var name = Guid.NewGuid().ToString();
             using var setup = OpenDb(name);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.SaveChanges();
             var seeded = SeedTask(setup, 1, TesState.QUEUEDEnum);
 
@@ -1563,6 +1667,7 @@ namespace Submission.Api.Tests
             var name = Guid.NewGuid().ToString();
             using var setup = OpenDb(name);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.SaveChanges();
             var seeded = SeedTask(setup, 1, TesState.QUEUEDEnum);
             using var dbA = OpenDb(name);
@@ -2257,6 +2362,7 @@ namespace Submission.Api.Tests
             using (var setup = OpenDb(name))
             {
                 setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+                RegisterReleaseKeys(setup);
                 setup.SaveChanges();
                 SeedAtPhase(setup, FederatedTaskPhase.Running);
             }
@@ -2315,6 +2421,7 @@ namespace Submission.Api.Tests
             var name = Guid.NewGuid().ToString();
             using var setup = OpenDb(name);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.SaveChanges();
             var seeded = SeedAtPhase(setup, FederatedTaskPhase.WaitingForOutputApproval);
 
@@ -2391,6 +2498,7 @@ namespace Submission.Api.Tests
             var name = Guid.NewGuid().ToString();
             using var setup = OpenDb(name);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.SaveChanges();
             var seeded = SeedAtPhase(setup, FederatedTaskPhase.Queued);
 
@@ -2542,6 +2650,7 @@ namespace Submission.Api.Tests
             var name = Guid.NewGuid().ToString();
             using var setup = OpenDb(name);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.SaveChanges();
             var seeded = SeedTask(setup, 1, TesState.QUEUEDEnum);
 
@@ -2585,6 +2694,7 @@ namespace Submission.Api.Tests
             using (var setup = OpenDb(name))
             {
                 setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+                RegisterReleaseKeys(setup);
                 setup.SaveChanges();
                 var seeded = SeedAtPhase(setup, FederatedTaskPhase.Queued);
                 var racing = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
@@ -2657,6 +2767,7 @@ namespace Submission.Api.Tests
             var root = new Microsoft.EntityFrameworkCore.Storage.InMemoryDatabaseRoot();
             using var setup = OpenDb(name, root);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.SaveChanges();
             var seeded = SeedAtPhase(setup, FederatedTaskPhase.Queued);
             using var racing = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()

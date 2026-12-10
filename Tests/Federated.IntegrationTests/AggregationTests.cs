@@ -138,6 +138,35 @@ public class AggregationTests
         Assert.Null(await stack.Results.GetPooledAsync(version.VersionId!));
     }
 
+    // A release signed with a key the hospital doesn't hold is refused at once. One signed with the hospital's own key, which
+    // is then removed as compromised before pooling, is never pooled: the study fails. A spare key of other-tre is used, so
+    // other-tre:1 (its login) is left alone.
+    [SkippableFact]
+    public async Task A_release_with_a_bad_signature_is_refused_and_a_compromised_key_fails_the_study()
+    {
+        stack.EnsureReady();
+        var studyId = $"study-{Guid.NewGuid():N}";
+        var version = await stack.Submission.EnqueueCodeAsync("cohort_2024", Code.MeanAge, sites: StackSettings.BothHospitals, studyId: studyId);
+        var otherTaskId = (await stack.Submission.GetStudyVersionAsync(version.VersionId!)).Hospitals.Single(h => h.Tre == StackSettings.OtherTre).TaskId;
+        var value = new JsonObject { ["n"] = 20, ["mean_age"] = 30.0 };
+        await stack.OtherTre.ProgressAsync(otherTaskId);
+
+        using var stranger = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        Assert.Equal((400, "invalid_signature"), await stack.OtherTre.ReportReleaseAsync(otherTaskId, studyId, value, stranger, NodeKeys.OtherTreKid));
+
+        using var spare = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        var kid = await stack.Submission.RegisterKeyAsync(StackSettings.OtherTre, spare);
+        Assert.Equal((200, (string?)null), await stack.OtherTre.ReportReleaseAsync(otherTaskId, studyId, value, spare, kid));
+        await stack.Submission.RemoveKeyAsync(kid, "compromised");
+
+        await Await.UntilSettledAsync(stack, version.Id!, Await.PhaseWait);
+        await stack.Egress.DecideAsync(version.Id!, approve: true, reason: null);
+        var ended = await Await.UntilStudyAsync(stack, version.VersionId!, s => s.Outcome is "result_ready" or "failed", PoolWait);
+
+        Assert.Equal(("failed", "invalid_signature"), (ended.Outcome, ended.AggregationErrorCode));
+        Assert.Null(await stack.Results.GetPooledAsync(version.VersionId!));
+    }
+
     [SkippableFact]
     public async Task Aggregate_that_raises_fails_the_study()
     {

@@ -62,6 +62,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         [JsonProperty("removed_by")] public string? RemovedBy { get; set; }
         [JsonProperty("removal_reason")] public string? RemovalReason { get; set; }
 
+        /// <summary>On Register and Remove: false when Keycloak's key cache could not be cleared, so Keycloak may still use its old list; clear it again.</summary>
+        [JsonProperty("keycloak_cache_cleared", NullValueHandling = NullValueHandling.Ignore)] public bool? KeycloakCacheCleared { get; set; }
+
         public static FederatedKeyView Of(FederatedKey k) => new()
         {
             Kid = k.Kid, Owner = k.Owner, Fingerprint = k.Fingerprint,

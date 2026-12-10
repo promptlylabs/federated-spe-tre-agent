@@ -7,6 +7,7 @@ using Agent.Api.Tests.FederatedTasks;
 using Docker.DotNet;
 using FiveSafesTes.Core.Models.FederatedTasks;
 using FiveSafesTes.Core.Models.Tes;
+using FiveSafesTes.Core.Services;
 using Microsoft.Extensions.Configuration;
 using Xunit;
 
@@ -286,7 +287,7 @@ public class DoFederatedTaskWorkTests
         FakeResultOutputStore? outputs = null, FederatedTaskSettings? settings = null, DateTimeOffset? startedAt = null,
         IFederatedTaskExecution? execution = null, FakeOutputApproval? approval = null, FakeEgressClient? egress = null,
         FakeCodeScanner? scanner = null, DockerFaultTimes? dockerFaults = null, TrustedTaskKeys? keys = null,
-        FakeCleanupRecords? cleanup = null, IResultCipher? cipher = null)
+        FakeCleanupRecords? cleanup = null, IResultCipher? cipher = null, ReleaseSigner? signer = null)
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["TreName"] = treName })
@@ -299,7 +300,7 @@ public class DoFederatedTaskWorkTests
             approval ?? new FakeOutputApproval(), egress ?? new FakeEgressClient(), config, clock,
             settings ?? Approving(RunnerImage), new AgentStartTime(startedAt ?? Now.AddDays(-1)),
             scanner ?? new FakeCodeScanner(), keys ?? new TrustedTaskKeys(TestTaskSigning.Trusted), cipher ?? new PassThroughCipher(), cleanup ?? new FakeCleanupRecords(),
-            dockerFaults);
+            signer ?? new ReleaseSigner(() => new ClientKey(Copy(ReleaseKey), "tre-a:1")), dockerFaults);
     }
 
     private static DoFederatedTaskWork Work(FakeClient client, FakeExecution execution, IDatasetReader? reader = null,
@@ -586,6 +587,32 @@ public class DoFederatedTaskWorkTests
         Assert.Equal(TesState.COMPLETEEnum, call.Report.State);
         Assert.Equal(outputs.Files[T1], call.Bytes);
         Assert.Equal(FederatedResultDocumentJson.SerializeAnalysis(AnalysisDocument()), call.Bytes);
+    }
+
+    // The Agent's own key (the one it logs in with); the signer gets a copy each time, as it disposes the key it loads.
+    private static readonly System.Security.Cryptography.ECDsa ReleaseKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+
+    private static System.Security.Cryptography.ECDsa Copy(System.Security.Cryptography.ECDsa key)
+    {
+        var copy = System.Security.Cryptography.ECDsa.Create();
+        copy.ImportParameters(key.ExportParameters(true));
+        return copy;
+    }
+
+    [Fact]
+    public async Task An_approved_result_is_released_signed()
+    {
+        var client = OneTask();
+
+        await Work(client, Store()).Execute();
+
+        // The hospital signs what leaves: the ciphertext's hash, the approved plaintext's hash and the dataset's, for this task.
+        var (report, sent) = Assert.Single(client.Calls);
+        var expected = ReleaseStatement.Claims(T1, "tre-a", FederatedResultDocumentJson.Sha256Hex(sent!), report.ResultSha256!, report.DatasetSha256, 0);
+        expected.Remove("iat");
+        Assert.NotNull(report.DatasetSha256);
+        Assert.Null(ReleaseStatement.Verify(report.Signature, new Dictionary<string, System.Security.Cryptography.ECDsa> { ["tre-a:1"] = ReleaseKey }, expected, out var kid));
+        Assert.Equal("tre-a:1", kid);
     }
 
     [Fact]

@@ -703,11 +703,14 @@ public class TesRoutesTests
         part.MoveTo(FederatedTaskPhase.WaitingForOutputApproval, DateTime.UtcNow);
         part.MoveTo(FederatedTaskPhase.Released, DateTime.UtcNow);
         (part.ResultBucket, part.ResultKey, part.ResultSha256) = ("federated-results", "1/x/abc.json", new string('a', 64));
+        (part.ResultSignature, part.ResultSignatureKid) = ("jws-carrying-the-hash", "tre-a:1");
         db.SaveChanges();
 
         var metadata = Json(await Tes(db).GetTaskAsync(part.TaskId.ToString(), "FULL", default))["logs"]![0]!["metadata"]!;
 
         Assert.Equal("released", (string?)metadata["phase"]);
+        // The signature's claims carry the result's hash; the key it was made with is shown.
+        Assert.Equal((null, "tre-a:1"), ((string?)metadata["signature"], (string?)metadata["signature_kid"]));
         Assert.Null(metadata["result_sha256"]);
         Assert.Null(metadata["result_key"]);
         Assert.Null(metadata["result_bucket"]);

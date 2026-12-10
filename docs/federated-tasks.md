@@ -158,6 +158,8 @@ Every 4xx from these endpoints has the same JSON body. Its keys are the same as 
 | 400 | `invalid_task` or `invalid_dataset_name` | The request or the task is not valid. This includes a form with an unknown `State` value or a bad `ErrorCode`, and a request over the size limit of `ReportResult` (73728 bytes). |
 | 400 | `invalid_result` | `ReportResult`: `ResultSha256` is missing or not 64 lowercase hex (the file is encrypted and not read). |
 | 400 | `result_too_large` | `ReportResult`: the result file is over 65536 bytes. |
+| 400 | `invalid_signature` | `ReportResult` (`COMPLETE`): the release's `Signature` is missing, is not by a current key of the hospital that sends it, does not verify, or does not match what is sent. Nothing is stored. |
+| 400 | `invalid_key` | `FederatedKeys` `Register` or `Remove`: see "Node keys". |
 | 404 | `task_not_found` | No such task. `ReportProgress` and `ReportResult` also return this for a task that belongs to another TRE. |
 | 404 | `study_not_found` | `GetStudy`, `GetStudyVersion`, `GetStudyResult`, `Cancel` or `Halt`: no such study, version or version ID, or one of another submitter. `Enqueue` and `POST /v1/tasks`: a new version of another submitter's study. |
 | 404 | `result_not_found` | `GetTaskResult`: the task is not `released`. |
@@ -312,11 +314,11 @@ Another type, or missing or broken fields: 400 `invalid_task`, and nothing chang
 Each hospital returns a partial result; the researcher's `aggregate(results)`, in the same file as `site_analysis`, combines them. It runs in the **aggregator**: the Agent image with `FederatedTaskSettings:Role = Aggregator` (see "Aggregator"), not Submission. Starting containers needs the Docker socket, which is root on its host, and Submission, which every hospital and admin talks to and which holds every released result, gets none.
 
 1. The sweep marks a version `ready_for_aggregation` (see "Studies and versions") and records `ready_at`.
-2. The aggregator polls `GET /api/FederatedAggregation/GetPendingAggregations` (role `dare-federated-aggregator`), oldest first. Each job has the version's ID, study, number, the task as submitted, `code_sha256`, and `results`: each released hospital's stored file as it is, encrypted to the aggregator's key (crypt4gh, base64), in `fed.sites` order, with the hash its reviewer approved (`resultSha256`) and the hospital, task, operation and dataset it must match. Submission reads none of them. **First, on every poll, the aggregator decrypts each result with its private key, checks that the plaintext's SHA-256 is the approved one, and validates the document as `ReportResult` used to** (`result_unreadable` when a result can't be decrypted or its hash differs, `invalid_result` when the document isn't valid; nothing runs). From the plaintexts it builds `resultsJson` (each `result.value`) and the ACRO evidence, and it sends each hospital's `n` and dataset SHA-256 with every report after that (`HospitalsJson`), which Submission stores for `hospital.<tre>.n` and the audit. The plaintexts stay in the aggregator's memory and are staged for the run only as `resultsJson`, as before.
+2. The aggregator polls `GET /api/FederatedAggregation/GetPendingAggregations` (role `dare-federated-aggregator`), oldest first. Each job has the version's ID, study, number, the task as submitted, `code_sha256`, and `results`: each released hospital's stored file as it is, encrypted to the aggregator's key (crypt4gh, base64), in `fed.sites` order, with the hash its reviewer approved (`resultSha256`) and the hospital, task, operation and dataset it must match. Submission reads none of them. **First, on every poll, the aggregator decrypts each result with its private key, checks that the plaintext's SHA-256 is the approved one, and validates the document as `ReportResult` used to** (`result_unreadable` when a result can't be decrypted or its hash differs, `invalid_result` when the document isn't valid; nothing runs). **Then it checks each hospital's signature**: the job gives each result its `signature`, its `signatureKid`, that key's public JWK from the registry's history (`keyJwk`), and `keyCompromised`. The signature must verify with that key over the ciphertext's, the plaintext's and the dataset's hashes, and the key must not be removed as `compromised`. A key removed as `rotated` after the release still holds. If a check fails, the version fails with `invalid_signature`, and nothing runs. From the plaintexts it builds `resultsJson` (each `result.value`) and the ACRO evidence, and it sends each hospital's `n` and dataset SHA-256 with every report after that (`HospitalsJson`), which Submission stores for `hospital.<tre>.n` and the audit. The plaintexts stay in the aggregator's memory and are staged for the run only as `resultsJson`, as before.
 3. The aggregator recomputes the code's SHA-256 and compares it with `code_sha256` and the task's `fed.code_sha256` (a mismatch fails with `invalid_task`, and nothing runs). It adds up the hospitals' `n` (from `resultsJson`, not from `aggregate()`): below `SmallNumberMinimum` (see "Aggregator"; default 10) the version fails with `small_numbers` and nothing runs. A study that names one hospital (`fed.sites`), one released result and code with no top-level `def aggregate(`: nothing runs. The aggregator builds the pooled document from that result (`value` is the hospital's `result.value`, `n` its `n`), pools its ACRO tables and reports `aggregated` as in step 4. The image check and the scan below guard running code here, so they don't apply. It checks the task's image against its own `ApprovedImages` (`image_not_approved`), and scans the code with its own rule file (`ScanRulesPath`, default `ScanRules/default.yaml`; see "Code scan"). It doesn't rely on the hospitals' scans: each hospital sets its own rules, and one hospital's looser rules must not decide what runs at the orchestrator. Code the scan refuses fails with `unsafe_code` and nothing runs (the findings are in the aggregator's log only); a scan that can't run fails with `internal_error`; an unusable rule file leaves the version waiting until it is fixed. It reports `running`, stages only the code and `results.json`, and runs `run-analysis --aggregate /code/analysis.py /data/results.json /outputs/result.json` (see `runner/README.md`) under the same container rules and limits as at a hospital (see "Running a code task"): no network, read-only root, no logs kept, `MaxRunMinutes`.
 4. On exit it reads `result.json` and reports with `POST /api/FederatedAggregation/ReportAggregation` (`multipart/form-data`: `VersionId`, `Phase`, `ErrorCode`, and the pooled document as file part `result`):
    - `aggregated` (the aggregator's report; the version's outcome becomes `result_ready`): before it reports, the aggregator pools the ACRO tables (see "Small numbers in the pooled result" below) and builds the pooled document. Evidence that does not match across hospitals fails with `invalid_result`; a pooled document over 65,536 bytes with `result_too_large`. Submission checks the pooled document (below) against the version, stores it under `studies/<versionId>/<sha256>.json` in `federated-results`, apart from the site results, and the outcome becomes `result_ready` with `result_sha256`.
-   - `failed`: one of `invalid_task`, `image_not_approved`, `unsafe_code`, `code_error`, `invalid_result`, `result_too_large`, `timeout`, `out_of_memory`, `run_failed`, `internal_error`, `small_numbers`, `result_unreadable`. Submission stores the code and a fixed message; it takes no text from the aggregator. For `code_error` only, the aggregator may send `ErrorLine`, the line of the researcher's file that failed, which is added to the message ("… (analysis.py line 7)") so the researcher can find the fault. It is a number: the exception's type, which the code can name, is not passed on. To see the full traceback, run `aggregate` in the SPE with `run-analysis --debug --aggregate` (see `runner/README.md`). A `results.json` the runner can't read is reported as `internal_error`, since the aggregator wrote it.
+   - `failed`: one of `invalid_task`, `image_not_approved`, `unsafe_code`, `code_error`, `invalid_result`, `result_too_large`, `timeout`, `out_of_memory`, `run_failed`, `internal_error`, `small_numbers`, `result_unreadable`, `invalid_signature`. Submission stores the code and a fixed message; it takes no text from the aggregator. For `code_error` only, the aggregator may send `ErrorLine`, the line of the researcher's file that failed, which is added to the message ("… (analysis.py line 7)") so the researcher can find the fault. It is a number: the exception's type, which the code can name, is not passed on. To see the full traceback, run `aggregate` in the SPE with `run-analysis --debug --aggregate` (see `runner/README.md`). A `results.json` the runner can't read is reported as `internal_error`, since the aggregator wrote it.
    - A report for a version that is no longer `ready_for_aggregation` gets 409 `task_already_finished`, except the same final report sent again (200).
 5. The aggregator removes a run once its report is accepted. Its sweep also removes runs whose version is no longer pending, but only once they are older than twice `MaxRunMinutes`, as a hospital Agent does: Submission leaves a version out of a poll while its storage is briefly unreachable, and that run must survive. A report sent again is the same bytes (`completedAt` is when the run finished), so it is stored under the same key.
 6. Nothing `aggregate()` writes (output, traceback, exception text) reaches Submission or its logs. The runner's own message goes to the aggregator's log only, as at a hospital.
@@ -374,6 +376,7 @@ The permit's end. A version still `ready_for_aggregation` when its data permit e
   "ready_at": "…", "aggregation_started_at": "…", "aggregation_error_code": null, "result_sha256": "<hex>",
   "hospitals": [
     { "tre": "hosp-a", "task_id": "…", "result_sha256": "<hex>",
+      "signature": "<compact JWS>", "signature_kid": "hosp-a:1", "key_fingerprint": "SHA256:<base64url>",
       "phases": [ { "phase": "queued", "at": "…" }, { "phase": "running", "at": "…" },
                   { "phase": "waiting_for_output_approval", "at": "…" }, { "phase": "released", "at": "…" } ],
       "cleanup": [ { "item": "dataset_copy", "action": "deleted", "sha256": "<hex>", "at": "…" },
@@ -388,6 +391,8 @@ The permit's end. A version still `ready_for_aggregation` when its data permit e
   ]
 }
 ```
+
+`signature`, `signature_kid` and `key_fingerprint` are the hospital's signature on its release, the key it was signed with, and that key's fingerprint (absent without a release). If the key was removed later, `key_removed_at` and `key_removal_reason` (`rotated` or `compromised`) say when and why. A result signed before its key was removed as `compromised` is for the reader to judge. `GetTask` shows `signature` and `signature_kid` in the task's metadata. The TES views show `signature_kid` only: the signature's claims carry the result's hash, which they don't show.
 
 `cleanup` is the latest clean-up list the hospital reported (see "Reporting the clean-up"): `[]` when it had nothing to clean, and absent when it has not reported yet (a report still pending, or an Agent from before this change).
 
@@ -435,7 +440,8 @@ Retention. Audit entries and the hospitals' phase changes are kept at least `Fed
 | `State` | `COMPLETE`, `CANCELED`, `EXECUTOR_ERROR` or `SYSTEM_ERROR`. |
 | `RejectedAt` | `CANCELED` only, and required there: `input_checks` or `output_approval`. Any other value is 400 `invalid_task`. It is not allowed with another state. |
 | `ErrorCode`, `ErrorMessage` | Error states and `CANCELED`. See the limits above. A rejection (`CANCELED`) also needs a non-empty `ErrorMessage`. |
-| `DatasetSha256` | Error states and `CANCELED`. 64 lowercase hex characters. On `COMPLETE` Submission takes it from the result file. |
+| `DatasetSha256` | Any state. 64 lowercase hex characters. The SHA-256 of the dataset the code read, when the Agent has it. |
+| `Signature` | `COMPLETE` only, and required there: the hospital's signature on the release (see below). |
 | `ScanRulesVersion` | Optional, any state. The version of the code-scan rules the task was checked with (see "Code scan"). At most 64 characters, no control characters. |
 | `ScanRulesSha256` | Optional, any state. The SHA-256 of that rule file. 64 lowercase hex characters. |
 | `result` (file) | Required for `COMPLETE`. Not allowed for `CANCELED` or an error state. One file only. |
@@ -450,10 +456,11 @@ The `result` file:
 
 - It is the result document encrypted with crypt4gh to the aggregator's key (see "Encryption" under "Result document"), at most 66,560 bytes, or the answer is 400 `result_too_large`.
 - With it, the field `ResultSha256`: the approved plaintext's SHA-256 (64 lowercase hex), or the answer is 400 `invalid_result`; and `DatasetSha256`, the dataset's SHA-256, when the Agent has it.
+- And the field `Signature`: a compact JWS (`ES256`, `kid` the hospital's key, for example `hospital-a:1`) over the release statement `{ "task_id", "tre", "ciphertext_sha256", "result_sha256", "dataset_sha256", "iat" }` (`docs/node-contract.md`, obligation 10). The Agent signs it with the key it logs in with. Submission checks it against the hospital's current keys in the registry (see "Node keys") and checks each claim against the request: `ciphertext_sha256` against the uploaded bytes, the others against the form and the task. If a check fails, the answer is 400 `invalid_signature`, and nothing is stored. Submission stores the signature and its `kid` with the result.
 - Submission can't read the document. The Agent checks it before review (UTF-8 JSON, nested at most 16 levels, no duplicate property names, matching the task: `taskId`, `tre`, `studyId`, `operation`, `dataset`), and the aggregator checks it again after decrypting (`invalid_result`).
 - The file name of the upload is ignored. Submission builds the storage key itself.
 
-A 200 response has `result`, `result_bucket`, `result_key` and `result_sha256`. The last three are only for `COMPLETE`.
+A 200 response has `result`, `result_bucket`, `result_key`, `result_sha256` and `signature_kid`. The last four are only for `COMPLETE`. A release sent again after a lost answer carries a new signature (new ciphertext); it gets the 409 described below, and the first signature stays stored.
 
 If Submission cannot write the file, it answers 503 `storage_unavailable` and the task keeps its phase. If the Agent gets 400 `invalid_result` or `result_too_large`, it sends a follow-up `EXECUTOR_ERROR` report with the same code. A 409 for a `released` task carries `result_sha256` and `result_key`, because the Agent cannot call `GetTask`. The Agent compares the sha256 with its own copy and, if they are equal, tags the TRE copy with the key. The Agent only gets this 409 when two reports for the same task race. It does not ask again later.
 
@@ -910,7 +917,7 @@ TODO: researcher access scoped by study once study_id → project mapping exists
 | `aggregation_timeout` | A study's outcome: it was ready for aggregation but not pooled within `AggregationTimeoutMinutes` (see "Pooling the results"). |
 | `small_numbers` | A study's outcome: the pooled `n` is below `SmallNumberMinimum`, so nothing is pooled (see "Small numbers in the pooled result"). |
 | `invalid_key` | API only (key registry, `dare-control-admin`): the key isn't an EC P-256 public JWK, its fingerprint isn't the one given, the owner isn't a registered TRE or `aggregator`, or a removal names no current key or an unknown reason. |
-| `invalid_signature` | A hospital refused the task before running it: its signature (`fed.signature`) is missing, from a key the hospital doesn't trust, or doesn't match the task (phase `rejected_by_input_checks`; see "Task signing"). The details are in the Agent's log. |
+| `invalid_signature` | A hospital refused the task before running it: its signature (`fed.signature`) is missing, from a key the hospital doesn't trust, or doesn't match the task (phase `rejected_by_input_checks`; see "Task signing"). The details are in the Agent's log. Also aggregation (`SYSTEM_ERROR`): a hospital's signature on its release does not hold, or its key was removed as `compromised` (see "Node keys"). Nothing is pooled; submit a new version. On `ReportResult` it is an API error (see "API errors"). |
 | `signing_unavailable` | Intake only, status 503. The orchestrator could not sign the study's tasks (Vault unreachable or refused); try again later. Nothing is stored. |
 | `permit_missing` | Intake only. DAAMS doesn't know the study's data permit (see "The data permit check"). |
 | `permit_expired` | Intake only. DAAMS reports the study's data permit as expired. |
@@ -1171,6 +1178,7 @@ Integrity:
 - The Agent declares the SHA-256 of the approved plaintext, and Submission stores it as `result_sha256` (it can't compute it: the file is encrypted). The Agent compares it with the SHA-256 of its own copy before it marks the copy as released; the aggregator checks the decrypted result against it before pooling. Submission computes the ciphertext's own hash and names and checks the stored file by it.
 - The TRE copy then has the metadata `released-key` and `released-sha256`. A custodian can show that the released file is byte for byte the TRE copy. The tag can be missing on a released file (see "Reporting a result"). Without it, compare the copy with `result_sha256` from `GetTask`.
 - `GetTaskResult` checks the stored ciphertext against its own hash on every read; the aggregator checks the decrypted result against `result_sha256` (the approved hash) before pooling.
+- Each release carries the hospital's signature over the ciphertext's, the plaintext's and the dataset's hashes, made with the hospital's own key (see "Node keys"). Submission refuses a release without a valid signature, and the aggregator checks it again before pooling. A changed stored result or hash no longer matches the signature.
 - Submission logs each accepted release (task id, TRE, size, SHA-256) and never the content.
 
 Known risks:
@@ -1179,7 +1187,7 @@ Known risks:
 - Error reports are not reviewed. Error reports (`EXECUTOR_ERROR`, `SYSTEM_ERROR`, input-check rejections) leave without review. The researcher's code can put data in an exception or in its output, so the Agent never forwards text the code produced: the orchestrator gets a fixed code and message, and the details stay in the TRE logs. The cost is that a researcher sees only the kind of failure (see "Running a code task"). The container's stdout and stderr are never kept.
 - The code scan is not complete. Static analysis of Python can't catch every way to reach the network, files or the system, so code that gets past it still runs only in the locked-down container. `dev/federated/README.md` lists the known gaps of the default rules.
 - The Agent has the Docker socket, which is root-equivalent on the host, and `/outputs` has no size limit beyond the per-file cap. Both are PoC limits (see "Running a code task").
-- Orchestrator admins are trusted not to change stored results or hashes, until signed results are added.
+- The orchestrator's key registry alone proves nothing to a third party: whoever controls the orchestrator could register a key of its own. A third party trusts a hospital's key only through the fingerprint the hospital published outside the orchestrator (see "Verifying a result without the orchestrator").
 - Any `dare-control-admin` user can read the pooled result of every study. A hospital's own result is readable only by the aggregator: whoever holds its private key (and its passphrase) can read every hospital's result, so it is given to the aggregator only.
 - Orphan files. Submission writes the file before it saves the `released` phase. If the row save fails, or a concurrent report wins, the file stays in the orchestrator bucket with no row that points to it. The key holds the SHA-256, so it never overwrites another result. No API call can reach an orphan. An orchestrator admin can find and delete orphans in the bucket.
 
@@ -1187,10 +1195,58 @@ TODO: researcher access scoped by study once study_id → project mapping exists
 
 Planned follow-ups:
 
-- Signed results. Each Agent signs the result bytes with its own key, and Submission verifies and stores the signature. This gives a result that does not depend on trusting the orchestrator.
 - Study details, researcher and data permit on the review page, and the permit checks, from the 5S-Crate (task 4.1).
 - A rule for the TRE name in `SaveTre`.
 - Separate storage credentials for the Agent.
+
+## Node keys
+
+Each hospital's Agent and the aggregator log in to Keycloak with their own key, not a client secret (`private_key_jwt`, RFC 7523). The hospital's Agent also signs each release with the same key. The private key stays at the node (`docs/node-contract.md`, section 2). The orchestrator keeps only the public keys, in its key registry:
+
+| Route | Role | What it does |
+|---|---|---|
+| `POST /api/FederatedKeys/Register` | `dare-control-admin` | Body `{ "owner", "jwk", "fingerprint" }`. `owner` is a registered TRE's name, or `aggregator`. `jwk` is an EC P-256 public JWK, as a JSON string. `fingerprint` is its RFC 7638 thumbprint as the hospital gave it, written `SHA256:<base64url>`. The registry numbers the key `<owner>:<n>` (its `kid`) and answers with the key's record. |
+| `POST /api/FederatedKeys/Remove` | `dare-control-admin` | Body `{ "kid", "reason" }`. `reason` is `rotated` (the hospital changed its key) or `compromised` (the private key may have been copied). |
+| `GET /api/FederatedKeys/List?owner=` | `dare-control-admin`, `dare-control-auditor` | Every key, current and removed, with `added_at`, `added_by`, `removed_at`, `removed_by` and `removal_reason`. |
+| `GET /api/FederatedKeys/{owner}/jwks` | none (internal) | The owner's current keys as a JWKS. Keycloak reads it. It is not on the public allow-list. |
+
+A key is never replaced or deleted, and a key is registered only once: the same public key can't be registered again, for any owner, even after it was removed. A TRE can't be named `aggregator`. Each registration and each removal is an audit entry (`key_registered`, `key_removed`) with the operator. A refused request gets 400 `invalid_key`.
+
+Each hospital's Keycloak client uses Signed JWT authentication with the JWKS address `<FederatedKeys:JwksBaseUrl>/api/FederatedKeys/<tre>/jwks` (setting `FederatedKeys:JwksBaseUrl`, Submission's address as Keycloak reaches it, else `SubmissionApiUrl`). Submission creates new TREs' clients this way, without a secret, and the onboarding file names the client and holds no credential. After each registration or removal, Submission clears Keycloak's key cache (as the `KeycloakAdmin` account, which needs realm-management `manage-realm` for this), so the change takes effect at once. If the clear fails, Submission keeps the change, logs an error, and answers with `keycloak_cache_cleared: false`. Keycloak may then keep using its old list of keys, so a removed key may still log in. Clear the cache again (`POST /admin/realms/<realm>/clear-keys-cache`, or "Clear keys cache" in the realm's settings) until it succeeds. Access tokens issued before a removal stay valid until they expire (5 minutes by default).
+
+Removal:
+
+- A removed key stops logging in, and Submission refuses new releases signed with it.
+- `rotated`: results the key signed while it was current stay valid.
+- `compromised`: results the key signed that are not pooled yet are never pooled. Their version fails with `invalid_signature`. Pooled results stay as they are; the audit shows the key's removal, so a reader can judge them.
+
+### Renaming a TRE
+
+The registry and the Keycloak client name the TRE's keys by its name. After a rename (see "TRE name"), do these steps, or the TRE's releases are refused with `invalid_signature`:
+
+1. Register the TRE's public key under the new name (a new key: a key can't be registered twice).
+2. In Keycloak, set the client's `jwks.url` to `…/api/FederatedKeys/<new name>/jwks`, and give the Agent the new `KeyId`.
+3. Remove the keys under the old name as `rotated`, so a TRE created later with the old name can't use them.
+
+### Moving an existing deployment to key login
+
+Clients that existed before this change keep their client secret: Submission doesn't change an existing client. For each hospital's client and `federated-aggregator`:
+
+1. The node makes its key pair and gives SPMS the public key and its fingerprint. An operator registers it (`Register`, owner the TRE's name or `aggregator`).
+2. In Keycloak, on the client's "Credentials" tab, set "Client Authenticator" to "Signed Jwt" and the algorithm to `ES256`. On the "Keys" tab, turn on "Use JWKS URL" and set it to `<FederatedKeys:JwksBaseUrl>/api/FederatedKeys/<owner>/jwks`. Then regenerate the client secret and don't hand it out, so the former secret no longer logs in.
+3. Set the node's `SubmissionKeyCloakSettings:PrivateKeyPath` and `KeyId` (`<owner>:<n>`), remove its `ClientSecret`, and restart it.
+4. On Submission, set `FederatedKeys:JwksBaseUrl`, and give its `KeycloakAdmin` account the realm-management role `manage-realm`.
+
+Do all hospitals and the aggregator together: a node with a key but a client that still expects a secret can't log in, and a node with only a secret can log in but can't release.
+
+### Verifying a result without the orchestrator
+
+A third party can check that a hospital released a result, and which one, without the orchestrator's database:
+
+1. Get the hospital's public key and its fingerprint from the hospital, or from its participation agreement with SPMS. Compute the key's RFC 7638 thumbprint, and make sure that it is the published fingerprint.
+2. Compute the SHA-256 of the stored `.c4gh` file. It must equal the statement's `ciphertext_sha256`.
+3. Verify the JWS (`ES256`) with the public key. The statement's `task_id` and `tre` name the release, and `result_sha256` is the hash of the plaintext that the hospital's reviewer approved.
+4. If the aggregator decrypted the file, the SHA-256 of the plaintext must equal `result_sha256`.
 
 ## Uploader guide
 

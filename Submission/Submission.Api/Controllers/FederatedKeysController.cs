@@ -41,6 +41,12 @@ namespace Submission.Api.Controllers
                 return InvalidKey("the key's fingerprint (RFC 7638) is not the one given");
             }
 
+            // A key is registered once, whatever its owner or status: a removed key can't come back, and two owners can't share one.
+            if (await db.FederatedKeys.AnyAsync(k => k.Fingerprint == fingerprint, ct))
+            {
+                return InvalidKey("this key is already registered (a key is never registered again, even after it was removed)");
+            }
+
             var number = (await db.FederatedKeys.Where(k => k.Owner == owner).MaxAsync(k => (int?)k.Number, ct) ?? 0) + 1;
             var key = new FederatedKey
             {
@@ -53,8 +59,9 @@ namespace Submission.Api.Controllers
             Log.Information("Federated keys: registered {Kid} ({Fingerprint})", key.Kid, fingerprint);
 
             // Keycloak reloads a client's keys at most every 10 seconds; clear its cache so the new key logs in now.
-            await ClearKeycloakCacheAsync(key.Kid);
-            return Ok(FederatedKeyView.Of(key));
+            var registered = FederatedKeyView.Of(key);
+            registered.KeycloakCacheCleared = await ClearKeycloakCacheAsync(key.Kid);
+            return Ok(registered);
         }
 
         [Authorize(Roles = "dare-control-admin")]
@@ -66,7 +73,8 @@ namespace Submission.Api.Controllers
                 return InvalidKey("reason must be \"rotated\" or \"compromised\"");
             }
 
-            var key = await db.FederatedKeys.FirstOrDefaultAsync(k => k.Kid == body.Kid && k.RemovedAt == null, ct);
+            var kid = body.Kid?.Trim().ToLowerInvariant();
+            var key = await db.FederatedKeys.FirstOrDefaultAsync(k => k.Kid == kid && k.RemovedAt == null, ct);
             if (key == null)
             {
                 return InvalidKey("no current key with that kid");
@@ -80,20 +88,23 @@ namespace Submission.Api.Controllers
             Log.Warning("Federated keys: removed {Kid} as {Reason}", key.Kid, body.Reason);
 
             // Keycloak caches the keys it reads; clear it so logins with this key stop now. The removal stands either way.
-            await ClearKeycloakCacheAsync(key.Kid);
-            return Ok(FederatedKeyView.Of(key));
+            var removed = FederatedKeyView.Of(key);
+            removed.KeycloakCacheCleared = await ClearKeycloakCacheAsync(key.Kid);
+            return Ok(removed);
         }
 
-        /// <summary>Clears Keycloak's key cache; a failure is logged and the registry change stands.</summary>
-        private async Task ClearKeycloakCacheAsync(string kid)
+        /// <summary>Clears Keycloak's key cache; false (logged) when it failed. The registry change stands either way.</summary>
+        private async Task<bool> ClearKeycloakCacheAsync(string kid)
         {
             try
             {
                 await keycloak.ClearKeysCacheAsync();
+                return true;
             }
             catch (Exception ex)
             {
-                Log.Error(ex, "Federated keys: Keycloak's key cache could not be cleared after a change to {Kid}; Keycloak sees it when its cache expires", kid);
+                Log.Error(ex, "Federated keys: Keycloak's key cache could not be cleared after a change to {Kid}; clear it again (POST /admin/realms/<realm>/clear-keys-cache) or Keycloak may keep using its old list", kid);
+                return false;
             }
         }
 

@@ -71,6 +71,8 @@ namespace Agent.Api.FederatedTasks
             // The rules the code was scanned with go with every state, COMPLETE included.
             if (report.State == TesState.COMPLETEEnum && report.ResultSha256 != null)
                 form.Add(new StringContent(report.ResultSha256), FederatedReportFields.ResultSha256);
+            if (report.Signature != null)
+                form.Add(new StringContent(report.Signature), FederatedReportFields.Signature);
             if (report.ScanRulesVersion != null)
                 form.Add(new StringContent(report.ScanRulesVersion), FederatedReportFields.ScanRulesVersion);
             if (report.ScanRulesSha256 != null)

@@ -22,8 +22,10 @@ What to claim, and what not: **a standard TES API for submitters, and the TES ta
 
 1. A node logs in to Keycloak (realm `Dare-Control`) with its own client, using the client-credentials grant. The client's service account has the role `dare-tre-admin`.
 2. The orchestrator knows the node by that client: each registered hospital (TRE) has one Keycloak client. The node's identity comes from its token, never from a request's content.
-3. A node must keep its client credentials secret. Whoever holds them acts as the hospital.
-4. Planned: each node proves its identity with a key pair instead of a client secret, and signs its results (see section 8).
+3. The node logs in with its own key, not a client secret (RFC 7523, Keycloak "Signed JWT"). The key is an EC P-256 key pair. The node signs a client assertion (ES256, `iss` and `sub` the client ID, `aud` Keycloak's issuer for the realm, a new `jti`, valid at most 60 seconds) with its private key, and sends it as `client_assertion` with `client_assertion_type` `urn:ietf:params:oauth:client-assertion-type:jwt-bearer`. The assertion's header names the key (`kid`, for example `hospital-a:1`). The client has no secret.
+4. The private key must never leave the node. It must not be in a bucket, an image, a repository or a message. Where the node keeps it (a file, a secret store, an HSM) is the hospital's decision. Whoever holds it acts as the hospital.
+5. The hospital gives SPMS the public key and its fingerprint (the RFC 7638 JWK thumbprint, SHA-256, base64url, written `SHA256:<value>`). An SPMS operator registers it in the orchestrator's key registry, which numbers it (`<tre>:<n>`). The hospital also publishes the fingerprint outside the orchestrator, in its participation agreement with SPMS: that is what lets a third party trust the key without trusting the orchestrator.
+6. To change its key, the hospital gives SPMS the new public key; once it is registered, the hospital asks SPMS to remove the old one as `rotated`. If the private key may have been copied, the hospital tells SPMS at once, and SPMS removes it as `compromised`. A removed key stops logging in at once, and the orchestrator refuses new releases signed with it. Results a `rotated` key signed stay valid. Results a `compromised` key signed that are not pooled yet are never pooled.
 
 ## 3. Fetching work
 
@@ -87,6 +89,7 @@ Error codes and messages come from the fixed list in `docs/federated-tasks.md` (
 
 9. A person at the hospital must approve every result before it leaves the node. The reviewer must see the researcher's code (including `aggregate()`, which combines the result with the other hospitals' results) and the exact result. The reviewer should also see the researcher and the data permit (`fed.requested_by`, `fed.permit_id`) when the task carries them. When `fed.hospitals` is 1, the reviewer must be told that the result is released on its own, without other hospitals' results (after the small-number checks at the orchestrator and the DAAMS review).
 10. The node must release only the exact bytes the reviewer approved, encrypted with crypt4gh (GA4GH) to the aggregator's public key, with the SHA-256 of the approved bytes (`ResultSha256`); it must never release a result unencrypted. It must report a rejection, with the reviewer's reason, as `CANCELED` at `output_approval`. The aggregator's public key is configured by the hospital, like the orchestrator's signing key.
+    The node must sign each release with its own key (section 2), in the form field `Signature`: a compact JWS (`alg` `ES256`, `typ` `JWT`, `kid` the key's name, signature r‖s, base64url). Its payload is the release statement: `task_id` (the part's ID, lowercase), `tre` (lowercase), `ciphertext_sha256` (the SHA-256 of the encrypted file it sends), `result_sha256` (the approved plaintext's, as in `ResultSha256`), `dataset_sha256` (the dataset's, as in `DatasetSha256`, or null) and `iat` (Unix seconds). The orchestrator refuses a release whose signature is missing, is not by one of the hospital's current keys, does not verify, or does not match what is sent (`400 invalid_signature`). The signature covers the ciphertext's hash, not its bytes, so anyone can check a stored result without reading it.
 11. Nothing is withheld automatically at the node: small numbers are checked after pooling, at the orchestrator (`docs/proposals/small-numbers-at-aggregation.md`). The reviewer is the node's protection against patient-level data in a result.
 
 ### Cancellation and clean-up
@@ -111,16 +114,13 @@ Our Agent (`Agent/Agent.Api`) does all of the above:
 | Obligation | Where |
 |---|---|
 | Fetch and report (sections 3 and 5) | `FederatedTaskClient` |
+| Key login (section 2) | `KeycloakCommon` with `ClientAssertion`; the key from `SubmissionKeyCloakSettings` `PrivateKeyPath` and `KeyId` |
 | Signature (1) | `DoFederatedTaskWork` with `TaskSignature` and the keys in `TrustedTaskKeys` |
 | Profile and hash (2), images (3), code scan (4), dataset (5) | `DoFederatedTaskWork`, `SemgrepCodeScanner`, `FederatedInputChecks` |
 | Isolated run (6), no logs kept (7), result format (8) | `DockerCodeRunner` and the runner image `<registry>/spms-datalake/federated-runner:<version>` (`runner/README.md`); in production, SPMS's SPE operator starts the same image with the same rules |
-| Review (9, 10) | Registration with the hospital's Egress app; the reviewer's decision bound to the result's SHA-256 |
+| Review (9, 10) | Registration with the hospital's Egress app; the reviewer's decision bound to the result's SHA-256; the release signed by `ReleaseSigner` with `ReleaseStatement` |
 | Cancellation and clean-up (12, 13) | `DoFederatedTaskWork`, `CodeExecution` |
 | Clean-up report (14) | The clean-up record `federated-outputs/<taskId>.cleanup.json` (`CleanupRecords`), sent by `DoFederatedTaskWork` |
 | Evidence (15) | The phase history, the result document and each hospital's clean-up at the orchestrator; the review and clean-up records in the TRE bucket; the Agent's log |
 
 The Agent runs the code itself (Docker) or through the SPE operator. It cannot yet hand the run to a hospital's own TES server; that would be an adapter added when a node that runs one joins.
-
-## 8. Planned changes to this contract
-
-- The node proves its identity with a key pair, and signs its result.

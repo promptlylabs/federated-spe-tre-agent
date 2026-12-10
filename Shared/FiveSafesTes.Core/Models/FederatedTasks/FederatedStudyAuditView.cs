@@ -69,6 +69,18 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         /// <summary>The hash of the hospital's released result file, when it released one.</summary>
         [JsonProperty("result_sha256")] public string? ResultSha256 { get; set; }
+
+        /// <summary>
+        /// The hospital's signature on its release (a compact JWS over its hashes, docs/node-contract.md), the key it was made
+        /// with and that key's fingerprint, and when and why the key was removed, if it was (a key removed as compromised:
+        /// results it signed before then are for the reader to judge). Absent without a release.
+        /// </summary>
+        [JsonProperty("signature", NullValueHandling = NullValueHandling.Ignore)] public string? Signature { get; set; }
+        [JsonProperty("signature_kid", NullValueHandling = NullValueHandling.Ignore)] public string? SignatureKid { get; set; }
+        [JsonProperty("key_fingerprint", NullValueHandling = NullValueHandling.Ignore)] public string? KeyFingerprint { get; set; }
+        [JsonProperty("key_removed_at", NullValueHandling = NullValueHandling.Ignore)] public DateTime? KeyRemovedAt { get; set; }
+        [JsonProperty("key_removal_reason", NullValueHandling = NullValueHandling.Ignore)] public string? KeyRemovalReason { get; set; }
+
         /// <summary>
         /// What the hospital reported it deleted or kept after the task (its latest report): [] for nothing to clean,
         /// absent when it hasn't reported (an Agent not yet updated, or a report still on its way).

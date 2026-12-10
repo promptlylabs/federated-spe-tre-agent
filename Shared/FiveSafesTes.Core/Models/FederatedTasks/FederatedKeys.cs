@@ -11,7 +11,10 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         public const string Rotated = "rotated";
         public const string Compromised = "compromised";
 
-        /// <summary>The JWK as an EC P-256 public key, or null when it isn't one (another type or curve, a private part, bad coordinates).</summary>
+        /// <summary>
+        /// The JWK as an EC P-256 public key, reduced to its own members (kty, crv, x, y), or null when it isn't one (another
+        /// type or curve, a private part, bad coordinates, a point not on the curve).
+        /// </summary>
         public static JsonObject? ReadPublicJwk(string? json)
         {
             JsonObject? jwk;
@@ -26,7 +29,16 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
             if (jwk == null || jwk.ContainsKey("d") || Text(jwk, "kty") != "EC" || Text(jwk, "crv") != "P-256") return null;
             if (Coordinate(Text(jwk, "x")) == null || Coordinate(Text(jwk, "y")) == null) return null;
-            return jwk;
+            var key = new JsonObject { ["kty"] = "EC", ["crv"] = "P-256", ["x"] = Text(jwk, "x"), ["y"] = Text(jwk, "y") };
+            try
+            {
+                using var _ = ToEcdsa(key); // checks that the point is on the curve
+            }
+            catch (CryptographicException)
+            {
+                return null;
+            }
+            return key;
         }
 
         /// <summary>"SHA256:" + base64url(SHA-256 of {"crv","kty","x","y"} in that order, no whitespace).</summary>
@@ -41,10 +53,6 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             Curve = ECCurve.NamedCurves.nistP256,
             Q = new ECPoint { X = Coordinate(Text(jwk, "x")), Y = Coordinate(Text(jwk, "y")) }
         });
-
-        /// <summary>Registered at that time and not yet removed.</summary>
-        public static bool ValidAt(FederatedKey key, DateTime atUtc) =>
-            key.AddedAt <= atUtc && (key.RemovedAt is not { } removed || atUtc < removed);
 
         public static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 

@@ -4,6 +4,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 {
     public static class FederatedResultLimits
     {
+        /// <summary>A release's Signature: a compact ES256 JWS over a few short claims is under 1 KB; anything this long is refused.</summary>
+        public const int MaxSignatureLength = 4096;
+
         // The Agent checks a result document against this limit before it saves it, so a file over
         // MaxReportRequestBytes, which Submission refuses as invalid_task, is never sent.
         public const int MaxResultBytes = 65536;
