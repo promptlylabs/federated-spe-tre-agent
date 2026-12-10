@@ -160,7 +160,7 @@ public class FederatedHaltTests
     {
         var id = await Submit();
         var v = _db.FederatedStudyVersions.Include(x => x.Parts).Single(x => x.VersionId == id);
-        FederatedStudyVersions.RequestCancel(v, DateTime.UtcNow, new FederatedStop(FederatedStudyOutcomeReasons.PermitEnded, "ended"));
+        FederatedStudyVersions.RequestCancel(v, DateTime.UtcNow, new FederatedStop(FederatedStudyOutcomeReasons.PermitEnded, "ended"), FederatedActor.Orchestrator);
         _db.SaveChanges();
 
         Assert.IsType<OkObjectResult>(await Studies(Daams()).Halt(id.ToString(), new FederatedHaltRequest { Type = "permit_revoked" }));

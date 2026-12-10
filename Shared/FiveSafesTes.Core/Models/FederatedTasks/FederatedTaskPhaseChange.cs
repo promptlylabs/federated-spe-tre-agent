@@ -11,5 +11,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         public DateTime At { get; set; }
         public string? ErrorCode { get; set; }
         public string? ErrorMessage { get; set; }
+
+        /// <summary>Who made the change (<see cref="FederatedActor"/>); null on rows from before it was recorded.</summary>
+        public string? ActorKind { get; set; }
+        public string? ActorName { get; set; }
     }
 }

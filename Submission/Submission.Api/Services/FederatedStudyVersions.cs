@@ -1,3 +1,4 @@
+using FiveSafesTes.Core.Models;
 using FiveSafesTes.Core.Models.FederatedTasks;
 using FiveSafesTes.Core.Models.Tes;
 using Newtonsoft.Json;
@@ -147,7 +148,7 @@ namespace Submission.Api.Services
         /// Gives the version the canceled outcome and asks every unfinished part to cancel: a queued part is cancelled at
         /// once, a running or waiting one waits in canceling until its hospital confirms. Nothing is saved here.
         /// </summary>
-        public static void RequestCancel(FederatedStudyVersion version, DateTime atUtc, FederatedStop stop)
+        public static void RequestCancel(FederatedStudyVersion version, DateTime atUtc, FederatedStop stop, FederatedActor actor)
         {
             version.Outcome = FederatedStudyOutcome.Canceled;
             version.OutcomeReason = stop.Reason;
@@ -157,7 +158,7 @@ namespace Submission.Api.Services
             version.OutcomeAt = atUtc;
             foreach (var part in version.Parts)
             {
-                part.RequestCancel(atUtc);
+                part.RequestCancel(atUtc, actor);
             }
         }
 
@@ -190,9 +191,15 @@ namespace Submission.Api.Services
                 _ => (false, "not_finished")
             };
 
-        /// <summary>The audit trail of a version. The parts and their phase changes must be loaded.</summary>
-        public static FederatedStudyAuditView ToAudit(FederatedStudyVersion version)
+        /// <summary>
+        /// The audit trail of a version. The parts and their phase changes must be loaded; <paramref name="keys"/> holds the
+        /// registry's rows for the parts' signing keys, by kid.
+        /// </summary>
+        public static FederatedStudyAuditView ToAudit(FederatedStudyVersion version, IReadOnlyDictionary<string, FederatedKey>? keys = null)
         {
+            FederatedKey? KeyOf(FederatedTask part) =>
+                part.Phase == FederatedTaskPhase.Released && part.ResultSignatureKid is { } kid && keys != null && keys.TryGetValue(kid, out var key) ? key : null;
+
             var sites = version.Sites.Split('|').ToList();
             return new FederatedStudyAuditView
             {
@@ -222,24 +229,97 @@ namespace Submission.Api.Services
                         var (contributed, reason) = Contribution(p, version);
                         return new FederatedHospitalAudit
                         {
+                        Signature = p.Phase == FederatedTaskPhase.Released ? p.ResultSignature : null,
+                        SignatureKid = p.Phase == FederatedTaskPhase.Released ? p.ResultSignatureKid : null,
+                        KeyFingerprint = KeyOf(p)?.Fingerprint,
+                        KeyRemovedAt = Utc(KeyOf(p)?.RemovedAt),
+                        KeyRemovalReason = KeyOf(p)?.RemovalReason,
                         Tre = p.TreName,
                         TaskId = p.TaskId,
-                        Phases = p.PhaseChanges.OrderBy(c => c.At).ThenBy(c => c.Id)
-                            .Select(c => new FederatedPhaseAudit
+                        Phases = Ordered(p.PhaseChanges)
+                            .Select((c, i) => new FederatedPhaseAudit
                             {
                                 Phase = FederatedTaskPhases.ToWire(c.Phase),
                                 At = DateTime.SpecifyKind(c.At, DateTimeKind.Utc),
-                                ErrorCode = c.ErrorCode
+                                ErrorCode = c.ErrorCode,
+                                ErrorMessage = c.ErrorMessage,
+                                Actor = PhaseActor(version, p, c, i == 0 ? null : Ordered(p.PhaseChanges)[i - 1])
                             })
                             .ToList(),
                         ResultSha256 = p.Phase == FederatedTaskPhase.Released ? p.ResultSha256 : null,
                         AcroEvidenceSha256 = p.Phase == FederatedTaskPhase.Released ? p.AcroEvidenceSha256 : null,
                         Contributed = contributed,
-                        NotContributedReason = reason
+                        NotContributedReason = reason,
+                        Cleanup = p.CleanupJson is null ? null : JsonConvert.DeserializeObject<List<FederatedCleanupItem>>(p.CleanupJson)
                         };
                     })
                     .ToList()
             };
+        }
+
+        /// <summary>
+        /// The version's trail: its audit entries and every hospital's phase changes, merged in time order. At the same
+        /// instant an entry comes first; then each kind by id, so every read gives the same order. The parts and their phase
+        /// changes must be loaded.
+        /// </summary>
+        public static List<FederatedTrailItem> Trail(FederatedStudyVersion version, IEnumerable<AuditLog> entries)
+        {
+            var items = entries.Select(e => (At: DateTime.SpecifyKind(e.Date, DateTimeKind.Utc), Kind: 0, Id: e.Id, Item: new FederatedTrailItem
+            {
+                At = DateTime.SpecifyKind(e.Date, DateTimeKind.Utc),
+                Type = FederatedAudit.Types[e.LogType],
+                Actor = FederatedAudit.ActorOf(e),
+                Details = e.HistoricFormData
+            })).ToList();
+            foreach (var part in version.Parts)
+            {
+                var changes = Ordered(part.PhaseChanges);
+                items.AddRange(changes.Select((c, i) => (At: DateTime.SpecifyKind(c.At, DateTimeKind.Utc), Kind: 1, Id: c.Id, Item: new FederatedTrailItem
+                {
+                    At = DateTime.SpecifyKind(c.At, DateTimeKind.Utc),
+                    Type = "phase_changed",
+                    Actor = PhaseActor(version, part, c, i == 0 ? null : changes[i - 1]),
+                    Tre = part.TreName,
+                    TaskId = part.TaskId,
+                    Phase = FederatedTaskPhases.ToWire(c.Phase),
+                    ErrorCode = c.ErrorCode,
+                    ErrorMessage = c.ErrorMessage
+                })));
+            }
+
+            return items.OrderBy(x => x.At.Ticks).ThenBy(x => x.Kind).ThenBy(x => x.Id).Select(x => x.Item).ToList();
+        }
+
+        private static List<FederatedTaskPhaseChange> Ordered(IEnumerable<FederatedTaskPhaseChange> changes) =>
+            changes.OrderBy(c => c.At).ThenBy(c => c.Id).ToList();
+
+        /// <summary>
+        /// Who made a phase change: the stored actor, or for a row from before it was stored: queued is the submitter's;
+        /// canceling, or canceled straight from queued, is the person who stopped the study (stopped_by) or else the
+        /// orchestrator; failed with tre_renamed is the orchestrator's; anything else the hospital reported.
+        /// </summary>
+        public static FederatedActor PhaseActor(FederatedStudyVersion version, FederatedTask part, FederatedTaskPhaseChange change,
+            FederatedTaskPhaseChange? previous)
+        {
+            if (change.ActorKind is { } kind && change.ActorName is { } name)
+            {
+                return new FederatedActor(kind, name);
+            }
+
+            switch (change.Phase)
+            {
+                case FederatedTaskPhase.Queued:
+                    return version.SubmittedBy is { } by ? FederatedActor.User(by) : FederatedActor.Orchestrator;
+                case FederatedTaskPhase.Canceling:
+                case FederatedTaskPhase.Canceled when previous is null || previous.Phase == FederatedTaskPhase.Queued:
+                    return version.StoppedBy is { } stopper && stopper != FederatedStop.Orchestrator
+                        ? FederatedActor.User(stopper)
+                        : FederatedActor.Orchestrator;
+                case FederatedTaskPhase.Failed when change.ErrorCode == FederatedTaskErrorCodes.TreRenamed:
+                    return FederatedActor.Orchestrator;
+                default:
+                    return FederatedActor.Hospital(part.TreName);
+            }
         }
 
         /// <summary>Shown when a hospital's n is hidden so that a small one can't be worked out by subtraction.</summary>

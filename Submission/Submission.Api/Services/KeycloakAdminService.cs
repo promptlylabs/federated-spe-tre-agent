@@ -20,20 +20,28 @@ namespace Submission.Api.Services
             _configuration = configuration;
         }
 
-        public async Task<(string clientUuid, string clientId, string clientSecret)> CreateServiceAccountAsync(string treName)
+        public async Task<(string clientUuid, string clientId)> CreateServiceAccountAsync(string treName)
         {
             var clientId = GenerateClientId(treName);
             var adminToken = await GetAdminTokenAsync();
             var serviceAccountRole = GetServiceAccountRole();
 
             var clientUuid = await CreateClientAsync(adminToken, clientId, treName);
-            var clientSecret = await GetClientSecretAsync(adminToken, clientUuid);
             await AssignRealmRoleToServiceAccountAsync(adminToken, clientUuid, clientId, serviceAccountRole);
 
             Log.Information("{Function} Created service account {ClientId} for TRE {TreName} with role {Role}",
                 "CreateServiceAccountAsync", clientId, treName, serviceAccountRole);
 
-            return (clientUuid, clientId, clientSecret);
+            return (clientUuid, clientId);
+        }
+
+        public async Task ClearKeysCacheAsync()
+        {
+            var adminToken = await GetAdminTokenAsync();
+            using var client = new HttpClient(_keycloakSettings.getProxyHandler);
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+            var response = await client.PostAsync($"{GetKeycloakBaseUrl()}/admin/realms/{_keycloakSettings.Realm}/clear-keys-cache", null);
+            response.EnsureSuccessStatusCode();
         }
 
         public async Task<bool> DeleteServiceAccountAsync(string clientUuid)
@@ -58,35 +66,6 @@ namespace Submission.Api.Services
             Log.Error("{Function} Failed to delete client {ClientUuid}. Status: {Status}, Response: {Response}",
                 "DeleteServiceAccountAsync", clientUuid, response.StatusCode, content);
             return false;
-        }
-
-        public async Task<string> GetServiceAccountTokenAsync(string clientId, string clientSecret)
-        {
-            var baseUrl = GetKeycloakBaseUrl();
-            var realm = _keycloakSettings.Realm;
-            var url = $"{baseUrl}/realms/{realm}/protocol/openid-connect/token";
-
-            using var client = new HttpClient(_keycloakSettings.getProxyHandler);
-            var tokenRequest = new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                { "client_id", clientId },
-                { "client_secret", clientSecret },
-                { "grant_type", "client_credentials" }
-            });
-
-            var response = await client.PostAsync(url, tokenRequest);
-            var content = await response.Content.ReadAsStringAsync();
-
-            if (!response.IsSuccessStatusCode)
-            {
-                Log.Error("{Function} Failed to get service account token for {ClientId}. Status: {Status}, Response: {Response}",
-                    "GetServiceAccountTokenAsync", clientId, response.StatusCode, content);
-                throw new Exception($"Failed to get Keycloak service account token: {response.StatusCode}");
-            }
-
-            var tokenResponse = JObject.Parse(content);
-            return tokenResponse["access_token"]?.ToString()
-                ?? throw new Exception("Service account token response did not contain access_token");
         }
 
         private async Task<string> GetAdminTokenAsync()
@@ -130,20 +109,7 @@ namespace Submission.Api.Services
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
             client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
-            var clientPayload = new
-            {
-                clientId = clientId,
-                name = $"TRE Agent - {treName}",
-                enabled = true,
-                protocol = "openid-connect",
-                publicClient = false,
-                serviceAccountsEnabled = true,
-                clientAuthenticatorType = "client-secret",
-                directAccessGrantsEnabled = false,
-                standardFlowEnabled = false
-            };
-
-            var json = JsonConvert.SerializeObject(clientPayload);
+            var json = JsonConvert.SerializeObject(KeyLoginClient(clientId, treName, GetJwksBaseUrl()));
             var url = $"{baseUrl}/admin/realms/{realm}/clients";
 
             var response = await client.PostAsync(url, new StringContent(json, Encoding.UTF8, "application/json"));
@@ -281,28 +247,40 @@ namespace Submission.Api.Services
             }
         }
 
-        private async Task<string> GetClientSecretAsync(string adminToken, string clientUuid)
+        /// <summary>
+        /// A hospital's Keycloak client: it logs in with a client assertion signed by its own key (private_key_jwt),
+        /// checked against the hospital's current keys in the registry's JWKS. It has no secret.
+        /// </summary>
+        public static Dictionary<string, object> KeyLoginClient(string clientId, string treName, string jwksBaseUrl) => new()
         {
-            var baseUrl = GetKeycloakBaseUrl();
-            var realm = _keycloakSettings.Realm;
-
-            using var client = new HttpClient(_keycloakSettings.getProxyHandler);
-            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
-
-            var url = $"{baseUrl}/admin/realms/{realm}/clients/{clientUuid}/client-secret";
-            var response = await client.GetAsync(url);
-            var content = await response.Content.ReadAsStringAsync();
-
-            if (!response.IsSuccessStatusCode)
+            ["clientId"] = clientId,
+            ["name"] = $"TRE Agent - {treName}",
+            ["enabled"] = true,
+            ["protocol"] = "openid-connect",
+            ["publicClient"] = false,
+            ["serviceAccountsEnabled"] = true,
+            ["clientAuthenticatorType"] = "client-jwt",
+            ["directAccessGrantsEnabled"] = false,
+            ["standardFlowEnabled"] = false,
+            ["attributes"] = new Dictionary<string, string>
             {
-                Log.Error("{Function} Failed to get client secret for {ClientUuid}. Status: {Status}",
-                    "GetClientSecretAsync", clientUuid, response.StatusCode);
-                throw new Exception($"Failed to get client secret: {response.StatusCode}");
+                ["use.jwks.url"] = "true",
+                ["jwks.url"] = $"{jwksBaseUrl.TrimEnd('/')}/api/FederatedKeys/{Uri.EscapeDataString(treName.Trim().ToLowerInvariant())}/jwks",
+                ["token.endpoint.auth.signing.alg"] = "ES256"
+            }
+        };
+
+        /// <summary>Submission's address as Keycloak reaches it (internal); falls back to SubmissionApiUrl.</summary>
+        private string GetJwksBaseUrl()
+        {
+            var url = _configuration["FederatedKeys:JwksBaseUrl"];
+            if (string.IsNullOrWhiteSpace(url)) url = _configuration["SubmissionApiUrl"];
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                throw new InvalidOperationException("FederatedKeys:JwksBaseUrl (or SubmissionApiUrl) must be configured.");
             }
 
-            var secretResponse = JObject.Parse(content);
-            return secretResponse["value"]?.ToString()
-                ?? throw new Exception("Client secret response did not contain value");
+            return url;
         }
 
         private string GetServiceAccountRole()

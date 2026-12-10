@@ -72,7 +72,9 @@ namespace Submission.Api.Services
                 SubmittedAt = version.SubmittedAt,
                 StudyVersion = version
             };
-            part.MoveTo(FederatedTaskPhase.Queued, version.SubmittedAt);
+            // Queued on the submitter's request.
+            part.MoveTo(FederatedTaskPhase.Queued, version.SubmittedAt,
+                version.SubmittedBy is { } by ? FederatedActor.User(by) : FederatedActor.Orchestrator);
             return part;
         }
     }

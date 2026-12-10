@@ -64,20 +64,16 @@ namespace Submission.Api.Repositories.DbContexts
         private static bool TryGetKeycloakCredentialsFromVault(
             Dictionary<string, object> vaultCreds,
             out string clientId,
-            out string clientSecret,
             out string? clientUuid)
         {
             clientId = vaultCreds.TryGetValue("clientId", out var clientIdObj)
                 ? clientIdObj?.ToString() ?? string.Empty
                 : string.Empty;
-            clientSecret = vaultCreds.TryGetValue("clientSecret", out var clientSecretObj)
-                ? clientSecretObj?.ToString() ?? string.Empty
-                : string.Empty;
             clientUuid = vaultCreds.TryGetValue("clientUuid", out var clientUuidObj)
                 ? clientUuidObj?.ToString()
                 : null;
 
-            return !string.IsNullOrWhiteSpace(clientId) && !string.IsNullOrWhiteSpace(clientSecret);
+            return !string.IsNullOrWhiteSpace(clientId);
         }
 
         private async Task EnsureTreKeycloakServiceAccountAsync(Tre tre)
@@ -88,7 +84,7 @@ namespace Submission.Api.Repositories.DbContexts
             var vaultCreds = await _vaultCredentialsService.GetCredentialAsync(vaultPath)
                              ?? new Dictionary<string, object>();
             var vaultHasCredentials = TryGetKeycloakCredentialsFromVault(
-                vaultCreds, out var vaultClientId, out _, out _);
+                vaultCreds, out var vaultClientId, out _);
 
             if (vaultHasCredentials &&
                 !string.IsNullOrEmpty(tre.KeycloakClientId) &&
@@ -113,7 +109,7 @@ namespace Submission.Api.Repositories.DbContexts
 
             try
             {
-                var (clientUuid, clientId, clientSecret) =
+                var (clientUuid, clientId) =
                     await _keycloakAdminService.CreateServiceAccountAsync(tre.Name);
 
                 var vaultWritten = await _vaultCredentialsService.AddCredentialAsync(
@@ -121,7 +117,6 @@ namespace Submission.Api.Repositories.DbContexts
                     new Dictionary<string, object>
                     {
                         { "clientId", clientId },
-                        { "clientSecret", clientSecret },
                         { "clientUuid", clientUuid }
                     });
 

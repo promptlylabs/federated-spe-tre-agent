@@ -1,8 +1,9 @@
 {
-  "PERMIT-DEV-ENDS-TOMORROW": {"number": "PERMIT-DEV-ENDS-TOMORROW", "state": "active", "valid": true, "startDate": "2026-01-01", "endDate": "TOMORROW"},
-  "Pedido Dev 1/2026": {"number": "Pedido Dev 1/2026", "state": "active", "valid": true, "startDate": "2026-01-01", "endDate": null},
-  "PERMIT-DEV-ACTIVE": {"number": "PERMIT-DEV-ACTIVE", "state": "active", "valid": true, "startDate": "2026-01-01", "endDate": null},
+  "PERMIT-DEV-ENDS-TOMORROW": {"number": "PERMIT-DEV-ENDS-TOMORROW", "state": "active", "valid": true, "startDate": "2026-01-01", "endDate": "TOMORROW", "hospitals": [{"taxNumber": "my-tre", "datasets": ["cohort_2024"]}, {"taxNumber": "other-tre", "datasets": ["cohort_2024", "other_cohort"]}, {"taxNumber": "hospital-a", "datasets": ["t2d_hospital_a"]}, {"taxNumber": "hospital-b", "datasets": ["t2d_hospital_b"]}, {"taxNumber": "hospital-c", "datasets": ["t2d_hospital_c"]}]},
+  "Pedido Dev 1/2026": {"number": "Pedido Dev 1/2026", "state": "active", "valid": true, "startDate": "2026-01-01", "endDate": null, "hospitals": [{"taxNumber": "my-tre", "datasets": ["cohort_2024"]}, {"taxNumber": "other-tre", "datasets": ["cohort_2024", "other_cohort"]}, {"taxNumber": "hospital-a", "datasets": ["t2d_hospital_a"]}, {"taxNumber": "hospital-b", "datasets": ["t2d_hospital_b"]}, {"taxNumber": "hospital-c", "datasets": ["t2d_hospital_c"]}]},
+  "PERMIT-DEV-ACTIVE": {"number": "PERMIT-DEV-ACTIVE", "state": "active", "valid": true, "startDate": "2026-01-01", "endDate": null, "hospitals": [{"taxNumber": "my-tre", "datasets": ["cohort_2024"]}, {"taxNumber": "other-tre", "datasets": ["cohort_2024", "other_cohort"]}, {"taxNumber": "hospital-a", "datasets": ["t2d_hospital_a"]}, {"taxNumber": "hospital-b", "datasets": ["t2d_hospital_b"]}, {"taxNumber": "hospital-c", "datasets": ["t2d_hospital_c"]}]},
   "PERMIT-DEV-NOT-STARTED": {"number": "PERMIT-DEV-NOT-STARTED", "state": "active", "valid": false, "startDate": "2099-01-01", "endDate": null},
   "PERMIT-DEV-EXPIRED": {"number": "PERMIT-DEV-EXPIRED", "state": "expired", "valid": false, "startDate": "2025-01-01", "endDate": "2025-12-31"},
-  "PERMIT-DEV-REVOKED": {"number": "PERMIT-DEV-REVOKED", "state": "revoked", "valid": false, "startDate": "2026-01-01", "endDate": null}
+  "PERMIT-DEV-REVOKED": {"number": "PERMIT-DEV-REVOKED", "state": "revoked", "valid": false, "startDate": "2026-01-01", "endDate": null},
+  "PERMIT-DEV-NOT-FEDERATED": {"number": "PERMIT-DEV-NOT-FEDERATED", "state": "active", "valid": true, "startDate": "2026-01-01", "endDate": null}
 }

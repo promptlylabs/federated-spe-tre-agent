@@ -15,7 +15,11 @@ public class InputGateTests
     public async Task Hospital_input_checks_stop_a_task_for_a_dataset_the_hospital_does_not_hold()
     {
         stack.EnsureReady();
-        var queued = await stack.Submission.EnqueueCodeAsync($"missing_{Guid.NewGuid():N}", Code.CountRows);
+        var missing = $"missing_{Guid.NewGuid():N}";
+        // The permit covers it: the hospital's own check must be what stops it.
+        await stack.CoverAsync(StackSettings.Tre, missing);
+        await stack.CoverAsync(StackSettings.OtherTre, missing);
+        var queued = await stack.Submission.EnqueueCodeAsync(missing, Code.CountRows);
         Assert.Equal(200, queued.Status);
 
         var end = await Await.UntilSettledAsync(stack, queued.Id!, Await.PhaseWait);
@@ -32,6 +36,8 @@ public class InputGateTests
     {
         stack.EnsureReady();
         var dataset = $"ambiguous_{Guid.NewGuid():N}";
+        await stack.CoverAsync(StackSettings.Tre, dataset);
+        await stack.CoverAsync(StackSettings.OtherTre, dataset);
         try
         {
             await stack.Storage.PutDatasetFileAsync(dataset, "a.csv", "age,sex\n30,F\n");
@@ -106,6 +112,8 @@ public class InputGateTests
     [InlineData("PERMIT-DEV-REVOKED", "permit_revoked")]
     [InlineData("PERMIT-DEV-NOT-STARTED", "permit_not_started")]
     [InlineData("PERMIT-UNKNOWN", "permit_missing")]
+    // An active permit with no hospitals list isn't a federated study's permit.
+    [InlineData("PERMIT-DEV-NOT-FEDERATED", "permit_mismatch")]
     public async Task Intake_refuses_a_permit_DAAMS_does_not_allow(string permitId, string code)
     {
         stack.EnsureReady();

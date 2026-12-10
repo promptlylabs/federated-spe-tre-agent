@@ -33,7 +33,35 @@ public class DoFederatedAggregationWorkTests
         public override DateTimeOffset GetUtcNow() => At;
     }
 
-    private DoFederatedAggregationWork Work() => new(_client, _runner, _scanner, _settings, _clock);
+    private readonly TestCipher _cipher = new();
+
+    private DoFederatedAggregationWork Work() => new(_client, _runner, _scanner, _settings, _clock, _cipher);
+
+    /// <summary>
+    /// "Encrypts" by prefixing a marker and decrypts by removing it; anything without the marker can't be decrypted, as a
+    /// result encrypted to another key can't.
+    /// </summary>
+    private sealed class TestCipher : IResultCipher
+    {
+        private static readonly byte[] Marker = "c4gh:"u8.ToArray();
+        public int Decrypted { get; private set; }
+        public static byte[] Encrypt(byte[] plain) => Marker.Concat(plain).ToArray();
+        public Task<byte[]> EncryptAsync(byte[] plaintext, CancellationToken ct) => Task.FromResult(Encrypt(plaintext));
+        public Task<byte[]?> DecryptAsync(byte[] ciphertext, CancellationToken ct)
+        {
+            Decrypted++;
+            return Task.FromResult(ciphertext.Take(Marker.Length).SequenceEqual(Marker) ? ciphertext.Skip(Marker.Length).ToArray() : null);
+        }
+    }
+
+    /// <summary>A hospital's result document holding this value and ACRO evidence, as the hospital's Agent would release it.</summary>
+    private static byte[] Document(Guid taskId, string tre, JsonElement value, JsonElement? acro) =>
+        FederatedResultDocumentJson.SerializeAnalysis(new FederatedAnalysisResultDocument
+        {
+            TaskId = taskId.ToString(), Tre = tre, StudyId = "study-1", Operation = "run-analysis", Dataset = "cohort_2024",
+            DatasetSha256 = new string('d', 64), CompletedAt = Now,
+            Result = new FederatedAnalysisResult { N = value.TryGetProperty("n", out var n) ? n.GetInt64() : 0, Value = value, Acro = acro }
+        });
 
     private sealed class FakeClient : IFederatedTaskClient
     {
@@ -53,6 +81,11 @@ public class DoFederatedAggregationWorkTests
         public Task<List<TesTask>> GetPendingAsync() => throw new NotSupportedException();
         public Task<FederatedReportOutcome> ReportAsync(FederatedTaskResultReport report, byte[]? resultFile) => throw new NotSupportedException();
         public Task<FederatedReportOutcome> ReportProgressAsync(string taskId, FederatedTaskPhase phase) => throw new NotSupportedException();
+
+        public Task<TesState?> GetStateAsync(string taskId) => throw new NotSupportedException();
+
+        public Task<FederatedReportOutcome> ReportCleanupAsync(string taskId, IReadOnlyList<FederatedCleanupItem> items) =>
+            throw new NotSupportedException();
     }
 
     private static string Sha(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
@@ -64,16 +97,78 @@ public class DoFederatedAggregationWorkTests
         var task = FederatedTesProfile.BuildCodeTask("cohort_2024", code, "study-1", sites);
         task.Executors![0].Image = image;
         task.Tags![FederatedTesProfile.CodeSha256Tag] = tagSha ?? Sha(code);
+        // Each hospital's value and evidence released as Submission holds them: encrypted documents with their approved hashes.
+        using var values = JsonDocument.Parse(results);
+        using var acros = JsonDocument.Parse(evidence);
+        var hospitals = sites.Split('|');
         var job = new FederatedAggregationJob
         {
             VersionId = Guid.NewGuid(), StudyId = "study-1", Version = 1, TesTaskJson = JsonConvert.SerializeObject(task),
-            CodeSha256 = codeSha ?? Sha(code), ResultsJson = results, EvidenceJson = evidence
+            CodeSha256 = codeSha ?? Sha(code),
+            Results = values.RootElement.EnumerateArray().Select((value, i) =>
+            {
+                var taskId = Guid.NewGuid();
+                var tre = hospitals[Math.Min(i, hospitals.Length - 1)];
+                var acro = acros.RootElement[i];
+                var plain = Document(taskId, tre, value.Clone(), acro.ValueKind == JsonValueKind.Null ? null : acro.Clone());
+                var ciphertext = TestCipher.Encrypt(plain);
+                var result = new FederatedEncryptedResult
+                {
+                    TaskId = taskId, Tre = tre, Operation = "run-analysis", Dataset = "cohort_2024",
+                    CiphertextBase64 = Convert.ToBase64String(ciphertext), ResultSha256 = Convert.ToHexStringLower(SHA256.HashData(plain))
+                };
+                Sign(result, HospitalKey, ResultSha(result));
+                return result;
+            }).ToList()
         };
         _client.Jobs.Add(job);
         return job;
     }
 
     private static string Id(FederatedAggregationJob job) => job.VersionId.ToString("D");
+
+    // Every hospital's key in these tests; the job carries it as the registry holds it (a public JWK).
+    private static readonly ECDsa HospitalKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+    private static string ResultSha(FederatedEncryptedResult r) => r.ResultSha256;
+
+    /// <summary>Signs the release as the hospital does (statement over the ciphertext's, the plaintext's and the dataset's hashes).</summary>
+    private static void Sign(FederatedEncryptedResult result, ECDsa key, string resultSha)
+    {
+        var claims = ReleaseStatement.Claims(result.TaskId.ToString(), result.Tre,
+            Convert.ToHexStringLower(SHA256.HashData(Convert.FromBase64String(result.CiphertextBase64))), resultSha, new string('d', 64), 0);
+        var q = HospitalKey.ExportParameters(false).Q;
+        result.Signature = ReleaseStatement.Sign(claims, key, result.Tre + ":1");
+        result.SignatureKid = result.Tre + ":1";
+        result.KeyJwk = new System.Text.Json.Nodes.JsonObject
+        {
+            ["kty"] = "EC", ["crv"] = "P-256", ["x"] = FederatedKeys.Base64Url(q.X!), ["y"] = FederatedKeys.Base64Url(q.Y!)
+        }.ToJsonString();
+    }
+
+    // A result is pooled only when its hospital's signature holds: by the hospital's key, not removed as compromised, over
+    // exactly what was decrypted. Otherwise the version fails and nothing runs.
+    [Theory]
+    [InlineData("compromised key")]
+    [InlineData("another key signed")]
+    [InlineData("another result signed")]
+    public async Task A_signature_that_does_not_hold_fails_the_version(string what)
+    {
+        var job = Job();
+        var second = job.Results[1];
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        switch (what)
+        {
+            case "compromised key": second.KeyCompromised = true; break;
+            case "another key signed": var jwk = second.KeyJwk; Sign(second, other, second.ResultSha256); second.KeyJwk = jwk; break;
+            default: Sign(second, HospitalKey, new string('0', 64)); break;
+        }
+
+        await Work().Execute();
+
+        Assert.Equal((FederatedAggregationPhases.Failed, FederatedTaskErrorCodes.InvalidSignature), Last());
+        Assert.Empty(_runner.Started);
+    }
 
     private void Exited(FederatedAggregationJob job, string? resultJson, bool oom = false, bool tooLarge = false, int minutes = 1)
     {
@@ -133,7 +228,67 @@ public class DoFederatedAggregationWorkTests
         Assert.Equal(new[] { "run-analysis", "--aggregate", "/code/analysis.py", "/data/results.json", "/outputs/result.json" }, request.Command);
         Assert.Equal(new[] { "code/analysis.py", "data/results.json" }, _runner.StagedBytes.Keys.Order());
         Assert.Equal(Code, Encoding.UTF8.GetString(_runner.StagedBytes["code/analysis.py"]));
-        Assert.Equal(job.ResultsJson, Encoding.UTF8.GetString(_runner.StagedBytes["data/results.json"]));
+        // The values, decrypted here, staged as Submission used to send them.
+        Assert.Equal("[{\"n\":30,\"mean_age\":40.0},{\"n\":10,\"mean_age\":20.0}]", Encoding.UTF8.GetString(_runner.StagedBytes["data/results.json"]));
+        Assert.Equal(2, _cipher.Decrypted);
+    }
+
+    // Nothing is run or pooled from a result the aggregator can't read as its hospital's reviewer approved it.
+    [Theory]
+    [InlineData("another key", "result_unreadable")]
+    [InlineData("hash differs", "result_unreadable")]
+    [InlineData("not a result document", "invalid_result")]
+    public async Task A_result_that_cannot_be_read_fails_the_version(string what, string code)
+    {
+        var job = Job();
+        var second = job.Results[1];
+        switch (what)
+        {
+            case "another key":
+                second.CiphertextBase64 = Convert.ToBase64String("encrypted to someone else"u8.ToArray());
+                break;
+            case "hash differs":
+                second.ResultSha256 = new string('0', 64);
+                break;
+            default:
+                var plain = "{\"schemaVersion\":1}"u8.ToArray();
+                second.CiphertextBase64 = Convert.ToBase64String(TestCipher.Encrypt(plain));
+                second.ResultSha256 = Convert.ToHexStringLower(SHA256.HashData(plain));
+                break;
+        }
+
+        await Work().Execute();
+
+        Assert.Equal((FederatedAggregationPhases.Failed, code), Last());
+        Assert.Empty(_runner.Started);
+    }
+
+    // Submission can't read the results, so every report after decrypting carries each hospital's n, dataset hash and ACRO
+    // evidence hash: also a failure, so the SPMS reviewer's per-hospital n shows on a failed version. The evidence hash is
+    // over result.acro exactly as the hospital wrote it, so anyone can recompute it from the decrypted result.
+    [Theory]
+    [InlineData("[{\"n\":30,\"mean_age\":40.0},{\"n\":10,\"mean_age\":20.0}]", "running", 30L, 10L)]
+    [InlineData("[{\"n\":3,\"mean_age\":40.0},{\"n\":2,\"mean_age\":20.0}]", "failed", 3L, 2L)]
+    [InlineData("[{\"n\":30,\"mean_age\":40.0},{\"n\":10,\"mean_age\":20.0}]", "running", 30L, 10L,
+        "[{\"tables\":[{\"method\":\"crosstab\",\"statistic\":\"count\",\"rows\":[\"F\",\"M\"],\"columns\":[\"x\"],\"count\":[[11],[12]]}]},null]")]
+    public async Task Every_report_carries_each_hospitals_figures(string results, string phase, long firstN, long secondN,
+        string evidence = "[null,null]")
+    {
+        var job = Job(results: results, evidence: evidence);
+
+        await Work().Execute();
+
+        var report = _client.Reports.Last().Report;
+        Assert.Equal(phase, report.Phase);
+        Assert.Equal(new[] { (job.Results[0].TaskId, firstN), (job.Results[1].TaskId, secondN) }, report.Hospitals!.Select(h => (h.TaskId, h.N)));
+        Assert.All(report.Hospitals!, h => Assert.Equal(new string('d', 64), h.DatasetSha256));
+        var expected = job.Results.Select(r =>
+        {
+            using var doc = JsonDocument.Parse(Convert.FromBase64String(r.CiphertextBase64).Skip(5).ToArray());
+            return doc.RootElement.GetProperty("result").TryGetProperty("acro", out var acro) && acro.ValueKind != JsonValueKind.Null
+                ? Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(acro.GetRawText()))) : null;
+        });
+        Assert.Equal(expected, report.Hospitals!.Select(h => h.AcroEvidenceSha256));
     }
 
     [Fact]

@@ -31,10 +31,13 @@ namespace Agent.Api
         private readonly ICodeScanner _scanner;
         private readonly FederatedTaskSettings _settings;
         private readonly TimeProvider _clock;
+        private readonly IResultCipher _cipher;
 
         public DoFederatedAggregationWork(
-            IFederatedTaskClient client, ICodeRunner runner, ICodeScanner scanner, FederatedTaskSettings settings, TimeProvider clock)
+            IFederatedTaskClient client, ICodeRunner runner, ICodeScanner scanner, FederatedTaskSettings settings, TimeProvider clock,
+            IResultCipher cipher)
         {
+            _cipher = cipher;
             _client = client;
             _runner = runner;
             _scanner = scanner;
@@ -49,7 +52,7 @@ namespace Agent.Api
         {
             if (!_client.IsConfigured)
             {
-                Log.Warning("Federated aggregation: the aggregator's service account is not configured (ConfigInputMethod Upload with ClientId and ClientSecret); not polling");
+                Log.Warning("Federated aggregation: the aggregator's service account is not configured (ConfigInputMethod Upload with ClientId, and PrivateKeyPath and KeyId or ClientSecret); not polling");
                 return;
             }
 
@@ -97,6 +100,14 @@ namespace Agent.Api
         private async Task ProcessAsync(FederatedAggregationJob job)
         {
             var id = job.VersionId.ToString("D");
+            // First, on every poll: decrypt each hospital's result and check it is the one its reviewer approved. Only the
+            // aggregator can do this; nothing else about the version is looked at before.
+            _figures = null;
+            if (!await OpenAsync(job, id))
+            {
+                return;
+            }
+
             var state = await _runner.GetAsync(id, CancellationToken.None);
             var limit = TimeSpan.FromMinutes(_settings.MaxRunMinutes);
             switch (state.Status)
@@ -141,7 +152,7 @@ namespace Agent.Api
             if (sha == null || sha != job.CodeSha256 || task!.Tags?.GetValueOrDefault(FederatedTesProfile.CodeSha256Tag) != sha)
             {
                 Log.Error("Federated aggregation: the stored code of study version {VersionId} does not match its hash; it is not run", id);
-                await _client.ReportAggregationAsync(new FederatedAggregationReport(id, FederatedAggregationPhases.Failed, FederatedTaskErrorCodes.InvalidTask), null);
+                await SendAsync(new FederatedAggregationReport(id, FederatedAggregationPhases.Failed, FederatedTaskErrorCodes.InvalidTask), null);
                 return;
             }
 
@@ -150,7 +161,7 @@ namespace Agent.Api
             {
                 Log.Warning("Federated aggregation: study version {VersionId} pools {N} people, below the minimum of {Minimum}; it is not run",
                     id, pooledN, _settings.PooledMinimum);
-                await _client.ReportAggregationAsync(new FederatedAggregationReport(id, FederatedAggregationPhases.Failed, FederatedTaskErrorCodes.SmallNumbers), null);
+                await SendAsync(new FederatedAggregationReport(id, FederatedAggregationPhases.Failed, FederatedTaskErrorCodes.SmallNumbers), null);
                 return;
             }
 
@@ -176,7 +187,7 @@ namespace Agent.Api
             if (image == null || !_settings.ApprovedImages.Contains(image, StringComparer.Ordinal))
             {
                 Log.Error("Federated aggregation: study version {VersionId} asks for image {Image}, which is not in ApprovedImages; it is not run", id, image);
-                await _client.ReportAggregationAsync(new FederatedAggregationReport(id, FederatedAggregationPhases.Failed, FederatedTaskErrorCodes.ImageNotApproved), null);
+                await SendAsync(new FederatedAggregationReport(id, FederatedAggregationPhases.Failed, FederatedTaskErrorCodes.ImageNotApproved), null);
                 return;
             }
 
@@ -189,12 +200,12 @@ namespace Agent.Api
                     return;
                 case CodeScanKind.ScannerFailed:
                     Log.Error("Federated aggregation: the code scan of study version {VersionId} could not run: {Detail}", id, scan.Detail);
-                    await _client.ReportAggregationAsync(new FederatedAggregationReport(id, FederatedAggregationPhases.Failed, FederatedTaskErrorCodes.InternalError), null);
+                    await SendAsync(new FederatedAggregationReport(id, FederatedAggregationPhases.Failed, FederatedTaskErrorCodes.InternalError), null);
                     return;
                 case CodeScanKind.Findings:
                     Log.Warning("Federated aggregation: the code scan (rules {RulesVersion}) refused study version {VersionId}: {Findings}",
                         scan.RulesVersion, id, CodeScanMessages.Format(scan.Findings));
-                    await _client.ReportAggregationAsync(new FederatedAggregationReport(id, FederatedAggregationPhases.Failed, FederatedTaskErrorCodes.UnsafeCode), null);
+                    await SendAsync(new FederatedAggregationReport(id, FederatedAggregationPhases.Failed, FederatedTaskErrorCodes.UnsafeCode), null);
                     return;
             }
 
@@ -203,7 +214,7 @@ namespace Agent.Api
                 return;
             }
 
-            var running = await _client.ReportAggregationAsync(new FederatedAggregationReport(id, FederatedAggregationPhases.Running, null), null);
+            var running = await SendAsync(new FederatedAggregationReport(id, FederatedAggregationPhases.Running, null), null);
             if (running.StatusCode != 200)
             {
                 Log.Warning("Federated aggregation: Submission answered {Status} to running for study version {VersionId}; it is not started", running.StatusCode, id);
@@ -360,6 +371,95 @@ namespace Agent.Api
             return (FederatedTaskErrorCodes.InvalidResult, null);
         }
 
+        /// <summary>Each hospital's n and hashes, read from its decrypted result, sent with every report on the version.</summary>
+        private List<FederatedHospitalFigures>? _figures;
+
+        private Task<FederatedReportOutcome> SendAsync(FederatedAggregationReport report, byte[]? file) =>
+            _client.ReportAggregationAsync(report with { Hospitals = _figures }, file);
+
+        /// <summary>
+        /// Decrypts each hospital's result, checks it against the hash its reviewer approved and validates it as Submission
+        /// did, then builds the values and evidence the pooling reads. False after reporting the version failed:
+        /// result_unreadable (another key, a damaged file, a different hash) or invalid_result. The plaintexts stay in memory.
+        /// </summary>
+        private async Task<bool> OpenAsync(FederatedAggregationJob job, string id)
+        {
+            var values = new List<string>();
+            var evidence = new List<string>();
+            var figures = new List<FederatedHospitalFigures>();
+            foreach (var result in job.Results)
+            {
+                byte[]? plain;
+                byte[] ciphertext = [];
+                try
+                {
+                    ciphertext = Convert.FromBase64String(result.CiphertextBase64);
+                    plain = await _cipher.DecryptAsync(ciphertext, CancellationToken.None);
+                }
+                catch (FormatException)
+                {
+                    plain = null;
+                }
+
+                if (plain == null || Convert.ToHexStringLower(SHA256.HashData(plain)) != result.ResultSha256)
+                {
+                    Log.Error("Federated aggregation: the result of {Tre} (task {TaskId}) in study version {VersionId} could not be decrypted or does not match the hash its reviewer approved",
+                        result.Tre, result.TaskId, id);
+                    await ReportAndRemoveAsync(job, id, FederatedTaskErrorCodes.ResultUnreadable, null);
+                    return false;
+                }
+
+                var row = new FederatedTask
+                {
+                    TaskId = result.TaskId, TreName = result.Tre, StudyId = job.StudyId, Operation = result.Operation, Dataset = result.Dataset
+                };
+                var validation = FederatedResultDocumentJson.Validate(plain, row);
+                if (!validation.IsValid)
+                {
+                    Log.Error("Federated aggregation: the result of {Tre} (task {TaskId}) in study version {VersionId} is not a valid result document: {Reason}",
+                        result.Tre, result.TaskId, id, validation.Message);
+                    await ReportAndRemoveAsync(job, id, FederatedTaskErrorCodes.InvalidResult, null);
+                    return false;
+                }
+
+                // The hospital's signature must hold over exactly what was decrypted, by a key not removed as compromised.
+                var problem = result.KeyCompromised ? "its key was removed as compromised" : SignatureProblem(result, ciphertext, plain, validation.DatasetSha256);
+                if (problem != null)
+                {
+                    Log.Error("Federated aggregation: the result of {Tre} (task {TaskId}) in study version {VersionId} is not trusted: {Problem}",
+                        result.Tre, result.TaskId, id, problem);
+                    await ReportAndRemoveAsync(job, id, FederatedTaskErrorCodes.InvalidSignature, null);
+                    return false;
+                }
+
+                using var doc = JsonDocument.Parse(plain);
+                var parsed = doc.RootElement.GetProperty("result");
+                values.Add(parsed.GetProperty("value").GetRawText());
+                evidence.Add(parsed.TryGetProperty("acro", out var acro) ? acro.GetRawText() : "null");
+                figures.Add(new FederatedHospitalFigures
+                {
+                    TaskId = result.TaskId, N = validation.AnalysisDocument!.Result.N, DatasetSha256 = validation.DatasetSha256,
+                    AcroEvidenceSha256 = validation.AcroEvidenceSha256
+                });
+            }
+
+            job.ResultsJson = "[" + string.Join(",", values) + "]";
+            job.EvidenceJson = "[" + string.Join(",", evidence) + "]";
+            _figures = figures;
+            return true;
+        }
+
+        /// <summary>Null when the release's signature verifies with its key over this ciphertext, plaintext and dataset hash.</summary>
+        private static string? SignatureProblem(FederatedEncryptedResult result, byte[] ciphertext, byte[] plain, string? datasetSha256)
+        {
+            if (result.SignatureKid is null || FederatedKeys.ReadPublicJwk(result.KeyJwk) is not { } jwk) return "its signing key is unknown";
+            using var key = FederatedKeys.ToEcdsa(jwk);
+            var expected = ReleaseStatement.Claims(result.TaskId.ToString(), result.Tre, Convert.ToHexStringLower(SHA256.HashData(ciphertext)),
+                Convert.ToHexStringLower(SHA256.HashData(plain)), datasetSha256, 0);
+            expected.Remove("iat");
+            return ReleaseStatement.Verify(result.Signature, new Dictionary<string, ECDsa> { [result.SignatureKid] = key }, expected, out _);
+        }
+
         /// <summary>Reports, then removes the run once Submission took the report or no longer wants one.</summary>
         private async Task ReportAndRemoveAsync(FederatedAggregationJob job, string id, string? failureCode, byte[]? pooled, int? failedLine = null)
         {
@@ -367,7 +467,7 @@ namespace Agent.Api
                 ? new FederatedAggregationReport(id, FederatedAggregationPhases.Aggregated, null)
                 : new FederatedAggregationReport(id, FederatedAggregationPhases.Failed, failureCode,
                     failureCode == FederatedTaskErrorCodes.CodeError ? failedLine : null);
-            var outcome = await _client.ReportAggregationAsync(report, pooled);
+            var outcome = await SendAsync(report, pooled);
             if (outcome.StatusCode is 200 or 409)
             {
                 await _runner.RemoveAsync(id, CancellationToken.None);

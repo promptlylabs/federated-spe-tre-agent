@@ -69,9 +69,13 @@ public class FederatedTaskClientTests
     }
 
     private static FederatedTaskClient Client(StubHandler handler, ConfigInputMethod method = ConfigInputMethod.Upload,
-        string clientId = "tre-client", string clientSecret = "secret", IFederatedTokenSource? tokens = null)
+        string clientId = "tre-client", string clientSecret = "secret", IFederatedTokenSource? tokens = null, bool key = false)
     {
-        var settings = new SubmissionKeyCloakSettings { ConfigInputMethod = method, ClientId = clientId, ClientSecret = clientSecret };
+        var settings = new SubmissionKeyCloakSettings
+        {
+            ConfigInputMethod = method, ClientId = clientId, ClientSecret = clientSecret,
+            PrivateKeyPath = key ? "/keys/agent.pem" : null, KeyId = key ? "hospital-a:1" : null
+        };
         return new FederatedTaskClient(
             new Factory(handler),
             new FixedMonitor(settings),
@@ -107,12 +111,15 @@ public class FederatedTaskClientTests
         Encoding.UTF8.GetString(Assert.Single(h.Parts, p => p.Name == name).Bytes);
 
     [Fact]
-    public async Task Report_complete_sends_multipart_with_result_part_and_no_dataset_sha_field()
+    public async Task Report_complete_sends_multipart_with_the_encrypted_result_and_its_hashes()
     {
         var handler = new StubHandler(HttpStatusCode.OK, "{\"result\":true}");
         var file = Encoding.UTF8.GetBytes("{\"schema_version\":1}");
 
-        await Client(handler).ReportAsync(Complete(), file);
+        var report = Complete();
+        report.ResultSha256 = new string('e', 64);
+        report.DatasetSha256 = new string('d', 64);
+        await Client(handler).ReportAsync(report, file);
 
         Assert.Equal("multipart/form-data", handler.Request!.Content!.Headers.ContentType!.MediaType);
         Assert.Equal("Bearer", handler.Request.Headers.Authorization!.Scheme);
@@ -124,7 +131,9 @@ public class FederatedTaskClientTests
         Assert.Equal(file, part.Bytes);
         Assert.Equal("result.json", part.FileName);
         Assert.Equal("application/json", part.ContentType);
-        Assert.DoesNotContain(handler.Parts, p => p.Name == "DatasetSha256");
+        // The hash the reviewer approved, and the dataset's hash: neither is a data value, both travel in clear.
+        Assert.Equal(new string('e', 64), Field(handler, "ResultSha256"));
+        Assert.Equal(new string('d', 64), Field(handler, "DatasetSha256"));
     }
 
     [Fact]
@@ -244,9 +253,12 @@ public class FederatedTaskClientTests
     [InlineData(ConfigInputMethod.Manual, "id", "secret", false)]
     [InlineData(ConfigInputMethod.Upload, "", "secret", false)]
     [InlineData(ConfigInputMethod.Upload, "id", "", false)]
-    public void IsConfigured_needs_upload_mode_and_client_credentials(ConfigInputMethod method, string id, string secret, bool expected)
+    // A key (its file and kid) instead of a secret: the hospital logs in with its own key.
+    [InlineData(ConfigInputMethod.Upload, "id", "", true, true)]
+    [InlineData(ConfigInputMethod.Upload, "", "", false, true)]
+    public void IsConfigured_needs_upload_mode_and_client_credentials(ConfigInputMethod method, string id, string secret, bool expected, bool key = false)
     {
-        var client = Client(new StubHandler(HttpStatusCode.OK, "{}"), method, id, secret);
+        var client = Client(new StubHandler(HttpStatusCode.OK, "{}"), method, id, secret, key: key);
         Assert.Equal(expected, client.IsConfigured);
     }
 

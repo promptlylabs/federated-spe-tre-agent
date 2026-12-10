@@ -53,6 +53,23 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         [MaxLength(64)]
         public string? AcroEvidenceSha256 { get; set; }
 
+        /// <summary>The SHA-256 of the stored file: the crypt4gh ciphertext of the result whose plaintext hash is <see cref="ResultSha256"/>.</summary>
+        public string? ResultCiphertextSha256 { get; set; }
+
+        /// <summary>The hospital's signature on its release (a compact JWS, ReleaseStatement) and the key it was signed with.</summary>
+        public string? ResultSignature { get; set; }
+
+        public string? ResultSignatureKid { get; set; }
+
+        /// <summary>
+        /// The latest clean-up the hospital reported for this task (JSON list of FederatedCleanupItem): [] when there was
+        /// nothing to clean, null when it hasn't reported. Earlier reports are in the audit log.
+        /// </summary>
+        public string? CleanupJson { get; set; }
+
+        /// <summary>When the latest clean-up report was received (UTC).</summary>
+        public DateTime? CleanupReportedAt { get; set; }
+
         /// <summary>
         /// The hospital's n (the result's n), kept when its result arrives so the study's metadata can show it to DAAMS for the
         /// SPMS reviewer, masked below the minimum. Never the hospital's values.
@@ -93,14 +110,14 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// Moves the task to a phase without an error (queued, running, waiting, released, canceling or canceled), updating its TES state
         /// and recording the change. Rejections go through <see cref="Reject"/>, failures through <see cref="Fail"/>.
         /// </summary>
-        public void MoveTo(FederatedTaskPhase phase, DateTime atUtc)
+        public void MoveTo(FederatedTaskPhase phase, DateTime atUtc, FederatedActor? actor = null)
         {
             if (phase == FederatedTaskPhase.Failed || FederatedTaskPhases.IsRejection(phase))
             {
                 throw new ArgumentException($"use {nameof(Reject)} or {nameof(Fail)} for phase {phase}", nameof(phase));
             }
 
-            Record(phase, FederatedTaskPhases.ToTesState(phase), atUtc, null, null);
+            Record(phase, FederatedTaskPhases.ToTesState(phase), atUtc, null, null, actor);
         }
 
         /// <summary>
@@ -109,13 +126,13 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// changes the task. A <paramref name="cause"/> is kept on the recorded step only (see
         /// <see cref="FederatedStudyOutcomes.DeadlineCause"/>), never as the task's own error code.
         /// </summary>
-        public FederatedTaskTransition RequestCancel(DateTime atUtc, string? cause = null)
+        public FederatedTaskTransition RequestCancel(DateTime atUtc, FederatedActor? actor = null, string? cause = null)
         {
             var next = Phase == FederatedTaskPhase.Queued ? FederatedTaskPhase.Canceled : FederatedTaskPhase.Canceling;
             var transition = FederatedTaskPhases.Check(Phase, next);
             if (transition == FederatedTaskTransition.Apply)
             {
-                MoveTo(next, atUtc);
+                MoveTo(next, atUtc, actor);
                 if (cause != null)
                 {
                     PhaseChanges[^1].ErrorCode = cause;
@@ -126,28 +143,29 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         }
 
         /// <summary>Moves the task to a rejected phase (TES CANCELED) with the reason.</summary>
-        public void Reject(FederatedTaskPhase phase, DateTime atUtc, string errorCode, string errorMessage)
+        public void Reject(FederatedTaskPhase phase, DateTime atUtc, string errorCode, string errorMessage, FederatedActor? actor = null)
         {
             if (!FederatedTaskPhases.IsRejection(phase))
             {
                 throw new ArgumentException($"{phase} is not a rejection", nameof(phase));
             }
 
-            Record(phase, FederatedTaskPhases.ToTesState(phase), atUtc, errorCode, errorMessage);
+            Record(phase, FederatedTaskPhases.ToTesState(phase), atUtc, errorCode, errorMessage, actor);
         }
 
         /// <summary>Moves the task to failed with <paramref name="state"/> (EXECUTOR_ERROR or SYSTEM_ERROR) and the reason.</summary>
-        public void Fail(DateTime atUtc, TesState state, string errorCode, string? errorMessage)
+        public void Fail(DateTime atUtc, TesState state, string errorCode, string? errorMessage, FederatedActor? actor = null)
         {
             if (state is not (TesState.EXECUTORERROREnum or TesState.SYSTEMERROREnum))
             {
                 throw new ArgumentException("a failed task must be EXECUTOR_ERROR or SYSTEM_ERROR", nameof(state));
             }
 
-            Record(FederatedTaskPhase.Failed, state, atUtc, errorCode, errorMessage);
+            Record(FederatedTaskPhase.Failed, state, atUtc, errorCode, errorMessage, actor);
         }
 
-        private void Record(FederatedTaskPhase phase, TesState state, DateTime atUtc, string? errorCode, string? errorMessage)
+        private void Record(FederatedTaskPhase phase, TesState state, DateTime atUtc, string? errorCode, string? errorMessage,
+            FederatedActor? actor)
         {
             Phase = phase;
             State = state;
@@ -163,7 +181,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                 Phase = phase,
                 At = atUtc,
                 ErrorCode = errorCode,
-                ErrorMessage = errorMessage
+                ErrorMessage = errorMessage,
+                ActorKind = actor?.Kind,
+                ActorName = actor?.Name
             });
         }
 
@@ -207,6 +227,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                 metadata["result_bucket"] = ResultBucket ?? "";
                 metadata["result_key"] = ResultKey ?? "";
                 metadata["result_sha256"] = ResultSha256 ?? "";
+                if (ResultSignatureKid is not null)
+                {
+                    // The hospital's signature on its release and its key (docs/node-contract.md: verifying a result).
+                    metadata["signature"] = ResultSignature ?? "";
+                    metadata["signature_kid"] = ResultSignatureKid;
+                }
             }
             else if (Phase == FederatedTaskPhase.Failed || FederatedTaskPhases.IsRejection(Phase))
             {

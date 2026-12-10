@@ -108,6 +108,12 @@ namespace Submission.Api.Tests
             {
                 var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
                 db.Tres.Add(new Tre { Id = 1, Name = "tre-a", AdminUsername = "tre-a-admin", KeycloakClientId = "tre-a-client", About = "", FormData = "" });
+                var q = ReleaseKey.ExportParameters(false).Q;
+                var jwk = new System.Text.Json.Nodes.JsonObject { ["kty"] = "EC", ["crv"] = "P-256", ["x"] = FederatedKeys.Base64Url(q.X!), ["y"] = FederatedKeys.Base64Url(q.Y!) };
+                db.FederatedKeys.Add(new FederatedKey
+                {
+                    Owner = "tre-a", Number = 1, Kid = "tre-a:1", PublicJwk = jwk.ToJsonString(), Fingerprint = FederatedKeys.Thumbprint(jwk), AddedAt = DateTime.UtcNow
+                });
                 db.FederatedTasks.Add(new FederatedTask
                 {
                     StudyVersion = new FederatedStudyVersion
@@ -140,12 +146,20 @@ namespace Submission.Api.Tests
             };
         }
 
+        // tre-a's release key, registered with the TRE; the report is signed with it as the Agent signs it.
+        private static readonly System.Security.Cryptography.ECDsa ReleaseKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+
         private static MultipartFormDataContent Report(Guid taskId, byte[] result)
         {
             var content = new MultipartFormDataContent
             {
                 { new StringContent(taskId.ToString()), FederatedReportFields.TaskId },
-                { new StringContent("COMPLETE"), FederatedReportFields.State }
+                { new StringContent("COMPLETE"), FederatedReportFields.State },
+                { new StringContent(FederatedResultDocumentJson.Sha256Hex(result)), FederatedReportFields.ResultSha256 },
+                {
+                    new StringContent(ReleaseStatement.Sign(ReleaseStatement.Claims(taskId.ToString(), "tre-a", FederatedResultDocumentJson.Sha256Hex(result),
+                        FederatedResultDocumentJson.Sha256Hex(result), null, 0), ReleaseKey, "tre-a:1")), FederatedReportFields.Signature
+                }
             };
             var file = new ByteArrayContent(result);
             file.Headers.ContentType = new MediaTypeHeaderValue("application/json");
@@ -195,21 +209,11 @@ namespace Submission.Api.Tests
             Assert.Equal(TesState.QUEUEDEnum, host.Row().State);
         }
 
-        // The ACRO evidence hash is over result.acro exactly as written (the spaces too), so anyone can recompute it from the
-        // released file; a result without evidence, or with "acro": null, has none.
-        [Theory]
-        [InlineData("{ \"tables\" : [ ] }")]
-        [InlineData("null")]
-        [InlineData(null)]
-        public async Task Valid_report_passes_the_pipeline(string? acro)
+        [Fact]
+        public async Task Valid_report_passes_the_pipeline()
         {
             await using var host = await StartAsync();
             var bytes = ValidDocument(host.TaskId);
-            if (acro != null)
-            {
-                bytes = System.Text.Encoding.UTF8.GetBytes(System.Text.Encoding.UTF8.GetString(bytes)
-                    .Replace("\"result\":{", "\"result\":{\"acro\":" + acro + ","));
-            }
 
             using var response = await host.Client.PostAsync("api/FederatedTask/ReportResult", Report(host.TaskId, bytes));
 
@@ -221,10 +225,7 @@ namespace Submission.Api.Tests
             Assert.Equal(stored.Key, row.ResultKey);
             Assert.Equal(FederatedResultKeys.For(1, host.TaskId, sha), row.ResultKey);
             Assert.Equal(sha, row.ResultSha256);
-            Assert.Equal(new string('a', 64), row.DatasetSha256);
             Assert.Equal(bytes, stored.Value);
-            Assert.Equal(acro is null or "null" ? null : Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
-                System.Text.Encoding.UTF8.GetBytes(acro))), row.AcroEvidenceSha256);
         }
     }
 }

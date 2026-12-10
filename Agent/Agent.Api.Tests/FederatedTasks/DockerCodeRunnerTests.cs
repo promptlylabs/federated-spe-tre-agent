@@ -433,7 +433,7 @@ public class DockerCodeRunnerTests
             .Add($"dataset/{Dataset}/cohort.csv", csv)
             .Add($"dataset/{Dataset}/schema.json", CohortSchema);
         var runner = Runner();
-        var execution = new CodeExecution(runner, store, new NoOutputs(), _settings, TimeProvider.System);
+        var execution = new CodeExecution(runner, store, new NoOutputs(), _settings, TimeProvider.System, new FakeCleanupRecords());
         var task = new TesTask
         {
             Id = taskId,

@@ -74,7 +74,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                 ? DeadlineCause : null;
             foreach (var part in version.Parts.Where(p => !FederatedTaskPhases.IsFinal(p.Phase)))
             {
-                part.RequestCancel(nowUtc, cause);
+                part.RequestCancel(nowUtc, FederatedActor.Orchestrator, cause);
             }
 
             return true;

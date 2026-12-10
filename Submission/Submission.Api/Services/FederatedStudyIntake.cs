@@ -144,6 +144,11 @@ namespace Submission.Api.Services
                     return refusal;
                 }
 
+                if (CoverageRefusal(spec, permit) is { } outside)
+                {
+                    return outside;
+                }
+
                 // The version can't outlive its permit: its deadline is the end of the permit's last day when that comes first.
                 DateTime? permitEndsAt = null;
                 if (permit.EndDate is { } lastDay)
@@ -235,7 +240,7 @@ namespace Submission.Api.Services
                 _db.FederatedStudyVersions.Add(version);
                 FederatedAudit.Add(_db, FiveSafesTes.Core.Models.LogType.FederatedStudySubmitted, user, http,
                     new { versionId = version.VersionId, studyId = version.StudyId, version = version.Version, codeSha256 = version.CodeSha256, sites = version.Sites,
-                        permitId = version.PermitId, requestedBy = version.RequestedBy });
+                        permitId = version.PermitId, requestedBy = version.RequestedBy }, submittedAt);
                 try
                 {
                     await _db.SaveChangesAsync(cancellationToken);
@@ -260,6 +265,42 @@ namespace Submission.Api.Services
 
             return Error(StatusCodes.Status409Conflict, FederatedTaskErrorCodes.TaskBusy,
                 "the study is being submitted by other requests, try again");
+        }
+
+        /// <summary>
+        /// Refuses a study its permit doesn't cover: each hospital of fed.sites must be one of the permit's hospitals (by NIF) and
+        /// the dataset the study names for it one of that hospital's datasets, ignoring case. A permit with no list is not a
+        /// federated study's permit. Null when everything is covered. The message repeats nothing submitted; the log names what isn't covered.
+        /// </summary>
+        private static ObjectResult? CoverageRefusal(FederatedTaskSpec spec, DaamsPermit permit)
+        {
+            if (permit.Hospitals is not { } hospitals)
+            {
+                return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.PermitMismatch,
+                    "the data permit is not for a federated study");
+            }
+
+            foreach (var site in spec.Sites)
+            {
+                var hospital = hospitals.FirstOrDefault(h => string.Equals(h.TaxNumber, site, StringComparison.OrdinalIgnoreCase));
+                if (hospital is null)
+                {
+                    Log.Information("Study {StudyId} refused: data permit {PermitId} does not cover hospital {Site}", spec.StudyId, spec.PermitId, site);
+                    return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.PermitMismatch,
+                        "the data permit does not cover one of the study's hospitals");
+                }
+
+                var dataset = spec.DatasetFor(site);
+                if (!hospital.Datasets.Contains(dataset, StringComparer.OrdinalIgnoreCase))
+                {
+                    Log.Information("Study {StudyId} refused: data permit {PermitId} does not cover dataset {Dataset} at hospital {Site}",
+                        spec.StudyId, spec.PermitId, dataset, site);
+                    return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.PermitMismatch,
+                        "the data permit does not cover the dataset of one of the study's hospitals");
+                }
+            }
+
+            return null;
         }
 
         private static ObjectResult? PermitRefusal(DaamsPermitStatus status) => status switch

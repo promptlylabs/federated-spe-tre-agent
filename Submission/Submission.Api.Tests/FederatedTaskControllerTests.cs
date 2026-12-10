@@ -26,8 +26,30 @@ namespace Submission.Api.Tests
             var db = OpenDb(Guid.NewGuid().ToString());
             db.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
             db.Tres.Add(NewTre(2, "tre-b", "tre-b-admin", "tre-b-client"));
+            RegisterReleaseKeys(db);
             db.SaveChanges();
             return db;
+        }
+
+        // Each hospital's release key (tre-a:1, tre-b:1), as an operator registers it; ReportAs signs releases with tre-a's.
+        private static readonly System.Security.Cryptography.ECDsa TreAKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        private static readonly System.Security.Cryptography.ECDsa TreBKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+
+        private static void RegisterReleaseKeys(ApplicationDbContext db)
+        {
+            foreach (var (owner, key) in new[] { ("tre-a", TreAKey), ("tre-b", TreBKey) })
+            {
+                var q = key.ExportParameters(false).Q;
+                var jwk = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["kty"] = "EC", ["crv"] = "P-256", ["x"] = FederatedKeys.Base64Url(q.X!), ["y"] = FederatedKeys.Base64Url(q.Y!)
+                };
+                db.FederatedKeys.Add(new FederatedKey
+                {
+                    Owner = owner, Number = 1, Kid = owner + ":1", PublicJwk = jwk.ToJsonString(), Fingerprint = FederatedKeys.Thumbprint(jwk),
+                    AddedAt = DateTime.UtcNow.AddDays(-1)
+                });
+            }
         }
 
         // A second context on the same database stands in for a second request.
@@ -106,6 +128,66 @@ namespace Submission.Api.Tests
                 SubmittedAt = DateTime.UtcNow,
                 DeadlineAt = DateTime.UtcNow.AddDays(7)
             };
+
+        private static FederatedCleanupItem CleanupItem(string item, string action, string? reason = null) =>
+            new() { Item = item, Action = action, Sha256 = new string('d', 64), At = new DateTime(2026, 12, 9, 10, 0, 0, DateTimeKind.Utc), Reason = reason };
+
+        // A hospital reports what it deleted or kept once its part has ended: only for its own tasks, and only well-formed items.
+        [Theory]
+        [InlineData("accepted", 200, null)]
+        [InlineData("empty", 200, null)]
+        [InlineData("other tre", 404, "task_not_found")]
+        [InlineData("not ended", 409, "invalid_transition")]
+        [InlineData("bad item", 400, "invalid_task")]
+        [InlineData("reason without failed", 400, "invalid_task")]
+        public async Task ReportCleanup_answers(string what, int status, string? code)
+        {
+            using var db = NewDb();
+            var task = SeedTask(db, what == "other tre" ? 2 : 1, what == "not ended" ? TesState.RUNNINGEnum : TesState.COMPLETEEnum);
+            if (what == "not ended") task.Phase = FederatedTaskPhase.Running;
+            db.SaveChanges();
+            List<FederatedCleanupItem> items = what switch
+            {
+                "empty" => [],
+                "bad item" => [CleanupItem("dataset", "deleted")],
+                "reason without failed" => [CleanupItem("result", "deleted", "the TRE storage did not answer")],
+                _ => [CleanupItem("dataset_copy", "deleted"), CleanupItem("result", "kept")]
+            };
+
+            var result = await AgentControllerFor(db, "tre-a-client")
+                .ReportCleanup(new FederatedCleanupReport { TaskId = task.TaskId.ToString(), Items = items });
+
+            if (code is null)
+            {
+                Assert.True(result is OkResult or OkObjectResult, result.GetType().Name);
+                Assert.Equal(items.Count, JsonConvert.DeserializeObject<List<FederatedCleanupItem>>(Reload(db, task.TaskId).CleanupJson!)!.Count);
+            }
+            else
+            {
+                AssertError(result, status, code);
+                Assert.Null(Reload(db, task.TaskId).CleanupJson);
+            }
+        }
+
+        // A deletion that failed and then succeeded is reported again: the part keeps the latest list, the audit log both.
+        [Fact]
+        public async Task A_later_cleanup_report_replaces_the_earlier_one()
+        {
+            using var db = NewDb();
+            var task = SeedTask(db, 1, TesState.EXECUTORERROREnum);
+            db.SaveChanges();
+            var agent = AgentControllerFor(db, "tre-a-client");
+
+            await agent.ReportCleanup(new FederatedCleanupReport
+                { TaskId = task.TaskId.ToString(), Items = [CleanupItem("result", "failed", "the TRE storage did not answer")] });
+            await agent.ReportCleanup(new FederatedCleanupReport { TaskId = task.TaskId.ToString(), Items = [CleanupItem("result", "deleted")] });
+
+            var stored = JsonConvert.DeserializeObject<List<FederatedCleanupItem>>(Reload(db, task.TaskId).CleanupJson!)!;
+            Assert.Equal(("result", "deleted"), (Assert.Single(stored).Item, stored[0].Action));
+            var entries = db.AuditLogs.Where(a => a.LogType == FiveSafesTes.Core.Models.LogType.FederatedCleanupReported).ToList();
+            Assert.Equal(2, entries.Count);
+            Assert.All(entries, e => Assert.Contains(task.StudyVersion!.VersionId.ToString(), e.HistoricFormData));
+        }
 
         private static FederatedTask SeedTask(ApplicationDbContext db, int treId, TesState state, TesTask? task = null, string? treName = null, FederatedStudyVersion? version = null)
         {
@@ -320,6 +402,7 @@ namespace Submission.Api.Tests
             var root = new Microsoft.EntityFrameworkCore.Storage.InMemoryDatabaseRoot();
             using var setup = OpenDb(name, root);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.Tres.Add(NewTre(2, "tre-b", "tre-b-admin", "tre-b-client"));
             setup.SaveChanges();
             // Another submission saves an open v1 first; the in-memory provider has no unique index, so the collision
@@ -350,6 +433,7 @@ namespace Submission.Api.Tests
             var root = new Microsoft.EntityFrameworkCore.Storage.InMemoryDatabaseRoot();
             using var setup = OpenDb(name, root);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.Tres.Add(NewTre(2, "tre-b", "tre-b-admin", "tre-b-client"));
             setup.SaveChanges();
             var interceptor = new BeforeFirstSave(() => throw new DbUpdateException("insert or update violates foreign key constraint",
@@ -777,13 +861,14 @@ namespace Submission.Api.Tests
         [InlineData(4L, 16.0, 20.0, "FederatedTaskSettings:StudyTimeoutMinutes must be more than 0", 0)]
         [InlineData(4L, 16.0, 20.0, "FederatedTaskSettings:StudySweepSeconds must be more than 0", 10080, 0)]
         [InlineData(4L, 16.0, 20.0, "FederatedTaskSettings:AggregationTimeoutMinutes must be more than 0", 10080, 300, 0)]
-        public void Non_positive_maximums_are_problems(long cpu, double ram, double disk, string problem, int timeoutMinutes = 10080,
-            int sweepSeconds = 300, int aggregationMinutes = 1440)
+        [InlineData(4L, 16.0, 20.0, "FederatedTaskSettings:AuditRetentionDays must be at least 365", 10080, 300, 1440, 364)]
+        public void Wrong_settings_are_problems(long cpu, double ram, double disk, string problem, int timeoutMinutes = 10080,
+            int sweepSeconds = 300, int aggregationMinutes = 1440, int retentionDays = 365)
         {
             var settings = new FederatedTaskSettings
             {
                 MaxCpuCores = cpu, MaxRamGb = ram, MaxDiskGb = disk, StudyTimeoutMinutes = timeoutMinutes, StudySweepSeconds = sweepSeconds,
-                AggregationTimeoutMinutes = aggregationMinutes
+                AggregationTimeoutMinutes = aggregationMinutes, AuditRetentionDays = retentionDays
             };
 
             Assert.Equal([problem], settings.Problems());
@@ -1106,13 +1191,32 @@ namespace Submission.Api.Tests
                 DatasetSha256 = fields.GetValueOrDefault(FederatedReportFields.DatasetSha256),
                 RejectedAt = fields.GetValueOrDefault(FederatedReportFields.RejectedAt),
                 ScanRulesVersion = fields.GetValueOrDefault(FederatedReportFields.ScanRulesVersion),
-                ScanRulesSha256 = fields.GetValueOrDefault(FederatedReportFields.ScanRulesSha256)
+                ScanRulesSha256 = fields.GetValueOrDefault(FederatedReportFields.ScanRulesSha256),
+                ResultSha256 = fields.GetValueOrDefault(FederatedReportFields.ResultSha256),
+                Signature = fields.GetValueOrDefault(FederatedReportFields.Signature) is { Length: > 0 } jws ? jws : null
             };
+            // A release is signed as tre-a's Agent signs it, unless the test sets the signature (empty: none).
+            if (form.State == "COMPLETE" && form.Signature == null && !fields.ContainsKey(FederatedReportFields.Signature)
+                && files.Length == 1 && Guid.TryParse(form.TaskId, out _))
+            {
+                form.Signature = ReleaseStatement.Sign(ReleaseStatement.Claims(form.TaskId!, "tre-a", FederatedResultDocumentJson.Sha256Hex(files[0].Content),
+                    form.ResultSha256 ?? "", form.DatasetSha256, 1_765_000_000), TreAKey, "tre-a:1");
+            }
             return controller.ReportResult(form);
         }
 
-        private static Task<IActionResult> ReportComplete(FederatedTaskController controller, FederatedTask task, byte[]? content = null, string fileName = "result.json") =>
-            ReportAs(controller, Fields(task.TaskId, "COMPLETE"), (FederatedReportFields.ResultFile, fileName, content ?? ValidResult(task)));
+        /// <summary>
+        /// A release as the Agent sends it: the file (the ciphertext; Submission doesn't read it, so any bytes stand in) and the
+        /// approved plaintext's hash, by default the file's own hash.
+        /// </summary>
+        private static Task<IActionResult> ReportComplete(FederatedTaskController controller, FederatedTask task, byte[]? content = null, string fileName = "result.json",
+            string? approvedSha = null)
+        {
+            var bytes = content ?? ValidResult(task);
+            var fields = Fields(task.TaskId, "COMPLETE");
+            fields[FederatedReportFields.ResultSha256] = approvedSha ?? FederatedResultDocumentJson.Sha256Hex(bytes);
+            return ReportAs(controller, fields, (FederatedReportFields.ResultFile, fileName, bytes));
+        }
 
         private static async Task<TesTask> GetTask(ApplicationDbContext db, Guid id)
         {
@@ -1121,39 +1225,24 @@ namespace Submission.Api.Tests
         }
 
         [Fact]
-        public async Task Report_complete_of_code_task_releases_analysis_result_with_dataset_hash()
-        {
-            using var db = NewDb();
-            var seeded = SeededTask(db);
-            seeded.Operation = "run-analysis";
-            db.SaveChanges();
-            const string datasetSha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-            var json = "{\"schemaVersion\":1,\"taskId\":\"" + seeded.TaskId.ToString("D") + "\",\"tre\":\"tre-a\"," +
-                "\"studyId\":\"study-1\",\"operation\":\"run-analysis\",\"dataset\":\"cohort_2024\"," +
-                "\"datasetSha256\":\"" + datasetSha + "\",\"completedAt\":\"2026-11-04T10:00:00+00:00\"," +
-                "\"result\":{\"kind\":\"analysis\",\"n\":3,\"value\":{\"mean_age\":40.0,\"n\":3}}}";
-
-            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client"), seeded, System.Text.Encoding.UTF8.GetBytes(json));
-
-            Assert.IsType<OkObjectResult>(result);
-            var row = db.FederatedTasks.AsNoTracking().Single();
-            Assert.Equal(FederatedTaskPhase.Released, row.Phase);
-            Assert.Equal(datasetSha, row.DatasetSha256);
-        }
-
-        [Fact]
         public async Task Report_complete_stores_file_and_returns_location()
         {
             using var db = NewDb();
             var store = new FakeResultStore();
             var seeded = SeededTask(db);
-            var bytes = ValidResult(seeded);
-            var sha = FederatedResultDocumentJson.Sha256Hex(bytes);
+            // The ciphertext is stored as sent; Submission can't read it and doesn't try (not even that it's JSON).
+            var bytes = System.Text.Encoding.UTF8.GetBytes("crypt4gh\u0001 not readable here");
+            var sha = new string('e', 64);
 
-            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, bytes);
+            var fields = Fields(seeded.TaskId, "COMPLETE");
+            fields[FederatedReportFields.ResultSha256] = sha;
+            fields[FederatedReportFields.DatasetSha256] = new string('b', 64);
+
+            var result = await ReportAs(AgentControllerFor(db, "tre-a-client", store), fields, (FederatedReportFields.ResultFile, "result.json", bytes));
 
             var response = Assert.IsType<FederatedReportResponse>(Assert.IsType<OkObjectResult>(result).Value);
-            var key = $"1/{seeded.TaskId}/{sha}.json";
+            // Named by the stored bytes' own hash: a resend (other ciphertext, same plaintext) can never overwrite it.
+            var key = $"1/{seeded.TaskId}/{FederatedResultDocumentJson.Sha256Hex(bytes)}.c4gh";
             Assert.True(response.Result);
             Assert.Equal("federated-results", response.ResultBucket);
             Assert.Equal(key, response.ResultKey);
@@ -1166,9 +1255,10 @@ namespace Submission.Api.Tests
             Assert.Equal("federated-results", row.ResultBucket);
             Assert.Equal(key, row.ResultKey);
             Assert.Equal(sha, row.ResultSha256);
+            Assert.Equal(FederatedResultDocumentJson.Sha256Hex(bytes), row.ResultCiphertextSha256);
+            // The dataset hash comes with the release, as with an error report; the n only from the aggregator.
+            Assert.Null(row.ResultN);
             Assert.Equal(new string('b', 64), row.DatasetSha256);
-            // The hospital's n, kept for the SPMS reviewer (the study's metadata shows it once released).
-            Assert.Equal(2, row.ResultN);
             Assert.NotNull(row.CompletedAt);
         }
 
@@ -1186,7 +1276,6 @@ namespace Submission.Api.Tests
             var metadata = task.Logs![0].Metadata;
             Assert.Equal("federated-results", metadata["result_bucket"]);
             Assert.Equal(FederatedResultDocumentJson.Sha256Hex(bytes), metadata["result_sha256"]);
-            Assert.Equal(new string('b', 64), metadata["dataset_sha256"]);
         }
 
         [Fact]
@@ -1228,39 +1317,119 @@ namespace Submission.Api.Tests
             var store = new FakeResultStore();
             var seeded = SeededTask(db);
 
-            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, new byte[FederatedResultLimits.MaxResultBytes + 1]);
+            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, new byte[FederatedResultLimits.MaxEncryptedResultBytes + 1]);
 
             AssertError(result, 400, FederatedTaskErrorCodes.ResultTooLarge);
             Assert.Empty(store.Objects);
             Assert.Equal(TesState.QUEUEDEnum, db.FederatedTasks.AsNoTracking().Single().State);
         }
 
-        [Fact]
-        public async Task Report_complete_invalid_document_returns_invalid_result()
+        // A release must say which result its reviewer approved: the hash travels with the ciphertext.
+        [Theory]
+        [InlineData(null)]
+        [InlineData("abc")]
+        [InlineData("EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE")]
+        public async Task A_release_without_the_approved_hash_is_invalid_result(string? approvedSha)
         {
             using var db = NewDb();
             var store = new FakeResultStore();
             var seeded = SeededTask(db);
+            var fields = Fields(seeded.TaskId, "COMPLETE");
+            if (approvedSha != null) fields[FederatedReportFields.ResultSha256] = approvedSha;
 
-            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, "{}"u8.ToArray());
+            var result = await ReportAs(AgentControllerFor(db, "tre-a-client", store), fields, (FederatedReportFields.ResultFile, "result.json", ValidResult(seeded)));
 
             AssertError(result, 400, FederatedTaskErrorCodes.InvalidResult);
             Assert.Empty(store.Objects);
-            Assert.Equal(TesState.QUEUEDEnum, db.FederatedTasks.AsNoTracking().Single().State);
         }
 
+        // Encrypting twice gives other bytes: a release resent after a lost answer is known by the approved hash, so the
+        // Agent gets the same hash back and marks its copy released.
         [Fact]
-        public async Task Report_complete_identity_mismatch_returns_invalid_result()
+        public async Task A_resent_release_is_answered_with_the_same_hash()
         {
             using var db = NewDb();
             var store = new FakeResultStore();
             var seeded = SeededTask(db);
-            var bytes = ValidResult(seeded, d => d.TaskId = Guid.NewGuid().ToString());
+            var sha = new string('e', 64);
+            await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, "crypt4gh-first"u8.ToArray(), approvedSha: sha);
 
-            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, bytes);
+            var again = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, "crypt4gh-second"u8.ToArray(), approvedSha: sha);
 
-            AssertError(result, 400, FederatedTaskErrorCodes.InvalidResult);
+            var error = Assert.IsType<FederatedApiError>(Assert.IsType<ObjectResult>(again).Value);
+            Assert.Equal((FederatedTaskErrorCodes.TaskAlreadyReported, sha), (error.ErrorCode, error.ResultSha256));
+            Assert.Single(store.Objects);
+            // The resend carries a new signature (another ciphertext); the first one stays with the stored result.
+            var row = db.FederatedTasks.AsNoTracking().Single();
+            Assert.True(ReleaseStatement.Verify(row.ResultSignature, new Dictionary<string, System.Security.Cryptography.ECDsa> { ["tre-a:1"] = TreAKey },
+                new System.Text.Json.Nodes.JsonObject { ["ciphertext_sha256"] = FederatedResultDocumentJson.Sha256Hex("crypt4gh-first"u8.ToArray()) }, out _) == null);
+        }
+
+        private static string SignedJws(string header, string payload)
+        {
+            var input = Jws(header, payload);
+            return input + "." + FederatedKeys.Base64Url(TreAKey.SignData(System.Text.Encoding.ASCII.GetBytes(input),
+                System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
+        }
+
+        private static string Jws(string header, string payload) =>
+            $"{FederatedKeys.Base64Url(System.Text.Encoding.UTF8.GetBytes(header))}.{FederatedKeys.Base64Url(System.Text.Encoding.UTF8.GetBytes(payload))}";
+
+        // A release is stored only with a valid signature by a current key of the hospital that sends it, over the hashes it sends.
+        [Theory]
+        [InlineData("valid")]
+        [InlineData("missing")]
+        [InlineData("unknown_kid")]
+        [InlineData("other_hospital")]
+        [InlineData("removed_key")]
+        [InlineData("other_ciphertext")]
+        [InlineData("other_result")]
+        [InlineData("alg_hs256")]
+        [InlineData("unreadable")]
+        [InlineData("duplicate_claims")]
+        [InlineData("too_long")]
+        public async Task A_release_signature_is_checked(string variant)
+        {
+            using var db = NewDb();
+            var store = new FakeResultStore();
+            var seeded = SeededTask(db);
+            var bytes = "crypt4gh-bytes"u8.ToArray();
+            var sha = new string('e', 64);
+            var claims = ReleaseStatement.Claims(seeded.TaskId.ToString(), "tre-a", FederatedResultDocumentJson.Sha256Hex(bytes), sha, null, 1_765_000_000);
+            var (key, kid) = (TreAKey, "tre-a:1");
+            switch (variant)
+            {
+                case "unknown_kid": kid = "tre-a:9"; break;
+                case "other_hospital": (key, kid) = (TreBKey, "tre-b:1"); break; // verifies, but it isn't tre-a's key
+                case "removed_key": db.FederatedKeys.Single(k => k.Kid == "tre-a:1").RemovedAt = DateTime.UtcNow.AddMinutes(-1); db.SaveChanges(); break;
+                case "other_ciphertext": claims["ciphertext_sha256"] = new string('0', 64); break;
+                case "other_result": claims["result_sha256"] = new string('0', 64); break;
+            }
+            var fields = Fields(seeded.TaskId, "COMPLETE");
+            fields[FederatedReportFields.ResultSha256] = sha;
+            fields[FederatedReportFields.Signature] = variant switch
+            {
+                "missing" => "",
+                // A JWS that names another algorithm, can't be read, repeats a claim, or is far longer than any real one.
+                "alg_hs256" => Jws("{\"alg\":\"HS256\",\"kid\":\"tre-a:1\"}", claims.ToJsonString()) + ".c2ln",
+                "unreadable" => "a.b.c",
+                "duplicate_claims" => SignedJws("{\"alg\":\"ES256\",\"kid\":\"tre-a:1\"}", "{\"tre\":\"tre-a\",\"tre\":\"tre-a\"}"),
+                "too_long" => ReleaseStatement.Sign(claims, key, kid) + new string('A', FederatedResultLimits.MaxSignatureLength),
+                _ => ReleaseStatement.Sign(claims, key, kid)
+            };
+
+            var result = await ReportAs(AgentControllerFor(db, "tre-a-client", store), fields, (FederatedReportFields.ResultFile, "result.json", bytes));
+
+            var row = db.FederatedTasks.AsNoTracking().Single();
+            if (variant == "valid")
+            {
+                Assert.Equal("tre-a:1", Assert.IsType<FederatedReportResponse>(Assert.IsType<OkObjectResult>(result).Value).SignatureKid);
+                Assert.Equal((fields[FederatedReportFields.Signature], "tre-a:1"), (row.ResultSignature, row.ResultSignatureKid));
+                return;
+            }
+            AssertError(result, 400, FederatedTaskErrorCodes.InvalidSignature);
             Assert.Empty(store.Objects);
+            Assert.Equal((TesState.QUEUEDEnum, null), (row.State, row.ResultSignature));
         }
 
         [Fact]
@@ -1303,19 +1472,6 @@ namespace Submission.Api.Tests
         }
 
         [Fact]
-        public async Task Report_complete_with_dataset_sha_field_is_invalid_task()
-        {
-            using var db = NewDb();
-            var seeded = SeededTask(db);
-
-            var result = await ReportAs(AgentControllerFor(db, "tre-a-client"),
-                Fields(seeded.TaskId, "COMPLETE", datasetSha256: new string('c', 64)),
-                (FederatedReportFields.ResultFile, "result.json", ValidResult(seeded)));
-
-            AssertError(result, 400, FederatedTaskErrorCodes.InvalidTask);
-        }
-
-        [Fact]
         public async Task Report_complete_ignores_client_file_name()
         {
             using var db = NewDb();
@@ -1326,7 +1482,7 @@ namespace Submission.Api.Tests
             var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, bytes, "../../evil.json");
 
             Assert.IsType<OkObjectResult>(result);
-            Assert.Equal($"1/{seeded.TaskId}/{FederatedResultDocumentJson.Sha256Hex(bytes)}.json", Assert.Single(store.Objects).Key);
+            Assert.Equal($"1/{seeded.TaskId}/{FederatedResultDocumentJson.Sha256Hex(bytes)}.c4gh", Assert.Single(store.Objects).Key);
         }
 
         [Fact]
@@ -1482,6 +1638,7 @@ namespace Submission.Api.Tests
             var name = Guid.NewGuid().ToString();
             using var setup = OpenDb(name);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.SaveChanges();
             var seeded = SeedTask(setup, 1, TesState.QUEUEDEnum);
 
@@ -1510,6 +1667,7 @@ namespace Submission.Api.Tests
             var name = Guid.NewGuid().ToString();
             using var setup = OpenDb(name);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.SaveChanges();
             var seeded = SeedTask(setup, 1, TesState.QUEUEDEnum);
             using var dbA = OpenDb(name);
@@ -1632,8 +1790,9 @@ namespace Submission.Api.Tests
             var result = await controller.GetTaskResult(task.TaskId.ToString());
 
             var file = Assert.IsType<FileContentResult>(result);
-            Assert.Equal("application/json", file.ContentType);
-            Assert.Equal($"{task.TaskId}.json", file.FileDownloadName);
+            // Only ever the ciphertext: no route serves a hospital's result in clear.
+            Assert.Equal("application/octet-stream", file.ContentType);
+            Assert.Equal($"{task.TaskId}.c4gh", file.FileDownloadName);
             Assert.Equal(bytes, file.FileContents);
             Assert.Equal("nosniff", controller.Response.Headers["X-Content-Type-Options"].ToString());
         }
@@ -2038,6 +2197,7 @@ namespace Submission.Api.Tests
             var fields = Fields(seeded.TaskId, state);
             fields[FederatedReportFields.ScanRulesVersion] = "2026.11.1";
             fields[FederatedReportFields.ScanRulesSha256] = new string('c', 64);
+            if (state == "COMPLETE") fields[FederatedReportFields.ResultSha256] = FederatedResultDocumentJson.Sha256Hex(ValidResult(seeded));
             var files = new List<(string, string, byte[])>();
             if (state == "COMPLETE")
             {
@@ -2202,6 +2362,7 @@ namespace Submission.Api.Tests
             using (var setup = OpenDb(name))
             {
                 setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+                RegisterReleaseKeys(setup);
                 setup.SaveChanges();
                 SeedAtPhase(setup, FederatedTaskPhase.Running);
             }
@@ -2260,6 +2421,7 @@ namespace Submission.Api.Tests
             var name = Guid.NewGuid().ToString();
             using var setup = OpenDb(name);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.SaveChanges();
             var seeded = SeedAtPhase(setup, FederatedTaskPhase.WaitingForOutputApproval);
 
@@ -2336,6 +2498,7 @@ namespace Submission.Api.Tests
             var name = Guid.NewGuid().ToString();
             using var setup = OpenDb(name);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.SaveChanges();
             var seeded = SeedAtPhase(setup, FederatedTaskPhase.Queued);
 
@@ -2487,6 +2650,7 @@ namespace Submission.Api.Tests
             var name = Guid.NewGuid().ToString();
             using var setup = OpenDb(name);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.SaveChanges();
             var seeded = SeedTask(setup, 1, TesState.QUEUEDEnum);
 
@@ -2530,6 +2694,7 @@ namespace Submission.Api.Tests
             using (var setup = OpenDb(name))
             {
                 setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+                RegisterReleaseKeys(setup);
                 setup.SaveChanges();
                 var seeded = SeedAtPhase(setup, FederatedTaskPhase.Queued);
                 var racing = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
@@ -2602,6 +2767,7 @@ namespace Submission.Api.Tests
             var root = new Microsoft.EntityFrameworkCore.Storage.InMemoryDatabaseRoot();
             using var setup = OpenDb(name, root);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.SaveChanges();
             var seeded = SeedAtPhase(setup, FederatedTaskPhase.Queued);
             using var racing = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
