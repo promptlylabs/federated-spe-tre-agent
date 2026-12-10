@@ -11,7 +11,7 @@
 
 name: federated-dev
 
-x-keycloak-urls: &kc-dare-control
+x-keycloak-urls: &kc-orchestrator
   SubmissionKeyCloakSettings__Authority: http://keycloak:8080/realms/Orchestrator
   SubmissionKeyCloakSettings__MetadataAddress: http://keycloak:8080/realms/Orchestrator/.well-known/openid-configuration
   SubmissionKeyCloakSettings__BaseUrl: http://keycloak:8080/realms/Orchestrator
@@ -33,7 +33,7 @@ x-hospital-agent: &hospital-agent
   profiles: [demo]
 
 x-hospital-agent-env: &hospital-agent-env
-  <<: *kc-dare-control
+  <<: *kc-orchestrator
   TaskSigning__TrustedKeysPath: /signing/trusted-keys.json
   FederatedTaskSettings__AggregatorPublicKeyPath: /aggregator/aggregator.pub
   ASPNETCORE_ENVIRONMENT: Development
@@ -258,7 +258,7 @@ services:
       context: ../..
       dockerfile: Submission/Submission.Api/Dockerfile
     environment:
-      <<: *kc-dare-control
+      <<: *kc-orchestrator
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:8080
       ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=Orchestrator;User Id=postgres;Password=postgres;Include Error Detail=true
@@ -405,7 +405,7 @@ services:
       - aggregator-public:/aggregator:ro
       - node-key-my-tre:/node-key:ro
     environment:
-      <<: *kc-dare-control
+      <<: *kc-orchestrator
       # The orchestrator's public signing keys this hospital trusts; it refuses any task without a valid signature.
       TaskSigning__TrustedKeysPath: /signing/trusted-keys.json
       # Released results are encrypted to the aggregator's key: only the aggregator can read them.
@@ -490,7 +490,7 @@ services:
       - aggregator-key:/aggregator-key:ro
       - node-key-aggregator:/node-key:ro
     environment:
-      <<: *kc-dare-control
+      <<: *kc-orchestrator
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:8080
       FederatedTaskSettings__AggregatorPrivateKeyPath: /aggregator-key/aggregator.sec
