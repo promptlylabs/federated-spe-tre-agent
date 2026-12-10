@@ -53,6 +53,33 @@ public class TesRoutesTests
         Caller(new[] { new Claim("preferred_username", "service-account-daams"), new Claim(ClaimTypes.Role, "dare-federated-submitter") }
             .Concat(sub == null ? [] : [new Claim(mapped ? ClaimTypes.NameIdentifier : "sub", sub)]));
 
+    private static ClaimsPrincipal Auditor(bool alsoSubmitter = false) =>
+        Caller(new[] { new Claim("sub", "auditor-sub"), new Claim("preferred_username", "control-auditor"), new Claim(ClaimTypes.Role, "dare-control-auditor") }
+            .Concat(alsoSubmitter ? [new Claim(ClaimTypes.Role, "dare-federated-submitter")] : []));
+
+    // The auditor sees every study, whoever submitted it, and reads each. Being an auditor never makes a caller the
+    // orchestrator: a token that is also a submitter cancels its own study as the researcher.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_auditor_sees_every_study_and_never_stops_one_as_the_orchestrator(bool alsoSubmitter)
+    {
+        var db = NewDb();
+        var auditor = Auditor(alsoSubmitter);
+        var first = await SubmitAs(db, Submitter("daams-a"), "study-a");
+        var second = await SubmitAs(db, alsoSubmitter ? auditor : Submitter("daams-b"), "study-b");
+
+        Assert.Equal(2, Json(await Tes(db, user: auditor).ListTasks(null, null, null, "MINIMAL", default))["tasks"]!.Count());
+        foreach (var id in new[] { first, second })
+            Assert.Equal(id.ToString(), (string)Json(await Tes(db, user: auditor).GetTaskAsync(id.ToString(), "MINIMAL", default))["id"]!);
+
+        if (alsoSubmitter)
+        {
+            await Tes(db, user: auditor).CancelTask(second.ToString(), default);
+            Assert.Equal(FederatedStudyOutcomeReasons.CanceledByResearcher, db.FederatedStudyVersions.Single(v => v.VersionId == second).OutcomeReason);
+        }
+    }
+
     private static async Task<Guid> SubmitAs(ApplicationDbContext db, ClaimsPrincipal user, string studyId, string? requestId = null)
     {
         var task = Study(studyId);
@@ -117,7 +144,7 @@ public class TesRoutesTests
             else
             {
                 Assert.Equal(reads.Contains(action.Name)
-                    ? "dare-control-admin,dare-federated-submitter,dare-tre-admin"
+                    ? "dare-control-admin,dare-control-auditor,dare-federated-submitter,dare-tre-admin"
                     : "dare-control-admin,dare-federated-submitter", roles);
             }
         }
