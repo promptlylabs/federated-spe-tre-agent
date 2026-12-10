@@ -263,14 +263,18 @@ public class DoFederatedAggregationWorkTests
         Assert.Empty(_runner.Started);
     }
 
-    // Submission can't read the results, so every report after decrypting carries each hospital's n and dataset hash:
-    // also a failure, so the SPMS reviewer's per-hospital n shows on a failed version.
+    // Submission can't read the results, so every report after decrypting carries each hospital's n, dataset hash and ACRO
+    // evidence hash: also a failure, so the SPMS reviewer's per-hospital n shows on a failed version. The evidence hash is
+    // over result.acro exactly as the hospital wrote it, so anyone can recompute it from the decrypted result.
     [Theory]
     [InlineData("[{\"n\":30,\"mean_age\":40.0},{\"n\":10,\"mean_age\":20.0}]", "running", 30L, 10L)]
     [InlineData("[{\"n\":3,\"mean_age\":40.0},{\"n\":2,\"mean_age\":20.0}]", "failed", 3L, 2L)]
-    public async Task Every_report_carries_each_hospitals_figures(string results, string phase, long firstN, long secondN)
+    [InlineData("[{\"n\":30,\"mean_age\":40.0},{\"n\":10,\"mean_age\":20.0}]", "running", 30L, 10L,
+        "[{\"tables\":[{\"method\":\"crosstab\",\"statistic\":\"count\",\"rows\":[\"F\",\"M\"],\"columns\":[\"x\"],\"count\":[[11],[12]]}]},null]")]
+    public async Task Every_report_carries_each_hospitals_figures(string results, string phase, long firstN, long secondN,
+        string evidence = "[null,null]")
     {
-        var job = Job(results: results);
+        var job = Job(results: results, evidence: evidence);
 
         await Work().Execute();
 
@@ -278,6 +282,13 @@ public class DoFederatedAggregationWorkTests
         Assert.Equal(phase, report.Phase);
         Assert.Equal(new[] { (job.Results[0].TaskId, firstN), (job.Results[1].TaskId, secondN) }, report.Hospitals!.Select(h => (h.TaskId, h.N)));
         Assert.All(report.Hospitals!, h => Assert.Equal(new string('d', 64), h.DatasetSha256));
+        var expected = job.Results.Select(r =>
+        {
+            using var doc = JsonDocument.Parse(Convert.FromBase64String(r.CiphertextBase64).Skip(5).ToArray());
+            return doc.RootElement.GetProperty("result").TryGetProperty("acro", out var acro) && acro.ValueKind != JsonValueKind.Null
+                ? Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(acro.GetRawText()))) : null;
+        });
+        Assert.Equal(expected, report.Hospitals!.Select(h => h.AcroEvidenceSha256));
     }
 
     [Fact]
@@ -372,7 +383,11 @@ public class DoFederatedAggregationWorkTests
 
         await Work().Execute();
 
-        var result = JsonDocument.Parse(_client.Reports[^1].File!).RootElement.GetProperty("result");
+        var document = JsonDocument.Parse(_client.Reports[^1].File!).RootElement;
+        var result = document.GetProperty("result");
+        // Pooled from two hospitals: the duplicates note, exactly once.
+        Assert.Equal("[{\"code\":\"duplicates_possible\",\"text\":\"Pooled from several hospitals: a person treated at more than one of them can be counted more than once.\"}]",
+            document.GetProperty("notes").GetRawText());
         // M (4) is withheld, then F (11) with it, so M is not the pooled n minus F.
         Assert.Equal("[[null],[null]]", result.GetProperty("tables")[0].GetProperty("cells").GetRawText());
         Assert.Equal(2, result.GetProperty("checks").GetProperty("withheldCells").GetInt32());

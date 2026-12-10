@@ -69,6 +69,15 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         /// <summary>The hash of the hospital's released result file, when it released one.</summary>
         [JsonProperty("result_sha256")] public string? ResultSha256 { get; set; }
+        /// <summary>The hash of its result's ACRO evidence (result.acro as written), when it released one with evidence.</summary>
+        [JsonProperty("acro_evidence_sha256")] public string? AcroEvidenceSha256 { get; set; }
+        /// <summary>Whether its result went into the study's result (pooled, or released on its own for one hospital).</summary>
+        [JsonProperty("contributed")] public bool Contributed { get; set; }
+        /// <summary>
+        /// Why not, when it didn't: rejected_by_input_checks, rejected_at_output_approval, failed, timed_out, canceled,
+        /// no_pooled_result (it released, but the version ended without a result) or not_finished (no outcome yet).
+        /// </summary>
+        [JsonProperty("not_contributed_reason", NullValueHandling = NullValueHandling.Ignore)] public string? NotContributedReason { get; set; }
 
         /// <summary>
         /// The hospital's signature on its release (a compact JWS over its hashes, docs/node-contract.md), the key it was made

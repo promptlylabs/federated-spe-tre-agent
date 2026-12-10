@@ -87,6 +87,7 @@ namespace Submission.Api.Tests
                 {
                     part.MoveTo(FederatedTaskPhase.Released, At.AddMinutes(2));
                     part.ResultSha256 = new string(treId == 1 ? 'a' : 'b', 64);
+                    part.AcroEvidenceSha256 = treId == 1 ? new string('e', 64) : null;
                 }
                 else
                 {
@@ -449,6 +450,7 @@ namespace Submission.Api.Tests
             var pooled = new FederatedPooledResultDocument
             {
                 StudyId = "study-3", Version = 1, VersionId = version.VersionId, CodeSha256 = version.CodeSha256, Sites = 2, CompletedAt = At,
+                Notes = FederatedPooledResultDocument.NotesFor(2),
                 Result = new FederatedPooledResult
                 {
                     N = 4, Value = JsonDocument.Parse("{\"n\":4}").RootElement.Clone(), Tables = JsonDocument.Parse("[]").RootElement.Clone(),
@@ -520,7 +522,52 @@ namespace Submission.Api.Tests
             Assert.Equal(new[] { "queued", "running", "released" }, audit.Hospitals[0].Phases.Select(p => p.Phase));
             Assert.Equal(At.AddMinutes(2), audit.Hospitals[0].Phases[2].At);
             Assert.Equal(new string('a', 64), audit.Hospitals[0].ResultSha256);
+            Assert.Equal(new string('e', 64), audit.Hospitals[0].AcroEvidenceSha256);
             Assert.EndsWith("Z\"", Newtonsoft.Json.JsonConvert.SerializeObject(audit.SubmittedAt));
+        }
+
+        // Whether each hospital's result went into the study's result, and why not, from its final phase and the version's outcome.
+        [Theory]
+        [InlineData("tre-a|tre-b", "Released", null, "Aggregated", "all_final", true, null)]
+        [InlineData("tre-a", "Released", null, "Aggregated", "all_final", true, null)]
+        [InlineData("tre-a|tre-b", "Released", null, "Incomplete", "minimum_unreachable", false, "no_pooled_result")]
+        [InlineData("tre-a|tre-b", "Released", null, "ReadyForAggregation", "all_final", false, "not_finished")]
+        [InlineData("tre-a|tre-b", "RejectedByInputChecks", "unsafe_code", "Incomplete", "minimum_unreachable", false, "rejected_by_input_checks")]
+        [InlineData("tre-a|tre-b", "RejectedAtOutputApproval", "rejected_by_reviewer", "Aggregated", "all_final", false, "rejected_at_output_approval")]
+        [InlineData("tre-a|tre-b", "Failed", "run_failed", "Aggregated", "all_final", false, "failed")]
+        [InlineData("tre-a|tre-b", "Failed", "timeout", "Aggregated", "all_final", false, "timed_out")]
+        [InlineData("tre-a|tre-b|tre-c", "Canceled", null, "Aggregated", "timeout", false, "timed_out")]
+        [InlineData("tre-a|tre-b", "Canceled", null, "Incomplete", "timeout_below_minimum", false, "timed_out")]
+        [InlineData("tre-a|tre-b", "Canceled", null, "Canceled", "canceled_by_researcher", false, "canceled")]
+        [InlineData("tre-a|tre-b", "WaitingForOutputApproval", null, null, null, false, "not_finished")]
+        // Cut off by the deadline, then the version stopped by the researcher before it was pooled: still timed out.
+        [InlineData("tre-a|tre-b", "Canceled", null, "Canceled", "canceled_by_researcher", false, "timed_out", true)]
+        // Still stopping in a version that has its outcome: as a cancelled hospital, not "not finished".
+        [InlineData("tre-a|tre-b", "Canceling", null, "Canceled", "canceled_by_researcher", false, "canceled")]
+        [InlineData("tre-a|tre-b", "Canceling", null, "Incomplete", "timeout_below_minimum", false, "timed_out", true)]
+        public void The_audit_says_whether_each_hospital_contributed(string sites, string phase, string? errorCode, string? outcome,
+            string? reason, bool contributed, string? notContributedReason, bool cutByDeadline = false)
+        {
+            var version = new FederatedStudyVersion
+            {
+                VersionId = Guid.NewGuid(), StudyId = "study-1", Version = 1, Sites = sites, CodeSha256 = new string('c', 64),
+                TesTaskJson = "{}", SubmittedAt = At, DeadlineAt = At.AddDays(7),
+                Outcome = outcome is null ? null : Enum.Parse<FederatedStudyOutcome>(outcome), OutcomeReason = reason
+            };
+            version.Parts.Add(new FederatedTask
+            {
+                TaskId = Guid.NewGuid(), TreId = 1, TreName = "tre-a", StudyId = "study-1", TesTaskJson = "{}", SubmittedAt = At,
+                Phase = Enum.Parse<FederatedTaskPhase>(phase), ErrorCode = errorCode
+            });
+            if (cutByDeadline)
+            {
+                version.Parts[0].PhaseChanges.Add(new FederatedTaskPhaseChange
+                    { Phase = FederatedTaskPhase.Canceling, At = At, ErrorCode = FederatedStudyOutcomes.DeadlineCause });
+            }
+
+            var hospital = Assert.Single(FederatedStudyVersions.ToAudit(version).Hospitals);
+
+            Assert.Equal((contributed, notContributedReason), (hospital.Contributed, hospital.NotContributedReason));
         }
 
         // Each hospital's clean-up as it reported it: its items, [] for nothing to clean, absent when it hasn't reported.

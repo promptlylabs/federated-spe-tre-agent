@@ -4,6 +4,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
     public static class FederatedStudyOutcomes
     {
         /// <summary>
+        /// Recorded on a part's cancel step (its phase history only, never the part's own error code) when the study's
+        /// deadline cancels it, so the audit can say it timed out even after the version is later stopped otherwise.
+        /// </summary>
+        public const string DeadlineCause = "study_deadline";
+
+        /// <summary>
         /// Sets the version's outcome when it can be decided, and asks every unfinished part to cancel. Only released parts
         /// count, and the version needs <see cref="FederatedStudyOutcomeReasons.RequiredReleases"/> of them (1 for one hospital,
         /// otherwise 2). The version ends incomplete as soon as fewer than that can still release, is ready for aggregation
@@ -64,9 +70,11 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                 version.ReadyAt = nowUtc;
             }
 
+            var cause = decision.Reason is FederatedStudyOutcomeReasons.Timeout or FederatedStudyOutcomeReasons.TimeoutBelowMinimum
+                ? DeadlineCause : null;
             foreach (var part in version.Parts.Where(p => !FederatedTaskPhases.IsFinal(p.Phase)))
             {
-                part.RequestCancel(nowUtc, FederatedActor.Orchestrator);
+                part.RequestCancel(nowUtc, FederatedActor.Orchestrator, cause);
             }
 
             return true;

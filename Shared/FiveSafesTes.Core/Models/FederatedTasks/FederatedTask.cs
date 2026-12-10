@@ -49,6 +49,10 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         [MaxLength(64)]
         public string? ResultSha256 { get; set; }
 
+        /// <summary>Lowercase hex SHA-256 of the result's ACRO evidence (result.acro as written), when it has one.</summary>
+        [MaxLength(64)]
+        public string? AcroEvidenceSha256 { get; set; }
+
         /// <summary>The SHA-256 of the stored file: the crypt4gh ciphertext of the result whose plaintext hash is <see cref="ResultSha256"/>.</summary>
         public string? ResultCiphertextSha256 { get; set; }
 
@@ -119,15 +123,20 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>
         /// Cancels the task as the phase graph allows: a queued task to canceled at once, a running or waiting task to
         /// canceling until its hospital confirms. Returns what happened; only <see cref="FederatedTaskTransition.Apply"/>
-        /// changes the task.
+        /// changes the task. A <paramref name="cause"/> is kept on the recorded step only (see
+        /// <see cref="FederatedStudyOutcomes.DeadlineCause"/>), never as the task's own error code.
         /// </summary>
-        public FederatedTaskTransition RequestCancel(DateTime atUtc, FederatedActor? actor = null)
+        public FederatedTaskTransition RequestCancel(DateTime atUtc, FederatedActor? actor = null, string? cause = null)
         {
             var next = Phase == FederatedTaskPhase.Queued ? FederatedTaskPhase.Canceled : FederatedTaskPhase.Canceling;
             var transition = FederatedTaskPhases.Check(Phase, next);
             if (transition == FederatedTaskTransition.Apply)
             {
                 MoveTo(next, atUtc, actor);
+                if (cause != null)
+                {
+                    PhaseChanges[^1].ErrorCode = cause;
+                }
             }
 
             return transition;

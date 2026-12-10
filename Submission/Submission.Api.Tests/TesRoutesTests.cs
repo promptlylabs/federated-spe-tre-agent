@@ -779,6 +779,24 @@ public class TesRoutesTests
         }
     }
 
+    // A stored result's notes, for DAAMS to show next to it: the duplicates note when it was pooled from several hospitals.
+    [Theory]
+    [InlineData("tre-a|tre-b", "duplicates_possible")]
+    [InlineData("tre-a", null)]
+    public async Task A_stored_result_names_its_notes_for_DAAMS(string sites, string? notes)
+    {
+        using var db = NewDb();
+        var id = await Submit(db);
+        var version = db.FederatedStudyVersions.Single(v => v.VersionId == id);
+        version.Sites = sites;
+        version.PooledResultSha256 = new string('a', 64);
+        db.SaveChanges();
+
+        var metadata = (JObject)Json(await Tes(db).GetTaskAsync(id.ToString(), "BASIC", default))["logs"]![0]!["metadata"]!;
+
+        Assert.Equal(notes, (string?)metadata["result_notes"]);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("MINIMAL")]

@@ -344,6 +344,7 @@ namespace Submission.Api.Controllers
                     {
                         part.ResultN = figure.N;
                         part.DatasetSha256 = figure.DatasetSha256;
+                        part.AcroEvidenceSha256 = figure.AcroEvidenceSha256;
                     }
                 }
 

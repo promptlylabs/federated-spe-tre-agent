@@ -119,15 +119,23 @@ namespace Submission.Api.Tests
         private const string Checks = "{\"minimum\":10,\"withheldCells\":0,\"valueChecked\":false}";
 
         private static byte[] Pooled(FederatedStudyVersion v, int sites = 2, long n = 4, string value = "{\"n\":4,\"mean_age\":35.0}",
-            string? checks = Checks) =>
+            string? checks = Checks, IEnumerable<FederatedResultNote>? notes = null) =>
             Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
             {
                 schemaVersion = 1, studyId = v.StudyId, version = v.Version, versionId = v.VersionId, codeSha256 = v.CodeSha256,
                 sites, completedAt = Ready,
+                notes = (notes ?? FederatedPooledResultDocument.NotesFor(sites)).Select(x => new { code = x.Code, text = x.Text }),
                 result = checks == null
                     ? (object)new { kind = "aggregate", n, value = JsonDocument.Parse(value).RootElement, tables = Array.Empty<object>() }
                     : new { kind = "aggregate", n, value = JsonDocument.Parse(value).RootElement, tables = Array.Empty<object>(), checks = JsonDocument.Parse(checks).RootElement }
             }));
+
+        private static byte[] WithNullNotes(byte[] document)
+        {
+            var json = System.Text.Json.Nodes.JsonNode.Parse(document)!.AsObject();
+            json["notes"] = null;
+            return Encoding.UTF8.GetBytes(json.ToJsonString());
+        }
 
         private static IFormFile File(byte[] bytes) => new FormFile(new MemoryStream(bytes), 0, bytes.Length, FederatedReportFields.ResultFile, "pooled.json");
 
@@ -249,7 +257,7 @@ namespace Submission.Api.Tests
             var b = version.Parts.Single(p => p.TreName == "tre-b");
             var figures = Newtonsoft.Json.JsonConvert.SerializeObject(new[]
             {
-                new FederatedHospitalFigures { TaskId = a.TaskId, N = 30, DatasetSha256 = new string('1', 64) },
+                new FederatedHospitalFigures { TaskId = a.TaskId, N = 30, DatasetSha256 = new string('1', 64), AcroEvidenceSha256 = new string('e', 64) },
                 new FederatedHospitalFigures { TaskId = b.TaskId, N = 4, DatasetSha256 = new string('2', 64) },
                 new FederatedHospitalFigures { TaskId = Guid.NewGuid(), N = 99 } // not this version's: ignored
             });
@@ -258,8 +266,8 @@ namespace Submission.Api.Tests
                 new FederatedAggregationReportForm { VersionId = version.VersionId.ToString(), Phase = phase, ErrorCode = code, HospitalsJson = figures }, null));
 
             var stored = _db.FederatedTasks.AsNoTracking().Where(t => t.TaskId == a.TaskId || t.TaskId == b.TaskId).OrderBy(t => t.TreName).ToList();
-            Assert.Equal(new[] { ("tre-a", (long?)30, new string('1', 64)), ("tre-b", (long?)4, new string('2', 64)) },
-                stored.Select(p => (p.TreName, p.ResultN, p.DatasetSha256!)));
+            Assert.Equal(new[] { ("tre-a", (long?)30, new string('1', 64), (string?)new string('e', 64)), ("tre-b", (long?)4, new string('2', 64), null) },
+                stored.Select(p => (p.TreName, p.ResultN, p.DatasetSha256!, p.AcroEvidenceSha256)));
         }
 
         [Fact]
@@ -314,6 +322,10 @@ namespace Submission.Api.Tests
         [InlineData("no checks")]
         [InlineData("value checked")]
         [InlineData("none")]
+        [InlineData("no notes")]
+        [InlineData("other note text")]
+        [InlineData("extra note")]
+        [InlineData("null notes")]
         public async Task Aggregated_with_a_document_that_does_not_match_is_refused(string wrong)
         {
             var version = Seed(FederatedStudyOutcome.ReadyForAggregation, "{\"n\":3}", "{\"n\":1}");
@@ -327,6 +339,12 @@ namespace Submission.Api.Tests
                 // The marker that aggregate()'s values were not checked for small numbers must be there, and must say so.
                 "no checks" => Pooled(version, checks: null),
                 "value checked" => Pooled(version, checks: Checks.Replace("false", "true")),
+                // A result pooled from several hospitals must carry the duplicates note, exactly and only once.
+                "no notes" => Pooled(version, notes: []),
+                "other note text" => Pooled(version, notes: [new FederatedResultNote
+                    { Code = "duplicates_possible", Text = FederatedPooledResultDocument.DuplicatesPossible.Text + " " }]),
+                "extra note" => Pooled(version, notes: [FederatedPooledResultDocument.DuplicatesPossible, FederatedPooledResultDocument.DuplicatesPossible]),
+                "null notes" => WithNullNotes(Pooled(version)),
                 _ => null
             };
 

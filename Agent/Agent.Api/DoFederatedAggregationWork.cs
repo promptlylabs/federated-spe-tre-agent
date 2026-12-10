@@ -341,6 +341,7 @@ namespace Agent.Api
                 CodeSha256 = job.CodeSha256,
                 Sites = sites,
                 CompletedAt = completedAt,
+                Notes = FederatedPooledResultDocument.NotesFor(sites),
                 Result = new FederatedPooledResult
                 {
                     N = n, Value = value.Clone(), Tables = tables.Tables,
@@ -437,7 +438,8 @@ namespace Agent.Api
                 evidence.Add(parsed.TryGetProperty("acro", out var acro) ? acro.GetRawText() : "null");
                 figures.Add(new FederatedHospitalFigures
                 {
-                    TaskId = result.TaskId, N = validation.AnalysisDocument!.Result.N, DatasetSha256 = validation.DatasetSha256
+                    TaskId = result.TaskId, N = validation.AnalysisDocument!.Result.N, DatasetSha256 = validation.DatasetSha256,
+                    AcroEvidenceSha256 = validation.AcroEvidenceSha256
                 });
             }
 

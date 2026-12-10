@@ -329,6 +329,8 @@ Pooled document:
 {
   "schemaVersion": 1, "studyId": "study-001", "version": 2, "versionId": "5f0c9a52-…", "codeSha256": "<hex>",
   "sites": 2, "completedAt": "2026-11-25T15:00:00+00:00",
+  "notes": [{ "code": "duplicates_possible",
+              "text": "Pooled from several hospitals: a person treated at more than one of them can be counted more than once." }],
   "result": {
     "kind": "aggregate", "n": 240, "value": { "n": 240, "mean_age": 41.0 },
     "tables": [{ "method": "crosstab", "statistic": "count", "rows": ["north", "south"], "columns": ["F", "M"],
@@ -338,7 +340,7 @@ Pooled document:
 }
 ```
 
-`sites` is how many hospital results went in, never which. `result.n` must equal `result.value.n`. `tables` and `checks` are always there (`tables` is `[]` when the code made no ACRO tables). The same limits as a site result document apply (65,536 bytes, nesting at most 16 levels).
+`sites` is how many hospital results went in, never which. `notes` says how to read the result: fixed notes, each a `code` for programs (DAAMS words it in its own language) and an English `text` for people. For one hospital it is `[]`. From 2 hospitals, it is exactly the `duplicates_possible` note above: no person identifiers cross hospitals, so a person treated at several of them is counted at each. Submission refuses a pooled document whose `notes` are not exactly that. `result.n` must equal `result.value.n`. `tables` and `checks` are always there (`tables` is `[]` when the code made no ACRO tables). The same limits as a site result document apply (65,536 bytes, nesting at most 16 levels).
 
 #### Small numbers in the pooled result
 
@@ -375,13 +377,14 @@ The permit's end. A version still `ready_for_aggregation` when its data permit e
   "outcome": "result_ready", "outcome_reason": "all_final", "outcome_message": "…", "outcome_at": "…",
   "ready_at": "…", "aggregation_started_at": "…", "aggregation_error_code": null, "result_sha256": "<hex>",
   "hospitals": [
-    { "tre": "hosp-a", "task_id": "…", "result_sha256": "<hex>",
+    { "tre": "hosp-a", "task_id": "…", "result_sha256": "<hex>", "acro_evidence_sha256": "<hex>", "contributed": true,
       "signature": "<compact JWS>", "signature_kid": "hosp-a:1", "key_fingerprint": "SHA256:<base64url>",
       "phases": [ { "phase": "queued", "at": "…" }, { "phase": "running", "at": "…" },
                   { "phase": "waiting_for_output_approval", "at": "…" }, { "phase": "released", "at": "…" } ],
       "cleanup": [ { "item": "dataset_copy", "action": "deleted", "sha256": "<hex>", "at": "…" },
                    { "item": "result", "action": "kept", "sha256": "<hex>", "at": "…" } ] },
-    { "tre": "hosp-b", "task_id": "…", "result_sha256": null,
+    { "tre": "hosp-b", "task_id": "…", "result_sha256": null, "acro_evidence_sha256": null, "contributed": false,
+      "not_contributed_reason": "rejected_at_output_approval",
       "phases": [ …, { "phase": "rejected_at_output_approval", "at": "…", "error_code": "rejected_by_reviewer" } ] }
   ],
   "audit_log": [
@@ -391,6 +394,8 @@ The permit's end. A version still `ready_for_aggregation` when its data permit e
   ]
 }
 ```
+
+For each hospital, `contributed` says whether its result went into the study's result (pooled, or released on its own when the study names one hospital). When it didn't, `not_contributed_reason` says why: `rejected_by_input_checks`, `rejected_at_output_approval`, `failed`, `timed_out` (its run hit `MaxRunMinutes`, or it was still working when the study's deadline passed; the deadline is recorded as `study_deadline` on its `canceling` or `canceled` phase, so this holds even if the version is stopped otherwise before it is pooled), `canceled` (the researcher, DAAMS's administrator, the permit or the orchestrator stopped the version, or too few hospitals could still release: outcome reason `minimum_unreachable`; also while its hospital is still confirming the cancel), `no_pooled_result` (it released, but the version ended without a result) or `not_finished` (the version has no outcome yet, or is waiting to be pooled). `acro_evidence_sha256` is the SHA-256 of its result's ACRO evidence, `result.acro` exactly as the hospital wrote it, reported by the aggregator when it decrypts the result (Submission can't read it): null when the result has none, and for a version that never reached the aggregator. `result_sha256` already covers the whole result; this one names the evidence alone, so it can be recomputed from the decrypted result.
 
 `signature`, `signature_kid` and `key_fingerprint` are the hospital's signature on its release, the key it was signed with, and that key's fingerprint (absent without a release). If the key was removed later, `key_removed_at` and `key_removal_reason` (`rotated` or `compromised`) say when and why. A result signed before its key was removed as `compromised` is for the reader to judge. `GetTask` shows `signature` and `signature_kid` in the task's metadata. The TES views show `signature_kid` only: the signature's claims carry the result's hash, which they don't show.
 
@@ -560,6 +565,7 @@ This is the contract DAAMS builds against; tests fail when a field or code chang
 | `error_code` | when aggregation failed |
 | `error_line` | when aggregation failed with `code_error` at a known line: the line of `analysis.py` where the researcher's `aggregate()` failed (the same line as in `outcome_message`). A hospital's failure never carries a line: the code runs on its data before any review. |
 | `result_sha256` | once the study's result is stored (pooled, or one hospital's released as it is); DAAMS checks the file `GetStudyResult` returns against it |
+| `result_notes` | once a result pooled from 2 or more hospitals is stored: the codes of its notes, comma-separated (today only `duplicates_possible`), the same as the `notes` in the pooled file. DAAMS shows each in its own words, with the result in the SPMS review screen and in the study summary. Suggested wording for `duplicates_possible`: "Pooled from several hospitals: a person treated at more than one of them can be counted more than once." Never set for a one-hospital study. |
 
 For a study summary, DAAMS reads the version's `outcome` first. Once a version has an outcome, its `version_state` is `canceling` while a hospital is still stopping its part, then `ended`, and its TES `state` is `CANCELING` until then, whatever the outcome. This happens with any outcome: parts are cancelled when the deadline passes, when too few results can still be released, and when an admin cancels. So `canceling` (and TES `CANCELING`) only says that hospitals are still stopping; it does not mean an admin cancelled the version.
 

@@ -103,6 +103,9 @@ namespace Submission.Api.Services
                 ? version.AggregationErrorLine?.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
             Add(metadata, "result_sha256", version.PooledResultSha256);
             var sites = version.Sites.Split('|').ToList();
+            // The stored result's notes, by code, from the same list the pooled file carries (none for one hospital's result).
+            Add(metadata, "result_notes", version.PooledResultSha256 is null ? null
+                : string.Join(',', FederatedPooledResultDocument.NotesFor(sites.Count).Select(n => n.Code)) is { Length: > 0 } codes ? codes : null);
             // Only once the version has an outcome, when no other hospital can release: a figure shown earlier could be masked
             // by a later release, and subtracting it from the pooled n would undo the masking.
             var shownN = version.Outcome is null
@@ -160,6 +163,35 @@ namespace Submission.Api.Services
         }
 
         /// <summary>
+        /// The study-deadline reasons: a part cut off by them timed out, it wasn't cancelled by a person. Read only for parts
+        /// cancelled before the deadline cause was recorded on their cancel step (<see cref="FederatedStudyOutcomes.DeadlineCause"/>).
+        /// </summary>
+        private static readonly HashSet<string> DeadlineReasons =
+            [FederatedStudyOutcomeReasons.Timeout, FederatedStudyOutcomeReasons.TimeoutBelowMinimum];
+
+        /// <summary>
+        /// Whether a hospital's result went into the version's result, and why not: a released part contributed only to a version
+        /// whose result is stored (result_ready); otherwise its final phase, a run timeout or the study's deadline says why.
+        /// </summary>
+        private static (bool Contributed, string? Reason) Contribution(FederatedTask part, FederatedStudyVersion version) =>
+            part.Phase switch
+            {
+                FederatedTaskPhase.Released when version.Outcome == FederatedStudyOutcome.Aggregated => (true, null),
+                FederatedTaskPhase.Released when version.Outcome is null or FederatedStudyOutcome.ReadyForAggregation => (false, "not_finished"),
+                FederatedTaskPhase.Released => (false, "no_pooled_result"),
+                FederatedTaskPhase.RejectedByInputChecks => (false, "rejected_by_input_checks"),
+                FederatedTaskPhase.RejectedAtOutputApproval => (false, "rejected_at_output_approval"),
+                FederatedTaskPhase.Failed when part.ErrorCode == FederatedTaskErrorCodes.Timeout => (false, "timed_out"),
+                FederatedTaskPhase.Failed => (false, "failed"),
+                // Cancelled, or still stopping in a version that has its outcome (its hospital hasn't confirmed yet).
+                FederatedTaskPhase.Canceled or FederatedTaskPhase.Canceling when version.Outcome is not null =>
+                    part.PhaseChanges.Any(c => c.ErrorCode == FederatedStudyOutcomes.DeadlineCause)
+                    || version.OutcomeReason is { } reason && DeadlineReasons.Contains(reason)
+                        ? (false, "timed_out") : (false, "canceled"),
+                _ => (false, "not_finished")
+            };
+
+        /// <summary>
         /// The audit trail of a version. The parts and their phase changes must be loaded; <paramref name="keys"/> holds the
         /// registry's rows for the parts' signing keys, by kid.
         /// </summary>
@@ -192,8 +224,11 @@ namespace Submission.Api.Services
                 PooledResultSha256 = version.PooledResultSha256,
                 Hospitals = version.Parts
                     .OrderBy(p => sites.IndexOf(p.TreName))
-                    .Select(p => new FederatedHospitalAudit
+                    .Select(p =>
                     {
+                        var (contributed, reason) = Contribution(p, version);
+                        return new FederatedHospitalAudit
+                        {
                         Signature = p.Phase == FederatedTaskPhase.Released ? p.ResultSignature : null,
                         SignatureKid = p.Phase == FederatedTaskPhase.Released ? p.ResultSignatureKid : null,
                         KeyFingerprint = KeyOf(p)?.Fingerprint,
@@ -212,7 +247,11 @@ namespace Submission.Api.Services
                             })
                             .ToList(),
                         ResultSha256 = p.Phase == FederatedTaskPhase.Released ? p.ResultSha256 : null,
+                        AcroEvidenceSha256 = p.Phase == FederatedTaskPhase.Released ? p.AcroEvidenceSha256 : null,
+                        Contributed = contributed,
+                        NotContributedReason = reason,
                         Cleanup = p.CleanupJson is null ? null : JsonConvert.DeserializeObject<List<FederatedCleanupItem>>(p.CleanupJson)
+                        };
                     })
                     .ToList()
             };
