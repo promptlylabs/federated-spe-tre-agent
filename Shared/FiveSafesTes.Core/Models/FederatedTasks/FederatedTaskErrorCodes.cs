@@ -123,5 +123,8 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         /// <summary>The data permit could not be checked with DAAMS (unreachable, refused the orchestrator, or answered badly); try again later.</summary>
         public const string PermitUnavailable = "permit_unavailable";
+
+        /// <summary>The data permit doesn't cover one of the study's hospitals or datasets, or isn't a federated study's permit.</summary>
+        public const string PermitMismatch = "permit_mismatch";
     }
 }

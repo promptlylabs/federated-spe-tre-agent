@@ -20,8 +20,14 @@ namespace Submission.Api.Services
         Unavailable
     }
 
-    /// <summary>DAAMS's answer for a permit: its status and, for an active permit, its last day (inclusive) when it has one.</summary>
-    public sealed record DaamsPermit(DaamsPermitStatus Status, DateOnly? EndDate = null);
+    /// <summary>
+    /// DAAMS's answer for a permit: its status and, for an active permit, its last day (inclusive) when it has one, and the
+    /// hospitals and datasets it covers when it is a federated study's permit (null for any other permit).
+    /// </summary>
+    public sealed record DaamsPermit(DaamsPermitStatus Status, DateOnly? EndDate = null, IReadOnlyList<DaamsPermitHospital>? Hospitals = null);
+
+    /// <summary>A hospital a federated study's permit covers: its NIF (its name in fed.sites) and its covered dataset ids.</summary>
+    public sealed record DaamsPermitHospital(string TaxNumber, IReadOnlyList<string> Datasets);
 
     public interface IDaamsPermits
     {
@@ -141,7 +147,7 @@ namespace Submission.Api.Services
                     : null;
                 switch (state?.ToLowerInvariant(), valid)
                 {
-                    case ("active", true): return ReadEndDate(root, permitId);
+                    case ("active", true): return ReadActive(root, permitId);
                     case ("active", false): return new DaamsPermit(DaamsPermitStatus.NotStarted);
                     case ("expired", not null): return new DaamsPermit(DaamsPermitStatus.Expired);
                     case ("revoked", not null): return new DaamsPermit(DaamsPermitStatus.Revoked);
@@ -156,6 +162,59 @@ namespace Submission.Api.Services
                 Log.Error("DAAMS's answer for data permit {PermitId} is not readable JSON", permitId);
                 return new DaamsPermit(DaamsPermitStatus.Unavailable);
             }
+        }
+
+        /// <summary>An active permit: its last day and the hospitals it covers, or unavailable when either can't be read.</summary>
+        private static DaamsPermit ReadActive(JsonElement root, string permitId)
+        {
+            var permit = ReadEndDate(root, permitId);
+            if (permit.Status != DaamsPermitStatus.Active)
+            {
+                return permit;
+            }
+
+            if (!TryReadHospitals(root, out var hospitals))
+            {
+                Log.Error("DAAMS's answer for data permit {PermitId} has a hospitals list the orchestrator can't read", permitId);
+                return new DaamsPermit(DaamsPermitStatus.Unavailable);
+            }
+
+            return permit with { Hospitals = hospitals };
+        }
+
+        /// <summary>
+        /// The hospitals list, or null when the answer has none (not a federated study's permit). False when it's there but not
+        /// a list of {taxNumber: string, datasets: [string, …] (at least one)}.
+        /// </summary>
+        private static bool TryReadHospitals(JsonElement root, out IReadOnlyList<DaamsPermitHospital>? hospitals)
+        {
+            hospitals = null;
+            if (!root.TryGetProperty("hospitals", out var list))
+            {
+                return true;
+            }
+
+            if (list.ValueKind != JsonValueKind.Array)
+            {
+                return false;
+            }
+
+            var read = new List<DaamsPermitHospital>();
+            foreach (var item in list.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object
+                    || !item.TryGetProperty("taxNumber", out var tax) || tax.ValueKind != JsonValueKind.String
+                    || !item.TryGetProperty("datasets", out var datasets) || datasets.ValueKind != JsonValueKind.Array
+                    || datasets.GetArrayLength() == 0 || datasets.EnumerateArray().Any(d => d.ValueKind != JsonValueKind.String))
+                {
+                    return false;
+                }
+
+                read.Add(new DaamsPermitHospital(tax.GetString()!, datasets.EnumerateArray().Select(d => d.GetString()!).ToList()));
+            }
+
+            hospitals = read;
+            return true;
         }
 
         /// <summary>

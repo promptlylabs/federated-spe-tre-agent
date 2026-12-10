@@ -545,7 +545,7 @@ Idempotent submission. A submission may carry `fed.request_id`, its submitter's 
 
 ### What DAAMS reads
 
-This is the contract DAAMS builds against; tests fail when a field or code changes. DAAMS keeps the version ID that `POST /v1/tasks` returns.
+This is the contract DAAMS builds against; tests fail when a field or code changes. DAAMS keeps the version ID that `POST /v1/tasks` returns. In the other direction, intake reads DAAMS's permit answer for every study, including `hospitals` (`taxNumber`, `datasets`): a federated study's permit must list them, or the study is refused with `permit_mismatch` (see "The data permit check").
 
 **A study version**, `GET /v1/tasks/{versionId}`: the task as submitted, so its `tags` always hold `fed.study_id`, `fed.permit_id` and `fed.requested_by`; `state`, mapped as above; and in `logs[0].metadata`:
 
@@ -698,6 +698,7 @@ Besides the profile's own refusals, intake can answer:
 | 400 | `permit_expired` | DAAMS reports the permit as expired | "This data permit has expired" |
 | 400 | `permit_revoked` | DAAMS reports the permit as revoked | "This data permit was revoked" |
 | 400 | `permit_not_started` | DAAMS reports the permit as active but not valid yet (its start date is in the future) | "This data permit has not started yet" |
+| 400 | `permit_mismatch` | The permit doesn't cover one of the study's hospitals, or that hospital's dataset, or isn't a federated study's permit (DAAMS's answer has no `hospitals`) | "This data permit does not cover this study's hospitals or datasets" |
 | 503 | `permit_unavailable` | The permit could not be checked with DAAMS | "Try again later"; nothing was submitted |
 | 404 | `study_not_found` | The study belongs to another submitter, or was created before submitters were recorded (checked before the permit) | "This study was not found" |
 | 409 | `study_version_open` | The study's latest version is still open; the body has its `version_id` | "A version of this study is still running" |
@@ -709,21 +710,24 @@ Nothing is stored for a refused task, and no hospital receives anything. Every m
 
 Intake looks the permit up in DAAMS before it accepts a study, with DAAMS's permit validity endpoint, `GET {DaamsSettings:BaseUrl}/permits/{fed.permit_id}/` (the trailing slash is part of DAAMS's path), and the header `X-API-Key: {DaamsSettings:ApiKey}`. DAAMS's answer is the only judge of whether the permit is valid now: the orchestrator compares no dates for that, so it never disagrees with DAAMS (for example while a renewal is in progress). DAAMS answers a permit past its end date as `expired` even before its daily job marks it so, and moves the end date when the environment is extended.
 
+What the permit covers. For a federated study's permit, DAAMS's answer lists the hospitals it covers, each with its datasets: `"hospitals": [{"taxNumber": "<NIF>", "datasets": ["<uuid>", …]}]`. Intake refuses a study with `permit_mismatch` unless every hospital in `fed.sites` is one of them (`taxNumber`, ignoring case) and the dataset the study names for that hospital (its `dataset://<id>`, from either form) is one of its `datasets` (ignoring case). A permit that covers more hospitals or datasets than the study uses is fine. An answer with no `hospitals` is a permit for something else (DAAMS leaves the field out for every permit that isn't a federated study's), so it is refused too. The message never names the hospital or dataset; Submission's log does. A repeated request (`fed.request_id`) that returns its existing version is not checked again.
+
 The permit's end. For an active permit, intake also reads `endDate` (`YYYY-MM-DD`, inclusive: the permit is valid until the end of that day). The version's deadline becomes midnight after that day in Lisbon (`Europe/Lisbon`, so summer time is handled), converted to UTC, when that comes before the usual deadline; the hospitals' signatures expire with it, so a hospital refuses the task afterwards. A version not yet pooled when the permit ends ends `canceled` with the reason `permit_ended`, and nothing is pooled. A permit DAAMS still calls valid but whose last day is already over in Lisbon refuses the study with `permit_expired`: it could never run. A permit with no `endDate` leaves the deadline as it is. An extended permit applies to versions submitted after the extension. An `endDate` that isn't `YYYY-MM-DD`, or a server without the `Europe/Lisbon` time zone (logged at startup), refuses the study with `permit_unavailable`. A revoked permit is stopped by Lake Admin's halt, not by a date.
 
 | DAAMS answers | Intake |
 |---|---|
-| 200, `"state": "active"`, `"valid": true` | accepts the study |
+| 200, `"state": "active"`, `"valid": true`, and `hospitals` covers the study | accepts the study |
+| 200, active and valid, but no `hospitals`, or one of the study's hospitals or its dataset not listed | `permit_mismatch` |
 | 200, `"state": "active"`, `"valid": false` | `permit_not_started` |
 | 200, `"state": "expired"` or `"revoked"` | `permit_expired` or `permit_revoked` |
 | 404 | `permit_missing` |
 | 401 or 403 (a wrong key) | `permit_unavailable` at once; Submission logs a configuration error |
-| a redirect (3xx, never followed, so the key isn't sent elsewhere), another 4xx, a `state` it doesn't know, no `valid`, an active permit's `endDate` that isn't `YYYY-MM-DD`, or a body that isn't JSON | `permit_unavailable` at once |
+| a redirect (3xx, never followed, so the key isn't sent elsewhere), another 4xx, a `state` it doesn't know, no `valid`, an active permit's `endDate` that isn't `YYYY-MM-DD` or `hospitals` that isn't a list of `{taxNumber, datasets}` with at least one dataset each, or a body that isn't JSON | `permit_unavailable` at once |
 | a timeout, a connection error or a 5xx | tried again twice, after 200 ms and 1 s; still failing: `permit_unavailable` |
 
 The whole check, retries included, stays under 5 seconds, so DAAMS's own call to the orchestrator doesn't time out first (DAAMS's client timeout is to be confirmed). A repeated submission (same `fed.request_id`, same task) gets its version back without a new check: the permit was checked when the study was accepted. The study version keeps the permit and the researcher: `permit_id` and `requested_by` on `GetStudy`, `GetStudyVersion` and `GetStudyAudit`, and in the `study_submitted` audit entry.
 
-The endpoint is DAAMS's existing permit validity API (Lake Admin `getPermitValidity`). It answers a `PermitValidity`: `number`, `state` (`active`, `revoked` or `expired`), `valid` (true only when the permit is active and inside its dates), `startDate` and `endDate`. The orchestrator reads `state` and `valid`, and `endDate` for an active permit. DAAMS answers 404 for a permit that isn't a Portal Inovar Saúde permit; federated studies use the same kind of permit, so this is the same as an unknown permit. The orchestrator needs an API key of its own for this endpoint, not the Portal's. Later checks (that the permit covers the study's hospitals and datasets, and that the researcher is on its team) will also need `datasets` (each with its id and owning hospital) and `team` (usernames).
+The endpoint is DAAMS's existing permit validity API (Lake Admin `getPermitValidity`). It answers a `PermitValidity`: `number`, `state` (`active`, `revoked` or `expired`), `valid` (true only when the permit is active and inside its dates), `startDate` and `endDate`, and for a federated study's permit `hospitals` (each `taxNumber` with its `datasets`; see "What the permit covers" above). The orchestrator reads `state` and `valid`, and for an active permit `endDate` and `hospitals`. DAAMS answers 404 for a permit that isn't a Portal Inovar Saúde permit; federated studies use the same kind of permit, so this is the same as an unknown permit. The orchestrator needs an API key of its own for this endpoint, not the Portal's. A later check (that the researcher is on the permit's team) will also need `team` (usernames).
 
 What the hash check catches: code changed on the way or in storage without its tag. Someone who can write to Submission's database could change both the code and its tag, because they are stored together; the task's signature (below) catches that, since only Vault holds the signing key.
 
@@ -923,6 +927,7 @@ TODO: researcher access scoped by study once study_id → project mapping exists
 | `permit_expired` | Intake only. DAAMS reports the study's data permit as expired. |
 | `permit_revoked` | Intake, 400: DAAMS reports the study's data permit as revoked. The same word is also an `outcome_reason` (a version Lake Admin halted because its permit was revoked); read it from `error_code` for a refused submission and from `outcome_reason` for a stopped version. Likewise intake's `permit_expired` is not the outcome reason `permit_ended`. |
 | `permit_not_started` | Intake only. DAAMS reports the study's data permit as active but not valid yet. |
+| `permit_mismatch` | Intake only. The study's data permit doesn't cover one of its hospitals or that hospital's dataset, or it isn't a federated study's permit (see "The data permit check"). |
 | `permit_unavailable` | Intake only, status 503. The data permit could not be checked with DAAMS; try again later. |
 | `storage_unavailable` | API only. The orchestrator bucket is not reachable. |
 

@@ -203,6 +203,7 @@ public class AggregationTests
     {
         stack.EnsureReady();
         var dataset = $"single_{Guid.NewGuid():N}";
+        await stack.CoverAsync(StackSettings.Tre, dataset);
         try
         {
             await stack.Storage.PutDatasetFileAsync(dataset, "cohort.csv",

@@ -345,6 +345,39 @@ public class TesRoutesTests
         Assert.Equal("/data/ds-a", PartOf(db, "tre-a").Executors![0].Command[2]);
     }
 
+    // A study runs only on what its permit covers: each hospital (NIF, any case) and that hospital's dataset. A permit with no
+    // list isn't a federated study's permit. Nothing is stored or sent when it doesn't cover the study. The message repeats
+    // nothing submitted (DAAMS knows its permit and study); Submission's log names the hospital and dataset.
+    [Theory]
+    [InlineData(false, null, "the data permit is not for a federated study")]
+    [InlineData(false, "tre-a=ds-a", "the data permit does not cover one of the study's hospitals")]
+    [InlineData(false, "tre-a=ds-a;tre-b=ds-x", "the data permit does not cover the dataset of one of the study's hospitals")]
+    [InlineData(false, "", "the data permit does not cover one of the study's hospitals")]
+    [InlineData(false, "TRE-A=DS-A;tre-b=ds-b,ds-z;tre-c=ds-c", null)]
+    [InlineData(true, "tre-a=cohort_2024;tre-b=ds-b", "the data permit does not cover the dataset of one of the study's hospitals")]
+    public async Task A_study_its_permit_does_not_cover_is_refused(bool sharedDataset, string? coverage, string? message)
+    {
+        using var db = NewDb();
+        var permits = new FakeDaamsPermits
+        {
+            Hospitals = coverage?.Split(';', StringSplitOptions.RemoveEmptyEntries)
+                .Select(h => new DaamsPermitHospital(h.Split('=')[0], h.Split('=')[1].Split(',')))
+                .ToList()
+        };
+        var study = sharedDataset ? Study("study-1") : PerHospitalStudy(("tre-a", "ds-a"), ("tre-b", "ds-b"));
+
+        var result = await Tes(db, permits).CreateTaskAsync(study, default);
+
+        if (message is null)
+        {
+            Assert.IsType<OkObjectResult>(result);
+            return;
+        }
+        AssertError(result, 400, "permit_mismatch");
+        Assert.Equal(message, ((FederatedApiError)((ObjectResult)result).Value!).ErrorMessage);
+        Assert.Empty(db.FederatedStudyVersions);
+    }
+
     [Fact]
     public async Task A_shared_dataset_study_is_unchanged()
     {
