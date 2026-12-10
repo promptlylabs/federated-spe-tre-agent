@@ -31,16 +31,6 @@
 			</a>
 			<nav class="eg-nav">
 				<a class="eg-nav-link" asp-area="" asp-controller="Data" asp-action="GetAllEgressesuUnprocessed">Requests</a>
-				@if (userName != null)
-				{
-					<div class="dropdown">
-						<a class="eg-nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">Settings</a>
-						<ul class="dropdown-menu">
-							<li><a class="dropdown-item" asp-area="" asp-controller="TreCredentials" asp-action="UpdateCredentials">TRE credentials</a></li>
-							<li><a class="dropdown-item" asp-area="" asp-controller="DataEgressCredentials" asp-action="UpdateCredentials">Egress credentials</a></li>
-						</ul>
-					</div>
-				}
 			</nav>
 			<div class="eg-user">
 				@if (userName == null)
@@ -60,10 +50,6 @@
 	</main>
 	<footer class="eg-footer">
 		Data Egress@(string.IsNullOrWhiteSpace(hospital) ? "" : $" · {hospital}") · results leave only after a reviewer at this hospital approves them
-		@if (!string.IsNullOrWhiteSpace(Configuration.GetSection("Helpdesk")["URL"]))
-		{
-			<span> · <a href="@Configuration.GetSection("Helpdesk")["URL"]">Helpdesk</a></span>
-		}
 	</footer>
 	<script src="~/lib/jquery/dist/jquery.min.js"></script>
 	<script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
