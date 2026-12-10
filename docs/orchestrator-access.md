@@ -25,8 +25,8 @@ Artificial e Robótica).
 
 | Role | Held by | Can | Can't |
 |---|---|---|---|
-| `dare-control-admin` | Named SPMS operators | Submit and cancel studies, retry an aggregation, read every study, its trail and every result (each hospital's and pooled), manage TREs and users | Change a hospital's phase or report for it |
-| `dare-control-auditor` | Named SPMS auditors, not operators | Read every study's audit trail (`GetStudyAudit`) and views (`GetStudy`, `GetStudyVersion`, `GetTask`, TES `GET /v1/tasks`); the views include the researcher's code and where each result is stored (bucket and key), and results only as their SHA-256 | Read a result file (`GetStudyResult`, `GetTaskResult`), submit, cancel, halt, retry, manage TREs or users. A token that is also a submitter still acts only on its own studies |
+| `dare-control-admin` | Named SPMS operators | Submit and cancel studies, retry an aggregation, read every study, its trail and every result (each hospital's and pooled), manage TREs and users, register and remove the hospitals' and the aggregator's public keys | Change a hospital's phase or report for it; sign a release as a hospital (it holds no hospital's private key) |
+| `dare-control-auditor` | Named SPMS auditors, not operators | Read every study's audit trail (`GetStudyAudit`, with each release's signature and key), the key registry with its history (`FederatedKeys/List`), and views (`GetStudy`, `GetStudyVersion`, `GetTask`, TES `GET /v1/tasks`); the views include the researcher's code and where each result is stored (bucket and key), and results only as their SHA-256 | Read a result file (`GetStudyResult`, `GetTaskResult`), submit, cancel, halt, retry, manage TREs or users. A token that is also a submitter still acts only on its own studies |
 | `dare-federated-submitter` | DAAMS's client (a service account) | Submit studies through TES, follow, cancel and halt its own studies, read their pooled results | See another submitter's studies, read a hospital's result |
 | `dare-federated-aggregator` | The aggregator (a service account) | Fetch the versions ready to pool with the released results, report the pooled result | Anything else |
 | `dare-tre-admin` | Each hospital's Agent (one service account per hospital) | Fetch its own parts, report their progress, result and clean-up | See another hospital's parts, read a study |
@@ -46,14 +46,20 @@ These give more than any application role. Hold each only for the operators who 
 | The host or cluster running Submission and the aggregator | Everything below; read or change any data; run code as the aggregator | Host or cluster access logs (logins, `exec`, configuration changes) |
 | Postgres (`DARE-Control` database) | Change any row: phases, stored hashes, the audit trail itself | Postgres connection and statement logs for anyone but Submission's own account |
 | The result bucket (`federated-results`) | Read every pooled result (each hospital's is encrypted to the aggregator's key); replace a file (the next read then fails its hash check) | The bucket's access log |
-| The Keycloak admin console | Grant any role, create clients and secrets, so any access above | Keycloak admin events (on in the dev realm: `adminEventsEnabled`, `adminEventsDetailsEnabled`) |
+| The Keycloak admin console | Grant any role, create clients and secrets, change a hospital's client to accept another key, so any access above; it can't make a release that verifies against the hospital's published fingerprint | Keycloak admin events (on in the dev realm: `adminEventsEnabled`, `adminEventsDetailsEnabled`) |
 | Vault (the task-signing key) | Sign a task that every hospital's Agent accepts | Vault's audit device |
 | The aggregator's private key and passphrase | Decrypt every hospital's result | Hold it with the aggregator only, as a secret; the host or cluster access logs |
 
-Known limits, until results are signed by the hospitals (planned):
+Each hospital signs its releases with its own key (`docs/federated-tasks.md`, "Node keys"):
 
-- An operator with Postgres or bucket access can change a stored result and its hash together; nothing in the
-  application can tell.
+- An operator with Postgres or bucket access can still change a stored result and its hash, but the change no longer
+  matches the hospital's signature: Submission and the aggregator check it, and a third party can check it with the
+  fingerprint the hospital published outside the orchestrator.
+- An operator who registers a key of their own for a hospital can sign as that hospital inside the orchestrator. The
+  registration is an audit entry with the operator, and its fingerprint is not the one the hospital published.
+
+Known limits:
+
 - Any `dare-control-admin` can read every study's results. Keep the role to the few operators who need it, and give
   auditors `dare-control-auditor` instead.
 
@@ -62,12 +68,15 @@ Known limits, until results are signed by the hospitals (planned):
 Through SPMS's own identity and access process:
 
 - Each role and each infrastructure access is granted to a named person, on request, by someone other than that person.
-- No shared accounts. Service accounts (DAAMS, the aggregator, each hospital) are clients with their own secret, never
-  used by a person.
+- No shared accounts. Service accounts are never used by a person. Each hospital and the aggregator log in with their own
+  key (Signed JWT): Keycloak holds no secret for them, only the address of their public keys in Submission's key
+  registry. DAAMS's client has its own secret.
 - Access is removed when the person leaves the role, the same day.
 - Who holds each role and each access is reviewed periodically, by someone who does not operate the orchestrator.
-- A hospital's service account is created when the hospital joins and disabled when it leaves; its secret is rotated
-  if it may have been exposed.
+- A hospital's service account is created when the hospital joins and disabled when it leaves. An operator registers
+  the hospital's public key when it joins, with the fingerprint the hospital gave, and removes it as `rotated` when the
+  hospital changes its key, or as `compromised`, the same day, if the private key may have been copied. Keys are
+  removed, never deleted.
 
 ## 4. Logs
 
@@ -101,14 +110,21 @@ As `dare-control-auditor`:
 3. Where a hospital's records are needed, ask that hospital's custodian (the auditor has no access to a hospital): the
    released result's `released-sha256` in its TRE bucket must equal the hospital's `result_sha256` in the trail, and
    its review and clean-up records must match the trail's phases and `cleanup`.
-4. Read the logs in section 4 for the same period: who logged in, who changed roles or clients, who used the database,
+4. Read the key registry: `GET /api/FederatedKeys/List`. Each key's fingerprint must be the one its hospital published
+   (its participation agreement), and each registration and removal names its operator. A key removed as
+   `compromised` marks the results it signed before then for review.
+5. Read the logs in section 4 for the same period: who logged in, who changed roles or clients, who used the database,
    the bucket or Vault outside Submission.
-5. Check the access review (section 3): every holder of each role and access is named and still needs it.
+6. Check the access review (section 3): every holder of each role and access is named and still needs it.
 
 ## 6. Deployment requirements
 
 - Reachable over the network only by DAAMS, the hospitals' Agents, the aggregator and the operators.
 - Every secret (client secrets, database and bucket credentials, the signing key) in Vault, not in files or images.
+- The hospitals' and the aggregator's Keycloak clients use Signed JWT with the JWKS address in Submission's key registry
+  (`/api/FederatedKeys/<owner>/jwks`), reachable by Keycloak only, not on the public allow-list. Submission's
+  `KeycloakAdmin` account, which creates new TREs' clients, also needs realm-management `manage-realm`, to clear
+  Keycloak's key cache when a key is registered or removed.
 - Backups of Postgres and the result bucket kept at least as long as the retention minimum, with the same access rules
   as the live data.
 - The aggregator runs the researcher's `aggregate()` locked down, like a hospital's run (no network, limits); in

@@ -221,12 +221,21 @@ public sealed class OtherTreAgent
         return copy;
     }
 
-    /// <summary>Moves other-tre's part through running and waiting for review, then reports it COMPLETE with <paramref name="value"/>.</summary>
     /// <summary>
-    /// Releases other-tre's result as its Agent would: encrypted with crypt4gh to the aggregator's public key (the stack
-    /// copies it to dev/federated/.keys), or to <paramref name="publicKey"/>, with the hash of the plaintext.
+    /// Releases other-tre's result as its Agent would: its part moves through running and waiting for review, then the result
+    /// is reported COMPLETE, encrypted with crypt4gh to the aggregator's public key (the stack copies it to
+    /// dev/federated/.keys), or to <paramref name="publicKey"/>, with the hash of the plaintext, signed with other-tre's key.
     /// </summary>
     public async Task ReleaseAsync(string taskId, string studyId, JsonObject value, JsonObject? acro = null, string? publicKey = null)
+    {
+        await ProgressAsync(taskId);
+        using var key = NodeKeys.OtherTre();
+        var (status, errorCode) = await ReportReleaseAsync(taskId, studyId, value, key, NodeKeys.OtherTreKid, acro, publicKey);
+        if (status != 200) throw new InvalidOperationException($"other-tre's release was refused: {status} {errorCode}");
+    }
+
+    /// <summary>Moves other-tre's part through running and waiting for review.</summary>
+    public async Task ProgressAsync(string taskId)
     {
         foreach (var phase in new[] { "running", "waiting_for_output_approval" })
         {
@@ -234,7 +243,12 @@ public sealed class OtherTreAgent
                 new StringContent(new JsonObject { ["task_id"] = taskId, ["phase"] = phase }.ToJsonString(), Encoding.UTF8, "application/json"));
             progress.EnsureSuccessStatusCode();
         }
+    }
 
+    /// <summary>Reports other-tre's result COMPLETE, signed with <paramref name="key"/> as <paramref name="kid"/>; Submission's status and error code.</summary>
+    public async Task<(int Status, string? ErrorCode)> ReportReleaseAsync(string taskId, string studyId, JsonObject value, ECDsa key, string kid,
+        JsonObject? acro = null, string? publicKey = null)
+    {
         var document = new JsonObject
         {
             ["schemaVersion"] = 1, ["taskId"] = taskId, ["tre"] = StackSettings.OtherTre, ["studyId"] = studyId,
@@ -250,24 +264,25 @@ public sealed class OtherTreAgent
         var resultSha = Convert.ToHexStringLower(SHA256.HashData(plain));
         var datasetSha = document["datasetSha256"]!.GetValue<string>();
         var ciphertext = await Crypt4gh.EncryptAsync(plain, publicKey ?? Crypt4gh.AggregatorPublicKey);
-        // Signed with other-tre's key, over the hashes it sends, as its Agent signs a release (docs/node-contract.md).
+        // Signed over the hashes it sends, as a hospital's Agent signs a release (docs/node-contract.md).
         var statement = new JsonObject
         {
             ["task_id"] = taskId.ToLowerInvariant(), ["tre"] = StackSettings.OtherTre, ["ciphertext_sha256"] = Convert.ToHexStringLower(SHA256.HashData(ciphertext)),
             ["result_sha256"] = resultSha, ["dataset_sha256"] = datasetSha, ["iat"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
         };
-        using var key = NodeKeys.OtherTre();
         using var form = new MultipartFormDataContent
         {
             { new StringContent(taskId), "TaskId" },
             { new StringContent("COMPLETE"), "State" },
             { new StringContent(resultSha), "ResultSha256" },
             { new StringContent(datasetSha), "DatasetSha256" },
-            { new StringContent(NodeKeys.Sign(statement, key, NodeKeys.OtherTreKid)), "Signature" },
+            { new StringContent(NodeKeys.Sign(statement, key, kid)), "Signature" },
             { new ByteArrayContent(ciphertext), "result", "result.c4gh" }
         };
         using var report = await SendAsync(HttpMethod.Post, "/api/FederatedTask/ReportResult", form);
-        report.EnsureSuccessStatusCode();
+        var body = await report.Content.ReadAsStringAsync();
+        var errorCode = report.IsSuccessStatusCode ? null : JsonNode.Parse(body)?["error_code"]?.GetValue<string>();
+        return ((int)report.StatusCode, errorCode);
     }
 
     private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, HttpContent content)
