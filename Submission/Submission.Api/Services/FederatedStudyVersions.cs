@@ -159,9 +159,15 @@ namespace Submission.Api.Services
             }
         }
 
-        /// <summary>The audit trail of a version. The parts and their phase changes must be loaded.</summary>
-        public static FederatedStudyAuditView ToAudit(FederatedStudyVersion version)
+        /// <summary>
+        /// The audit trail of a version. The parts and their phase changes must be loaded; <paramref name="keys"/> holds the
+        /// registry's rows for the parts' signing keys, by kid.
+        /// </summary>
+        public static FederatedStudyAuditView ToAudit(FederatedStudyVersion version, IReadOnlyDictionary<string, FederatedKey>? keys = null)
         {
+            FederatedKey? KeyOf(FederatedTask part) =>
+                part.Phase == FederatedTaskPhase.Released && part.ResultSignatureKid is { } kid && keys != null && keys.TryGetValue(kid, out var key) ? key : null;
+
             var sites = version.Sites.Split('|').ToList();
             return new FederatedStudyAuditView
             {
@@ -188,6 +194,11 @@ namespace Submission.Api.Services
                     .OrderBy(p => sites.IndexOf(p.TreName))
                     .Select(p => new FederatedHospitalAudit
                     {
+                        Signature = p.Phase == FederatedTaskPhase.Released ? p.ResultSignature : null,
+                        SignatureKid = p.Phase == FederatedTaskPhase.Released ? p.ResultSignatureKid : null,
+                        KeyFingerprint = KeyOf(p)?.Fingerprint,
+                        KeyRemovedAt = Utc(KeyOf(p)?.RemovedAt),
+                        KeyRemovalReason = KeyOf(p)?.RemovalReason,
                         Tre = p.TreName,
                         TaskId = p.TaskId,
                         Phases = Ordered(p.PhaseChanges)

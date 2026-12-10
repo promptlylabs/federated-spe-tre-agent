@@ -50,6 +50,17 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         /// <summary>The plaintext's SHA-256, the one the hospital's reviewer approved.</summary>
         public string ResultSha256 { get; set; } = string.Empty;
+
+        /// <summary>The hospital's signature on the release (ReleaseStatement) and the key it was made with.</summary>
+        public string? Signature { get; set; }
+
+        public string? SignatureKid { get; set; }
+
+        /// <summary>That key's public JWK, from the registry's history (it may have been removed since).</summary>
+        public string? KeyJwk { get; set; }
+
+        /// <summary>True when the key was removed as compromised: nothing it signed is trusted any more.</summary>
+        public bool KeyCompromised { get; set; }
     }
 
     /// <summary>What the aggregator read from one hospital's result, for Submission: the n and the hashes it can't read itself.</summary>
@@ -83,7 +94,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             FederatedTaskErrorCodes.CodeError,
             FederatedTaskErrorCodes.InvalidResult, FederatedTaskErrorCodes.ResultTooLarge, FederatedTaskErrorCodes.Timeout,
             FederatedTaskErrorCodes.OutOfMemory, FederatedTaskErrorCodes.RunFailed, FederatedTaskErrorCodes.InternalError,
-            FederatedTaskErrorCodes.SmallNumbers, FederatedTaskErrorCodes.ResultUnreadable
+            FederatedTaskErrorCodes.SmallNumbers, FederatedTaskErrorCodes.ResultUnreadable, FederatedTaskErrorCodes.InvalidSignature
         };
     }
 }

@@ -111,11 +111,14 @@ public class DoFederatedAggregationWorkTests
                 var tre = hospitals[Math.Min(i, hospitals.Length - 1)];
                 var acro = acros.RootElement[i];
                 var plain = Document(taskId, tre, value.Clone(), acro.ValueKind == JsonValueKind.Null ? null : acro.Clone());
-                return new FederatedEncryptedResult
+                var ciphertext = TestCipher.Encrypt(plain);
+                var result = new FederatedEncryptedResult
                 {
                     TaskId = taskId, Tre = tre, Operation = "run-analysis", Dataset = "cohort_2024",
-                    CiphertextBase64 = Convert.ToBase64String(TestCipher.Encrypt(plain)), ResultSha256 = Convert.ToHexStringLower(SHA256.HashData(plain))
+                    CiphertextBase64 = Convert.ToBase64String(ciphertext), ResultSha256 = Convert.ToHexStringLower(SHA256.HashData(plain))
                 };
+                Sign(result, HospitalKey, ResultSha(result));
+                return result;
             }).ToList()
         };
         _client.Jobs.Add(job);
@@ -123,6 +126,49 @@ public class DoFederatedAggregationWorkTests
     }
 
     private static string Id(FederatedAggregationJob job) => job.VersionId.ToString("D");
+
+    // Every hospital's key in these tests; the job carries it as the registry holds it (a public JWK).
+    private static readonly ECDsa HospitalKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+    private static string ResultSha(FederatedEncryptedResult r) => r.ResultSha256;
+
+    /// <summary>Signs the release as the hospital does (statement over the ciphertext's, the plaintext's and the dataset's hashes).</summary>
+    private static void Sign(FederatedEncryptedResult result, ECDsa key, string resultSha)
+    {
+        var claims = ReleaseStatement.Claims(result.TaskId.ToString(), result.Tre,
+            Convert.ToHexStringLower(SHA256.HashData(Convert.FromBase64String(result.CiphertextBase64))), resultSha, new string('d', 64), 0);
+        var q = HospitalKey.ExportParameters(false).Q;
+        result.Signature = ReleaseStatement.Sign(claims, key, result.Tre + ":1");
+        result.SignatureKid = result.Tre + ":1";
+        result.KeyJwk = new System.Text.Json.Nodes.JsonObject
+        {
+            ["kty"] = "EC", ["crv"] = "P-256", ["x"] = FederatedKeys.Base64Url(q.X!), ["y"] = FederatedKeys.Base64Url(q.Y!)
+        }.ToJsonString();
+    }
+
+    // A result is pooled only when its hospital's signature holds: by the hospital's key, not removed as compromised, over
+    // exactly what was decrypted. Otherwise the version fails and nothing runs.
+    [Theory]
+    [InlineData("compromised key")]
+    [InlineData("another key signed")]
+    [InlineData("another result signed")]
+    public async Task A_signature_that_does_not_hold_fails_the_version(string what)
+    {
+        var job = Job();
+        var second = job.Results[1];
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        switch (what)
+        {
+            case "compromised key": second.KeyCompromised = true; break;
+            case "another key signed": var jwk = second.KeyJwk; Sign(second, other, second.ResultSha256); second.KeyJwk = jwk; break;
+            default: Sign(second, HospitalKey, new string('0', 64)); break;
+        }
+
+        await Work().Execute();
+
+        Assert.Equal((FederatedAggregationPhases.Failed, FederatedTaskErrorCodes.InvalidSignature), Last());
+        Assert.Empty(_runner.Started);
+    }
 
     private void Exited(FederatedAggregationJob job, string? resultJson, bool oom = false, bool tooLarge = false, int minutes = 1)
     {

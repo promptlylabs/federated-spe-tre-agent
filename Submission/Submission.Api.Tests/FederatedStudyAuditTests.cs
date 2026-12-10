@@ -272,6 +272,29 @@ namespace Submission.Api.Tests
             Assert.IsType<FederatedStudyAuditView>(Assert.IsType<OkObjectResult>(await Studies().GetStudyAudit(version.VersionId.ToString())).Value).Trail;
 
         // One list in time order: the hospitals' phase changes and the audit entries, each with its actor. At the same
+        // Each released result shows the hospital's signature and the key it was made with, and what became of that key, so a
+        // reader can judge a result whose key was later removed as compromised.
+        [Fact]
+        public async Task GetStudyAudit_shows_each_results_signature_and_key()
+        {
+            var version = Seed(bReleased: true);
+            var a = version.Parts.Single(p => p.TreName == "tre-a");
+            (a.ResultSignature, a.ResultSignatureKid) = ("jws-a", "tre-a:1");
+            _db.FederatedKeys.Add(new FederatedKey
+            {
+                Owner = "tre-a", Number = 1, Kid = "tre-a:1", PublicJwk = "{}", Fingerprint = "SHA256:fp-a", AddedAt = At.AddDays(-1),
+                RemovedAt = At.AddDays(1), RemovalReason = FederatedKeys.Compromised
+            });
+            _db.SaveChanges();
+
+            var audit = Assert.IsType<FederatedStudyAuditView>(Assert.IsType<OkObjectResult>(await Studies().GetStudyAudit(version.VersionId.ToString())).Value);
+
+            var hospital = audit.Hospitals.Single(h => h.Tre == "tre-a");
+            Assert.Equal(("jws-a", "tre-a:1", "SHA256:fp-a", (DateTime?)At.AddDays(1), FederatedKeys.Compromised),
+                (hospital.Signature, hospital.SignatureKid, hospital.KeyFingerprint, hospital.KeyRemovedAt, hospital.KeyRemovalReason));
+            Assert.Null(audit.Hospitals.Single(h => h.Tre == "tre-b").SignatureKid);
+        }
+
         // instant an entry comes before a phase change, so the order is the same on every read.
         [Fact]
         public async Task GetStudyAudit_merges_the_entries_and_the_phase_changes_in_time_order()

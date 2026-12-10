@@ -218,6 +218,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                 metadata["result_bucket"] = ResultBucket ?? "";
                 metadata["result_key"] = ResultKey ?? "";
                 metadata["result_sha256"] = ResultSha256 ?? "";
+                if (ResultSignatureKid is not null)
+                {
+                    // The hospital's signature on its release and its key (docs/node-contract.md: verifying a result).
+                    metadata["signature"] = ResultSignature ?? "";
+                    metadata["signature_kid"] = ResultSignatureKid;
+                }
             }
             else if (Phase == FederatedTaskPhase.Failed || FederatedTaskPhases.IsRejection(Phase))
             {

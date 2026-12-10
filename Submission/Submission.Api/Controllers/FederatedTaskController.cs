@@ -738,7 +738,9 @@ namespace Submission.Api.Controllers
                 return StudyNotFound();
             }
 
-            var audit = FederatedStudyVersions.ToAudit(version);
+            var kids = version.Parts.Select(p => p.ResultSignatureKid).OfType<string>().ToList();
+            var keys = await _DbContext.FederatedKeys.AsNoTracking().Where(k => kids.Contains(k.Kid)).ToDictionaryAsync(k => k.Kid, cancellationToken);
+            var audit = FederatedStudyVersions.ToAudit(version, keys);
             var types = FederatedAudit.Types.Keys.ToList();
             var idText = version.VersionId.ToString("D");
             var entries = await _DbContext.AuditLogs

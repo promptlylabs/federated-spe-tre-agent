@@ -192,6 +192,35 @@ namespace Submission.Api.Tests
             Assert.Equal("[]", job.EvidenceJson);
         }
 
+        // The aggregator checks each signature with the key it was made with, from the registry's history: a key rotated after
+        // the release still holds (it was current at release); one removed as compromised marks the result untrusted.
+        [Theory]
+        [InlineData(null, false)]
+        [InlineData(FederatedKeys.Rotated, false)]
+        [InlineData(FederatedKeys.Compromised, true)]
+        public async Task GetPending_gives_each_result_its_signature_and_key(string? removedAs, bool untrusted)
+        {
+            var ready = Seed(FederatedStudyOutcome.ReadyForAggregation, "{\"n\":3}", "{\"n\":1}");
+            foreach (var part in ready.Parts)
+            {
+                (part.ResultSignature, part.ResultSignatureKid) = ("jws-" + part.TreName, part.TreName + ":1");
+                _db.FederatedKeys.Add(new FederatedKey
+                {
+                    Owner = part.TreName, Number = 1, Kid = part.TreName + ":1", PublicJwk = "{\"jwk\":\"" + part.TreName + "\"}", Fingerprint = "SHA256:x",
+                    AddedAt = Ready.AddDays(-1),
+                    RemovedAt = part.TreName == "tre-a" && removedAs != null ? Ready.AddMinutes(1) : null,
+                    RemovalReason = part.TreName == "tre-a" ? removedAs : null
+                });
+            }
+            _db.SaveChanges();
+
+            var job = Assert.Single(Jobs(await Controller().GetPendingAggregations()));
+
+            var a = job.Results.Single(r => r.Tre == "tre-a");
+            Assert.Equal(("jws-tre-a", "tre-a:1", "{\"jwk\":\"tre-a\"}", untrusted), (a.Signature, a.SignatureKid, a.KeyJwk, a.KeyCompromised));
+            Assert.False(job.Results.Single(r => r.Tre == "tre-b").KeyCompromised);
+        }
+
         [Theory]
         [InlineData("changed")]
         [InlineData("missing")]
