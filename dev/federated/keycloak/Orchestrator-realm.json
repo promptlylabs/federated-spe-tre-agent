@@ -1,5 +1,5 @@
 {
-  "realm": "Dare-Control",
+  "realm": "Orchestrator",
   "enabled": true,
   "sslRequired": "none",
   "eventsEnabled": true,
@@ -7,19 +7,19 @@
   "adminEventsDetailsEnabled": true,
   "roles": {
     "realm": [
-      { "name": "dare-control-admin" },
-      { "name": "dare-control-auditor" },
-      { "name": "dare-tre-admin" },
-      { "name": "dare-federated-aggregator" },
-      { "name": "dare-federated-submitter" }
+      { "name": "orchestrator-admin" },
+      { "name": "orchestrator-auditor" },
+      { "name": "tre-admin" },
+      { "name": "federated-aggregator" },
+      { "name": "federated-submitter" }
     ]
   },
   "clients": [
     {
-      "clientId": "Dare-Control-API",
+      "clientId": "Orchestrator-API",
       "enabled": true,
       "publicClient": false,
-      "secret": "dev-dare-control-api-secret",
+      "secret": "dev-orchestrator-api-secret",
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": true,
       "serviceAccountsEnabled": false,
@@ -29,7 +29,7 @@
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
           "config": {
-            "included.client.audience": "Dare-Control-API",
+            "included.client.audience": "Orchestrator-API",
             "access.token.claim": "true",
             "id.token.claim": "false"
           }
@@ -55,7 +55,7 @@
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
           "config": {
-            "included.client.audience": "Dare-Control-API",
+            "included.client.audience": "Orchestrator-API",
             "access.token.claim": "true",
             "id.token.claim": "false"
           }
@@ -82,7 +82,7 @@
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
           "config": {
-            "included.client.audience": "Dare-Control-API",
+            "included.client.audience": "Orchestrator-API",
             "access.token.claim": "true",
             "id.token.claim": "false"
           }
@@ -108,7 +108,7 @@
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
           "config": {
-            "included.client.audience": "Dare-Control-API",
+            "included.client.audience": "Orchestrator-API",
             "access.token.claim": "true",
             "id.token.claim": "false"
           }
@@ -134,7 +134,7 @@
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
           "config": {
-            "included.client.audience": "Dare-Control-API",
+            "included.client.audience": "Orchestrator-API",
             "access.token.claim": "true",
             "id.token.claim": "false"
           }
@@ -160,7 +160,7 @@
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
           "config": {
-            "included.client.audience": "Dare-Control-API",
+            "included.client.audience": "Orchestrator-API",
             "access.token.claim": "true",
             "id.token.claim": "false"
           }
@@ -186,7 +186,7 @@
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
           "config": {
-            "included.client.audience": "Dare-Control-API",
+            "included.client.audience": "Orchestrator-API",
             "access.token.claim": "true",
             "id.token.claim": "false"
           }
@@ -207,7 +207,7 @@
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
           "config": {
-            "included.client.audience": "Dare-Control-API",
+            "included.client.audience": "Orchestrator-API",
             "access.token.claim": "true",
             "id.token.claim": "false"
           }
@@ -228,7 +228,7 @@
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
           "config": {
-            "included.client.audience": "Dare-Control-API",
+            "included.client.audience": "Orchestrator-API",
             "access.token.claim": "true",
             "id.token.claim": "false"
           }
@@ -238,14 +238,14 @@
   ],
   "users": [
     {
-      "username": "control-admin",
+      "username": "orchestrator-admin",
       "enabled": true,
       "emailVerified": true,
-      "email": "control-admin@example.local",
+      "email": "orchestrator-admin@example.local",
       "firstName": "Control",
       "lastName": "Admin",
-      "credentials": [{ "type": "password", "value": "ControlAdmin1!", "temporary": false }],
-      "realmRoles": ["dare-control-admin"]
+      "credentials": [{ "type": "password", "value": "OrchestratorAdmin1!", "temporary": false }],
+      "realmRoles": ["orchestrator-admin"]
     },
     {
       "username": "keycloak-admin",
@@ -258,72 +258,72 @@
       "clientRoles": { "realm-management": ["manage-realm"] }
     },
     {
-      "username": "control-auditor",
+      "username": "orchestrator-auditor",
       "enabled": true,
       "emailVerified": true,
-      "email": "control-auditor@example.local",
+      "email": "orchestrator-auditor@example.local",
       "firstName": "Control",
       "lastName": "Auditor",
-      "credentials": [{ "type": "password", "value": "ControlAuditor1!", "temporary": false }],
-      "realmRoles": ["dare-control-auditor"]
+      "credentials": [{ "type": "password", "value": "OrchestratorAuditor1!", "temporary": false }],
+      "realmRoles": ["orchestrator-auditor"]
     },
     {
-      "username": "tre-agent-my-tre",
+      "username": "tre-admin-my-tre",
       "enabled": true,
       "emailVerified": true,
-      "email": "tre-agent-my-tre@example.local",
+      "email": "tre-admin-my-tre@example.local",
       "firstName": "Tre",
       "lastName": "Agent",
       "credentials": [{ "type": "password", "value": "TreAgent1!", "temporary": false }],
-      "realmRoles": ["dare-tre-admin"]
+      "realmRoles": ["tre-admin"]
     },
     {
       "username": "service-account-tre-my-tre",
       "enabled": true,
       "serviceAccountClientId": "tre-my-tre",
-      "realmRoles": ["dare-tre-admin"]
+      "realmRoles": ["tre-admin"]
     },
     {
       "username": "service-account-tre-other-tre",
       "enabled": true,
       "serviceAccountClientId": "tre-other-tre",
-      "realmRoles": ["dare-tre-admin"]
+      "realmRoles": ["tre-admin"]
     },
     {
       "username": "service-account-tre-hospital-a",
       "enabled": true,
       "serviceAccountClientId": "tre-hospital-a",
-      "realmRoles": ["dare-tre-admin"]
+      "realmRoles": ["tre-admin"]
     },
     {
       "username": "service-account-tre-hospital-b",
       "enabled": true,
       "serviceAccountClientId": "tre-hospital-b",
-      "realmRoles": ["dare-tre-admin"]
+      "realmRoles": ["tre-admin"]
     },
     {
       "username": "service-account-tre-hospital-c",
       "enabled": true,
       "serviceAccountClientId": "tre-hospital-c",
-      "realmRoles": ["dare-tre-admin"]
+      "realmRoles": ["tre-admin"]
     },
     {
       "username": "service-account-federated-aggregator",
       "enabled": true,
       "serviceAccountClientId": "federated-aggregator",
-      "realmRoles": ["dare-federated-aggregator"]
+      "realmRoles": ["federated-aggregator"]
     },
     {
       "username": "service-account-daams",
       "enabled": true,
       "serviceAccountClientId": "daams",
-      "realmRoles": ["dare-federated-submitter"]
+      "realmRoles": ["federated-submitter"]
     },
     {
       "username": "service-account-daams-b",
       "enabled": true,
       "serviceAccountClientId": "daams-b",
-      "realmRoles": ["dare-federated-submitter"]
+      "realmRoles": ["federated-submitter"]
     }
   ]
 }

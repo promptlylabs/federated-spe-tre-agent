@@ -20,7 +20,7 @@ What to claim, and what not: **a standard TES API for submitters, and the TES ta
 
 ## 2. Identity
 
-1. A node logs in to Keycloak (realm `Dare-Control`) with its own client, using the client-credentials grant. The client's service account has the role `dare-tre-admin`.
+1. A node logs in to Keycloak (realm `Orchestrator`) with its own client, using the client-credentials grant. The client's service account has the role `tre-admin`.
 2. The orchestrator knows the node by that client: each registered hospital (TRE) has one Keycloak client. The node's identity comes from its token, never from a request's content.
 3. The node logs in with its own key, not a client secret (RFC 7523, Keycloak "Signed JWT"). The key is an EC P-256 key pair. The node signs a client assertion (ES256, `iss` and `sub` the client ID, `aud` Keycloak's issuer for the realm, a new `jti`, valid at most 60 seconds) with its private key, and sends it as `client_assertion` with `client_assertion_type` `urn:ietf:params:oauth:client-assertion-type:jwt-bearer`. The assertion's header names the key (`kid`, for example `hospital-a:1`). The client has no secret.
 4. The private key must never leave the node. It must not be in a bucket, an image, a repository or a message. Where the node keeps it (a file, a secret store, an HSM) is the hospital's decision. Whoever holds it acts as the hospital.

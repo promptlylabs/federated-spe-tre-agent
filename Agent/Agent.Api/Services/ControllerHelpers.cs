@@ -36,7 +36,7 @@ namespace Agent.Api.Services
                 if (creds != null)
                 {
                     var token = await keycloakTokenHelper.GetTokenForUser(creds.UserName,
-                        encDecHelper.Decrypt(creds.PasswordEnc), "dare-tre-admin");
+                        encDecHelper.Decrypt(creds.PasswordEnc), "tre-admin");
                     result.Result = !string.IsNullOrWhiteSpace(token.token);
                 }
 

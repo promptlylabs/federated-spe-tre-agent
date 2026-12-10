@@ -53,7 +53,7 @@ namespace Data_Egress_API.Controllers
             _IKeyCloakService = keyCloakService;
         }
 
-        [Authorize(Roles = "data-egress-admin,dare-tre-admin")]
+        [Authorize(Roles = "data-egress-admin,tre-admin")]
         [HttpPost("AddNewDataEgress")]
         public async Task<ActionResult<BoolReturn>> AddNewDataEgress(EgressSubmission submission)
         {
@@ -123,7 +123,7 @@ namespace Data_Egress_API.Controllers
         /// The TRE Agent closes a federated request it can no longer accept a decision for (the task failed while the
         /// review was pending). Result is false when there is no such request or its decision already reached the TRE.
         /// </summary>
-        [Authorize(Roles = "data-egress-admin,dare-tre-admin")]
+        [Authorize(Roles = "data-egress-admin,tre-admin")]
         [HttpPost("WithdrawEgress")]
         public async Task<ActionResult<BoolReturn>> WithdrawEgress([FromBody] EgressWithdrawal withdrawal)
         {

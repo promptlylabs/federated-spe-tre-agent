@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 export default async function ApprovalPage(props: {
   params: Promise<{ projectId: string }>;
 }) {
-  await authcheck("dare-tre-admin");
+  await authcheck("tre-admin");
   const params = await props.params;
   //  fetch project
   const projectResult = await getProject(params?.projectId);

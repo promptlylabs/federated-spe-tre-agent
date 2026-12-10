@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Agent.Api.Controllers;
 
 [ApiController]
-[Authorize(Roles = "dare-tre-admin")]
+[Authorize(Roles = "tre-admin")]
 [Route("api/[controller]")]
 public class OnboardingController : Controller
 {

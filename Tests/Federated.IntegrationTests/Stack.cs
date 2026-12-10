@@ -195,15 +195,15 @@ public sealed class OtherTreAgent
     {
         this.http = http;
         settings = s;
-        token = new ClientTokenSource(http, s.Keycloak, "Dare-Control", "tre-other-tre", NodeKeys.OtherTre, NodeKeys.OtherTreKid);
+        token = new ClientTokenSource(http, s.Keycloak, "Orchestrator", "tre-other-tre", NodeKeys.OtherTre, NodeKeys.OtherTreKid);
     }
 
     /// <summary>A fresh token request as other-tre's client, with <paramref name="key"/> or with a client secret.</summary>
     public Task<HttpResponseMessage> LoginAsync(ECDsa key, string kid) =>
-        new ClientTokenSource(http, settings.Keycloak, "Dare-Control", "tre-other-tre", () => Copy(key), kid).RequestAsync();
+        new ClientTokenSource(http, settings.Keycloak, "Orchestrator", "tre-other-tre", () => Copy(key), kid).RequestAsync();
 
     public Task<HttpResponseMessage> LoginAsync(string secret) =>
-        new ClientTokenSource(http, settings.Keycloak, "Dare-Control", "tre-other-tre", secret).RequestAsync();
+        new ClientTokenSource(http, settings.Keycloak, "Orchestrator", "tre-other-tre", secret).RequestAsync();
 
     /// <summary>The status of other-tre's poll for its tasks (read only), with the token from its own key.</summary>
     public async Task<int> PollStatusAsync()
@@ -358,22 +358,22 @@ public sealed class SubmissionClient
 
     private readonly Uri keycloak;
 
-    /// <summary>As the orchestrator admin (control-admin).</summary>
+    /// <summary>As the orchestrator admin (orchestrator-admin).</summary>
     internal SubmissionClient(HttpClient http, StackSettings s)
     {
         this.http = http;
         keycloak = s.Keycloak;
         baseUri = s.Submission;
-        token = new TokenSource(http, s.Keycloak, "Dare-Control", "Dare-Control-API", "dev-dare-control-api-secret", "control-admin", "ControlAdmin1!").GetAsync;
+        token = new TokenSource(http, s.Keycloak, "Orchestrator", "Orchestrator-API", "dev-orchestrator-api-secret", "orchestrator-admin", "OrchestratorAdmin1!").GetAsync;
     }
 
-    /// <summary>As a submitter: a client of the Dare-Control realm with the submitter role (client credentials), as DAAMS logs in.</summary>
+    /// <summary>As a submitter: a client of the Orchestrator realm with the submitter role (client credentials), as DAAMS logs in.</summary>
     internal SubmissionClient(HttpClient http, StackSettings s, string client, string secret)
     {
         this.http = http;
         keycloak = s.Keycloak;
         baseUri = s.Submission;
-        token = new ClientTokenSource(http, s.Keycloak, "Dare-Control", client, secret).GetAsync;
+        token = new ClientTokenSource(http, s.Keycloak, "Orchestrator", client, secret).GetAsync;
     }
 
     /// <summary>
@@ -539,10 +539,10 @@ public sealed class SubmissionClient
         response.EnsureSuccessStatusCode();
     }
 
-    /// <summary>The status of a GET on the TES routes as another user of the Dare-Control realm (password grant).</summary>
+    /// <summary>The status of a GET on the TES routes as another user of the Orchestrator realm (password grant).</summary>
     public async Task<int> TesStatusAsAsync(string user, string password, string path)
     {
-        var other = new TokenSource(http, keycloak, "Dare-Control", "Dare-Control-API", "dev-dare-control-api-secret", user, password);
+        var other = new TokenSource(http, keycloak, "Orchestrator", "Orchestrator-API", "dev-orchestrator-api-secret", user, password);
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUri, path));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await other.GetAsync());
         using var response = await http.SendAsync(request);

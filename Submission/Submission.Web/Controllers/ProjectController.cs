@@ -32,7 +32,7 @@ namespace Submission.Web.Controllers
 
         private bool IsUserOnProject(SubmissionGetProjectModel proj)
         {
-            if (User.IsInRole("dare-control-admin"))
+            if (User.IsInRole("orchestrator-admin"))
             {
                 return true;
             }
@@ -50,7 +50,7 @@ namespace Submission.Web.Controllers
         
         private bool IsUserOnProjectDetails(Project.ProjectDetailsDto proj)
         {
-          if (User.IsInRole("dare-control-admin"))
+          if (User.IsInRole("orchestrator-admin"))
           {
             return true;
           }
@@ -145,7 +145,7 @@ namespace Submission.Web.Controllers
         }
 
         [HttpGet]
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public IActionResult AddUserMembership()
         {
             if (!ModelState.IsValid) // SonarQube security
@@ -180,7 +180,7 @@ namespace Submission.Web.Controllers
         }
 
         [HttpGet]
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public IActionResult AddTreMembership()
         {
             if (!ModelState.IsValid) // SonarQube security
@@ -215,7 +215,7 @@ namespace Submission.Web.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public async Task<IActionResult> AddUserMembership(ProjectUser model)
         {
             if (!ModelState.IsValid) // SonarQube security
@@ -230,7 +230,7 @@ namespace Submission.Web.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public async Task<IActionResult> AddTreMembership(ProjectTre model)
         {
             if (!ModelState.IsValid) // SonarQube security
@@ -248,7 +248,7 @@ namespace Submission.Web.Controllers
 
 
         [HttpGet]
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public IActionResult SaveProjectForm(int projectId)
         {
             if (!ModelState.IsValid) // SonarQube security
@@ -280,7 +280,7 @@ namespace Submission.Web.Controllers
 
 
         [HttpPost]
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public async Task<IActionResult> ProjectFormSubmission([FromBody] object arg, int id)
         {
             if (!ModelState.IsValid) // SonarQube security
@@ -311,7 +311,7 @@ namespace Submission.Web.Controllers
             return BadRequest();
         }
 
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public async Task<IActionResult> RemoveUserFromProject(int projectId, int userId)
         {
             if (!ModelState.IsValid) // SonarQube security
@@ -331,7 +331,7 @@ namespace Submission.Web.Controllers
         }
 
         [HttpGet]
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public async Task<IActionResult> RemoveTreFromProject(int projectId, int treId)
         {
             if (!ModelState.IsValid) // SonarQube security
@@ -351,7 +351,7 @@ namespace Submission.Web.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public async Task<IActionResult> AddUserList(string ProjectId, string ItemList)
         {
             string[] arr = ItemList.Split(',');
@@ -397,7 +397,7 @@ namespace Submission.Web.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public async Task<IActionResult> AddTreList(string ProjectId, string ItemList)
         {
             string[] arr = ItemList.Split(',');
@@ -418,7 +418,7 @@ namespace Submission.Web.Controllers
         }
 
         [HttpGet]
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public void IsUserOnProject(int projectId, int userId)
         {
             if (!ModelState.IsValid) // SonarQube security

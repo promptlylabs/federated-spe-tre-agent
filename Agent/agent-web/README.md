@@ -33,10 +33,10 @@ The descriptions of the environment variables and the guide to set them are as f
 ```bash
 BETTER_AUTH_SECRET= "your-generated-better-auth-secret"
 BETTER_AUTH_URL=http://localhost:3000
-KEYCLOAK_CLIENT_ID=Dare-TRE-UI
+KEYCLOAK_CLIENT_ID=TRE-UI
 KEYCLOAK_CLIENT_SECRET=2de114bc-3599-45f1-9b61-5090c6859dfe
 KEYCLOAK_URL=http://localhost:8085
-NEXT_PUBLIC_KEYCLOAK_REALM=Dare-TRE
+NEXT_PUBLIC_KEYCLOAK_REALM=TRE
 NEXT_PUBLIC_KEYCLOAK_URL=http://localhost:8085
 NEXT_PUBLIC_HELPDESK_URL=https://ukserp.atlassian.net/servicedesk/customer/portal/3
 AGENT_API_URL=http://localhost:8072
@@ -120,7 +120,7 @@ app/
 
 - `app/page.tsx`: The page.tsx file defines the main entry point for the application, rendering the homepage/dashboard of the TRE Admin UI.
 
- It performs an authentication check and renders the UI if the user is "dare-tre-admin", otherwise redirects to the sign-in page.
+ It performs an authentication check and renders the UI if the user is "tre-admin", otherwise redirects to the sign-in page.
 
 - `app/layout.tsx`: The layout.tsx file defines the root layout for the application, including common UI elements such as headers, footers, and navigation menus.
 

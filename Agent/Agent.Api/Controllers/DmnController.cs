@@ -13,7 +13,7 @@ namespace Agent.Api.Controllers
     /// </summary>
     [Route("api/[controller]")]
     [ApiController]
-    [Authorize(Roles = "dare-tre-admin")]
+    [Authorize(Roles = "tre-admin")]
     public class DmnController : ControllerBase
     {
         private readonly IDmnService _dmnService;

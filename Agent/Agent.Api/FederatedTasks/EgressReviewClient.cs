@@ -108,7 +108,7 @@ namespace Agent.Api.FederatedTasks
             var s = _keycloak.CurrentValue;
             var demoMode = KeycloakCommon.ResolveKeycloakDemoMode(s.KeycloakDemoMode, _config["KeycloakDemoMode"]);
             var helper = new KeycloakTokenHelper(s.BaseUrl, s.ClientId, s.ClientSecret, s.Proxy, s.ProxyAddresURL, demoMode, isServiceAccount: true);
-            var (token, error) = await helper.GetTokenForUser(s.ClientId, s.ClientSecret, "dare-tre-admin");
+            var (token, error) = await helper.GetTokenForUser(s.ClientId, s.ClientSecret, "tre-admin");
             if (string.IsNullOrEmpty(token))
                 throw new InvalidOperationException($"Could not get a token for the Egress service account: {error}");
             return token;

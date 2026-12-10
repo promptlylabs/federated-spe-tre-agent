@@ -6,7 +6,7 @@
   "roles": {
     "realm": [
       { "name": "data-egress-admin" },
-      { "name": "dare-tre-admin" }
+      { "name": "tre-admin" }
     ]
   },
   "clients": [
@@ -123,7 +123,7 @@
       "username": "service-account-tre-agent",
       "enabled": true,
       "serviceAccountClientId": "tre-agent",
-      "realmRoles": ["dare-tre-admin"]
+      "realmRoles": ["tre-admin"]
     }
   ]
 }

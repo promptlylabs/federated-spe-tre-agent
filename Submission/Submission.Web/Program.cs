@@ -94,25 +94,25 @@ builder.Services.AddAuthorization(options =>
             policyBuilder => policyBuilder.RequireAssertion(
                 context => context.User.HasClaim(claim =>
                     claim.Type == "groups"
-                    && claim.Value.Contains("dare-control-admin"))));
+                    && claim.Value.Contains("orchestrator-admin"))));
     options.AddPolicy(
                 "company",
                 policyBuilder => policyBuilder.RequireAssertion(
                     context => context.User.HasClaim(claim =>
                         claim.Type == "groups"
-                        && claim.Value.Contains("dare-control-company"))));
+                        && claim.Value.Contains("orchestrator-company"))));
     options.AddPolicy(
             "user",
             policyBuilder => policyBuilder.RequireAssertion(
                 context => context.User.HasClaim(claim =>
                     claim.Type == "groups"
-                    && claim.Value.Contains("dare-control-user"))));
+                    && claim.Value.Contains("orchestrator-user"))));
     options.AddPolicy(
           "admin",
           policyBuilder => policyBuilder.RequireAssertion(
               context => context.User.HasClaim(claim =>
                   claim.Type == "groups"
-                  && claim.Value.Contains("dare-tre-admin"))));
+                  && claim.Value.Contains("tre-admin"))));
 });
 
 

@@ -34,9 +34,9 @@ public class FederatedHaltTests
 
     private static ClaimsPrincipal Caller(params Claim[] claims) => new(new ClaimsIdentity(claims, "test", "preferred_username", ClaimTypes.Role));
     private static ClaimsPrincipal Daams(string sub = "sub-a") =>
-        Caller(new Claim("sub", sub), new Claim("preferred_username", "service-account-daams"), new Claim(ClaimTypes.Role, "dare-federated-submitter"));
+        Caller(new Claim("sub", sub), new Claim("preferred_username", "service-account-daams"), new Claim(ClaimTypes.Role, "federated-submitter"));
     private static ClaimsPrincipal Admin() =>
-        Caller(new Claim("sub", "admin-sub"), new Claim("preferred_username", "control-admin"), new Claim(ClaimTypes.Role, "dare-control-admin"));
+        Caller(new Claim("sub", "admin-sub"), new Claim("preferred_username", "orchestrator-admin"), new Claim(ClaimTypes.Role, "orchestrator-admin"));
 
     private FederatedTaskController Studies(ClaimsPrincipal user) =>
         new(_db, new FakeResultStore(), IntakeSettings.Default(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
@@ -67,7 +67,7 @@ public class FederatedHaltTests
     [Fact]
     public void The_halt_is_for_DAAMS_and_the_orchestrator_admin()
     {
-        Assert.Equal("dare-control-admin,dare-federated-submitter",
+        Assert.Equal("orchestrator-admin,federated-submitter",
             typeof(FederatedTaskController).GetMethod(nameof(FederatedTaskController.Halt))!.GetCustomAttribute<AuthorizeAttribute>()!.Roles);
     }
 

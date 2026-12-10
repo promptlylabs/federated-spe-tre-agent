@@ -10,11 +10,11 @@ namespace Submission.Api.Services
     /// </summary>
     public static class FederatedCallers
     {
-        public const string AdminRole = "dare-control-admin";
-        public const string SubmitterRole = "dare-federated-submitter";
+        public const string AdminRole = "orchestrator-admin";
+        public const string SubmitterRole = "federated-submitter";
 
         /// <summary>Reads every study's trail and views, never a result file, and changes nothing.</summary>
-        public const string AuditorRole = "dare-control-auditor";
+        public const string AuditorRole = "orchestrator-auditor";
 
         /// <summary>The admin or the auditor: every study is visible. Only <see cref="IsAdmin"/> decides who acts as the orchestrator.</summary>
         public static bool SeesEveryStudy(ClaimsPrincipal user) => IsAdmin(user) || user.IsInRole(AuditorRole);

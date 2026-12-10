@@ -44,7 +44,7 @@ namespace Submission.Api.Controllers
 
         }     
 
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost("SaveTre")]
         public async Task<IActionResult> SaveTre([FromBody] FormData data)
         {
@@ -316,7 +316,7 @@ namespace Submission.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet("DownloadConfig/{treId}")]
         public async Task<IActionResult> DownloadConfig(int treId)
         {
@@ -378,7 +378,7 @@ namespace Submission.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet("IsUserAssignedTRE")]
         public async Task<BoolReturn> IsUserAssignedTRE()
         {

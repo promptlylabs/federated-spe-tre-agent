@@ -21,7 +21,7 @@ namespace Submission.Api.Controllers
     [Route("api/[controller]")]
     public class FederatedAggregationController : ControllerBase
     {
-        private const string AggregatorRole = "dare-federated-aggregator";
+        private const string AggregatorRole = "federated-aggregator";
         private const int MaxSaveAttempts = 3;
 
         /// <summary>Fixed text per failure code; the aggregator's own text is never taken.</summary>
@@ -383,7 +383,7 @@ namespace Submission.Api.Controllers
         /// internal_error) back to ready for aggregation. A failure of the researcher's code can't be retried: the same
         /// code on the same results and limits would fail again.
         /// </summary>
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost]
         [Route("RetryAggregation")]
         [SwaggerResponse(statusCode: 200, type: typeof(FederatedStudyVersionView), description: "")]

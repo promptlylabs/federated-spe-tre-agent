@@ -21,15 +21,15 @@ Artificial e Robótica).
 
 ## 2. Roles and what they allow
 
-### Application roles (Keycloak realm `Dare-Control`)
+### Application roles (Keycloak realm `Orchestrator`)
 
 | Role | Held by | Can | Can't |
 |---|---|---|---|
-| `dare-control-admin` | Named SPMS operators | Submit and cancel studies, retry an aggregation, read every study, its trail and every result (each hospital's and pooled), manage TREs and users, register and remove the hospitals' and the aggregator's public keys | Change a hospital's phase or report for it; sign a release as a hospital (it holds no hospital's private key) |
-| `dare-control-auditor` | Named SPMS auditors, not operators | Read every study's audit trail (`GetStudyAudit`, with each release's signature and key), the key registry with its history (`FederatedKeys/List`), and views (`GetStudy`, `GetStudyVersion`, `GetTask`, TES `GET /v1/tasks`); the views include the researcher's code and where each result is stored (bucket and key), and results only as their SHA-256 | Read a result file (`GetStudyResult`, `GetTaskResult`), submit, cancel, halt, retry, manage TREs or users. A token that is also a submitter still acts only on its own studies |
-| `dare-federated-submitter` | DAAMS's client (a service account) | Submit studies through TES, follow, cancel and halt its own studies, read their pooled results | See another submitter's studies, read a hospital's result |
-| `dare-federated-aggregator` | The aggregator (a service account) | Fetch the versions ready to pool with the released results, report the pooled result | Anything else |
-| `dare-tre-admin` | Each hospital's Agent (one service account per hospital) | Fetch its own parts, report their progress, result and clean-up | See another hospital's parts, read a study |
+| `orchestrator-admin` | Named SPMS operators | Submit and cancel studies, retry an aggregation, read every study, its trail and every result (each hospital's and pooled), manage TREs and users, register and remove the hospitals' and the aggregator's public keys | Change a hospital's phase or report for it; sign a release as a hospital (it holds no hospital's private key) |
+| `orchestrator-auditor` | Named SPMS auditors, not operators | Read every study's audit trail (`GetStudyAudit`, with each release's signature and key), the key registry with its history (`FederatedKeys/List`), and views (`GetStudy`, `GetStudyVersion`, `GetTask`, TES `GET /v1/tasks`); the views include the researcher's code and where each result is stored (bucket and key), and results only as their SHA-256 | Read a result file (`GetStudyResult`, `GetTaskResult`), submit, cancel, halt, retry, manage TREs or users. A token that is also a submitter still acts only on its own studies |
+| `federated-submitter` | DAAMS's client (a service account) | Submit studies through TES, follow, cancel and halt its own studies, read their pooled results | See another submitter's studies, read a hospital's result |
+| `federated-aggregator` | The aggregator (a service account) | Fetch the versions ready to pool with the released results, report the pooled result | Anything else |
+| `tre-admin` | Each hospital's Agent (one service account per hospital) | Fetch its own parts, report their progress, result and clean-up | See another hospital's parts, read a study |
 
 The study's audit trail (`docs/federated-tasks.md`, "Audit trail") records, with their actor: submission, cancels and
 halts, each hospital's phases and clean-up, the orchestrator's decisions, the pooling and each read of a result file
@@ -44,7 +44,7 @@ These give more than any application role. Hold each only for the operators who 
 | Access | What it allows beyond the application | What must log it |
 |---|---|---|
 | The host or cluster running Submission and the aggregator | Everything below; read or change any data; run code as the aggregator | Host or cluster access logs (logins, `exec`, configuration changes) |
-| Postgres (`DARE-Control` database) | Change any row: phases, stored hashes, the audit trail itself | Postgres connection and statement logs for anyone but Submission's own account |
+| Postgres (`Orchestrator` database) | Change any row: phases, stored hashes, the audit trail itself | Postgres connection and statement logs for anyone but Submission's own account |
 | The result bucket (`federated-results`) | Read every pooled result (each hospital's is encrypted to the aggregator's key); replace a file (the next read then fails its hash check) | The bucket's access log |
 | The Keycloak admin console | Grant any role, create clients and secrets, change a hospital's client to accept another key, so any access above; it can't make a release that verifies against the hospital's published fingerprint | Keycloak admin events (on in the dev realm: `adminEventsEnabled`, `adminEventsDetailsEnabled`) |
 | Vault (the task-signing key) | Sign a task that every hospital's Agent accepts | Vault's audit device |
@@ -63,8 +63,8 @@ Each hospital signs its releases with its own key (`docs/federated-tasks.md`, "N
 
 Known limits:
 
-- Any `dare-control-admin` can read every study's results. Keep the role to the few operators who need it, and give
-  auditors `dare-control-auditor` instead.
+- Any `orchestrator-admin` can read every study's results. Keep the role to the few operators who need it, and give
+  auditors `orchestrator-auditor` instead.
 
 ## 3. Granting and removing access
 
@@ -86,7 +86,7 @@ Through SPMS's own identity and access process:
 | Log | Records | Where |
 |---|---|---|
 | The audit trail | Every study's events with their actor: submission, each hospital's phases and clean-up, the orchestrator's decisions, the pooling, each read of a result, cancels and halts | `GetStudyAudit`; `AuditLogs` and the phase changes in Postgres |
-| Keycloak events | Logins, failed logins and each token issued, including service accounts' (events), and every change to roles, users and clients (admin events). Not each API call a token is used for | Keycloak, realm `Dare-Control` |
+| Keycloak events | Logins, failed logins and each token issued, including service accounts' (events), and every change to roles, users and clients (admin events). Not each API call a token is used for | Keycloak, realm `Orchestrator` |
 | Vault's audit device | Every request to Vault, including each signature | Vault |
 | Postgres | Connections and statements by anyone but Submission | Postgres logs |
 | The result bucket | Every read and write | The bucket's access log |
@@ -102,7 +102,7 @@ Requirements:
 
 ## 5. How SPMS audits the orchestrator
 
-As `dare-control-auditor`:
+As `orchestrator-auditor`:
 
 1. List the studies: `GET /v1/tasks?view=BASIC` (every version, in any state, newest first; 256 per page, follow
    `next_page_token`; filter by `tag_key=fed.study_id` or `fed.permit_id`). The default view, `MINIMAL`, has only each
@@ -137,10 +137,36 @@ As `dare-control-auditor`:
 
 - Where the orchestrator runs. Assumed: SPMS's Data Lake infrastructure (OpenShift) and its Vault, which task signing
   already uses.
-- Who holds `dare-control-admin` and `dare-control-auditor`, and who grants them.
+- Who holds `orchestrator-admin` and `orchestrator-auditor`, and who grants them.
 - Who reviews the logs.
 - Where the logs are shipped so that operators can't change them, and Keycloak's event retention there.
 - How often access and logs are reviewed.
+
+## 7. Moving from the DARE names
+
+Before ANZE-6296 the realms, clients, roles and databases carried names from the DARE codebase this repo was forked
+from. A deployment set up with them moves to the current names without losing any access: Keycloak renames a realm,
+a client and a role in place, and keeps every assignment.
+
+| Kind | Old | New |
+|---|---|---|
+| Realms | `Dare-Control`, `Dare-TRE` | `Orchestrator`, `TRE` |
+| Clients | `Dare-Control-API`, `Dare-Control-UI`, `Dare-Control-Minio`, `Dare-TRE-API`, `Dare-TRE-UI`, `Dare-TRE-Minio` | `Orchestrator-API`, `Orchestrator-UI`, `Orchestrator-Minio`, `TRE-API`, `TRE-UI`, `TRE-Minio` |
+| Roles | `dare-control-admin`, `dare-control-auditor`, `dare-federated-submitter`, `dare-federated-aggregator`, `dare-tre-admin` | `orchestrator-admin`, `orchestrator-auditor`, `federated-submitter`, `federated-aggregator`, `tre-admin` |
+| Databases | `DARE-Control`, `DARE-Aggregator`, `DARE-TRE` (one per hospital Agent) | `Orchestrator`, `Aggregator`, `TRE` |
+
+Steps, with every service stopped except Keycloak and Postgres:
+
+1. In Keycloak's admin console, rename each realm (Realm settings, Name), then in each realm each client (Client ID)
+   and each realm role (Realm roles, Role name). Users and service accounts keep their roles under the new names.
+   The Egress realm's `dare-tre-admin` is renamed the same way.
+2. In Postgres, rename each database: `ALTER DATABASE "DARE-Control" RENAME TO "Orchestrator";` and the same for
+   the others.
+3. Change every service's settings to the new realm, client and database names (the realm is part of each Keycloak
+   address, for example `.../realms/Orchestrator`). The hospitals' JWKS addresses don't change.
+4. Start the services, and check that no realm, client or user still has a role starting with `dare-`.
+5. Tell DAAMS the new token address, `<keycloak>/realms/Orchestrator/protocol/openid-connect/token`. Its client and
+   secret are unchanged. Tokens issued before the rename stop working.
 
 ## Related
 

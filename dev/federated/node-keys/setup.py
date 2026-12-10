@@ -1,7 +1,7 @@
 """Dev only: gives each node (the hospitals' Agents and the aggregator) its own P-256 key and registers the public key.
 
 Each private key is a PEM file in the node's own volume (made once and kept). The public key goes to Submission's key
-registry (POST /api/FederatedKeys/Register) as the dev operator control-admin, with its RFC 7638 fingerprint. Keycloak
+registry (POST /api/FederatedKeys/Register) as the dev operator orchestrator-admin, with its RFC 7638 fingerprint. Keycloak
 reads the registry as each node's JWKS, so the node logs in with its key and has no client secret. Each node's settings
 name its key "<owner>:1": the first key registered for it.
 """
@@ -18,7 +18,7 @@ import urllib.request
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-TOKEN_URL = "http://keycloak:8080/realms/Dare-Control/protocol/openid-connect/token"
+TOKEN_URL = "http://keycloak:8080/realms/Orchestrator/protocol/openid-connect/token"
 REGISTRY = "http://submission-api:8080/api/FederatedKeys"
 # other-tre has no Agent: the integration tests act as it, so its key goes to ./.keys (git-ignored) on the host.
 NODES = {
@@ -56,8 +56,8 @@ def public_jwk(key: ec.EllipticCurvePrivateKey) -> tuple[dict, str]:
 
 def admin_token() -> str:
     form = urllib.parse.urlencode({
-        "grant_type": "password", "client_id": "Dare-Control-API", "client_secret": "dev-dare-control-api-secret",
-        "username": "control-admin", "password": "ControlAdmin1!",
+        "grant_type": "password", "client_id": "Orchestrator-API", "client_secret": "dev-orchestrator-api-secret",
+        "username": "orchestrator-admin", "password": "OrchestratorAdmin1!",
     }).encode()
     with urllib.request.urlopen(TOKEN_URL, form, timeout=10) as r:
         return json.load(r)["access_token"]

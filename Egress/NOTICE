@@ -1,7 +1,7 @@
 Egress (Data Egress API and Data Egress UI)
 
-This directory contains source code forked from DARE-Control
-(https://github.com/SwanseaUniversityMedical/DARE-Control), copyright
+This directory contains source code forked from Orchestrator
+(https://github.com/SwanseaUniversityMedical/Orchestrator), copyright
 Swansea University Medical School and contributors, licensed under the
 Apache License, Version 2.0 (see ../LICENSE).
 
