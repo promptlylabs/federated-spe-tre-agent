@@ -6,8 +6,8 @@ Egress API (`Data-Egress-API`) and a Data Egress UI (`Data-Egress-UI`). Both use
 the repository's shared library, `Shared/FiveSafesTes.Core`.
 
 This code is forked from Swansea University's
-[Orchestrator](https://github.com/SwanseaUniversityMedical/Orchestrator), which
-is licensed under Apache 2.0 (see `NOTICE` and the repository `LICENSE`). It was
+[DARE-Control](https://github.com/SwanseaUniversityMedical/DARE-Control), which
+is licensed under Apache 2.0 (see `NOTICE` and the repository's `licenses/Apache-2.0.txt`). It was
 copied from `src/BL`, `src/Data-Egress-API` and `src/Data-Egress-UI` at upstream
 commit `573be5fc6295bd91417e69b8ddaaeb594a259be2`. This repository adds a review
 step for federated task results, so that the hospital approves each result
