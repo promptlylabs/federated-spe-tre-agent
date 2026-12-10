@@ -69,11 +69,18 @@ public class AggregationTests
         Assert.Equal(ended.PooledResultSha256, audit["result_sha256"]!.GetValue<string>());
         Assert.NotNull(audit["aggregation_started_at"]?.GetValue<string>());
         // Written by the real stack: the submitter and the aggregator's service account, from their tokens.
-        // my-tre's clean-up report is in it too, whenever it arrives; checked below.
-        var log = audit["audit_log"]!.AsArray().Where(e => e!["type"]!.GetValue<string>() != "cleanup_reported").ToList();
+        // my-tre's clean-up report, the orchestrator's decision, the aggregation's start and the reads above are in it too;
+        // checked below.
+        var log = audit["audit_log"]!.AsArray()
+            .Where(e => e!["type"]!.GetValue<string>() is not ("cleanup_reported" or "outcome_decided" or "aggregation_started" or "result_read" or "hospital_result_read"))
+            .ToList();
         Assert.Equal(new[] { ("study_submitted", "control-admin"), ("pooled_result_stored", "service-account-federated-aggregator") },
             log.Select(e => (e!["type"]!.GetValue<string>(), e["user"]!.GetValue<string>())));
         Assert.Contains(ended.PooledResultSha256!, log[1]!["details"]!.GetValue<string>());
+        var read = Assert.Single(audit["trail"]!.AsArray(), i => i!["type"]!.GetValue<string>() == "result_read")!;
+        Assert.Equal(("user", "control-admin"), (read["actor"]!["kind"]!.GetValue<string>(), read["actor"]!["name"]!.GetValue<string>()));
+        Assert.Contains(ended.PooledResultSha256!, read["details"]!.GetValue<string>());
+        Assert.Equal("aggregator", audit["trail"]!.AsArray().Single(i => i!["type"]!.GetValue<string>() == "pooled_result_stored")!["actor"]!["kind"]!.GetValue<string>());
         var hospitals = audit["hospitals"]!.AsArray();
         Assert.Equal(new[] { StackSettings.Tre, StackSettings.OtherTre }, hospitals.Select(h => h!["tre"]!.GetValue<string>()));
         Assert.All(hospitals, h =>

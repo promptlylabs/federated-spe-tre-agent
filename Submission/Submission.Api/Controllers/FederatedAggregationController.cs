@@ -71,6 +71,8 @@ namespace Submission.Api.Controllers
                 // Its data permit ended before the sweep stopped it: stopped here, never handed out.
                 if (FederatedStudyOutcomes.EndAtPermitEnd(version, DateTime.UtcNow))
                 {
+                    // Submission decides it; the aggregator's poll only brings it about.
+                    var ended = FederatedAudit.OutcomeDecided(_db, version, FederatedActor.Orchestrator);
                     try
                     {
                         await _db.SaveChangesAsync(cancellationToken);
@@ -78,6 +80,7 @@ namespace Submission.Api.Controllers
                     catch (DbUpdateConcurrencyException)
                     {
                         _db.Entry(version).State = EntityState.Detached;
+                        _db.Entry(ended).State = EntityState.Detached;
                     }
 
                     continue;
@@ -99,6 +102,7 @@ namespace Submission.Api.Controllers
                 {
                     FederatedStudyOutcomes.Fail(version, DateTime.UtcNow, FederatedTaskErrorCodes.InternalError,
                         "a released hospital result could not be read back; an admin can retry");
+                    var failedEntry = FederatedAudit.OutcomeDecided(_db, version, FederatedActor.Orchestrator);
                     try
                     {
                         await _db.SaveChangesAsync(cancellationToken);
@@ -108,6 +112,7 @@ namespace Submission.Api.Controllers
                     catch (DbUpdateConcurrencyException)
                     {
                         _db.Entry(version).State = EntityState.Detached;
+                        _db.Entry(failedEntry).State = EntityState.Detached;
                     }
 
                     continue;
@@ -251,6 +256,7 @@ namespace Submission.Api.Controllers
                 // The data permit ended after the version was handed out: stopped, and nothing reported is kept.
                 if (FederatedStudyOutcomes.EndAtPermitEnd(version, now))
                 {
+                    FederatedAudit.OutcomeDecided(_db, version, FederatedActor.Orchestrator);
                     try
                     {
                         await _db.SaveChangesAsync(cancellationToken);
@@ -267,7 +273,12 @@ namespace Submission.Api.Controllers
 
                 // Also for a final report with no running before it (lost, or an earlier run collected after a retry), so
                 // the audit trail always has a start.
-                version.AggregationStartedAt ??= now;
+                if (version.AggregationStartedAt == null)
+                {
+                    version.AggregationStartedAt = now;
+                    FederatedAudit.Add(_db, FiveSafesTes.Core.Models.LogType.FederatedAggregationStarted, Aggregator(), User, HttpContext,
+                        new { versionId = version.VersionId, studyId = version.StudyId, version = version.Version });
+                }
                 switch (phase)
                 {
                     case FederatedAggregationPhases.Running:
@@ -277,6 +288,7 @@ namespace Submission.Api.Controllers
                         FederatedStudyOutcomes.Fail(version, now, form.ErrorCode!,
                             FailureMessages[form.ErrorCode!] + (form.ErrorLine is { } failedLine ? $" (analysis.py line {failedLine})" : ""),
                             form.ErrorLine);
+                        FederatedAudit.OutcomeDecided(_db, version, Aggregator(), User, HttpContext);
                         break;
                     default:
                         var released = version.Parts.Count(p => p.Phase == FederatedTaskPhase.Released);
@@ -299,7 +311,7 @@ namespace Submission.Api.Controllers
                         }
 
                         FederatedStudyOutcomes.Aggregate(version, now, _store.Bucket, key, sha);
-                        FederatedAudit.Add(_db, FiveSafesTes.Core.Models.LogType.FederatedPooledResultStored, User, HttpContext,
+                        FederatedAudit.Add(_db, FiveSafesTes.Core.Models.LogType.FederatedPooledResultStored, Aggregator(), User, HttpContext,
                             new { versionId = version.VersionId, studyId = version.StudyId, version = version.Version, pooledResultSha256 = sha });
                         break;
                 }
@@ -322,6 +334,8 @@ namespace Submission.Api.Controllers
 
             return Error(StatusCodes.Status409Conflict, FederatedTaskErrorCodes.TaskBusy, "the study version is being updated, try again");
         }
+
+        private FederatedActor Aggregator() => FederatedActor.Aggregator(User.FindFirst("preferred_username")?.Value ?? "aggregator");
 
         /// <summary>The report that already decided the version, sent again (its response was lost).</summary>
         private static bool IsRepeat(FederatedStudyVersion version, string phase, string? errorCode, byte[]? bytes) => phase switch

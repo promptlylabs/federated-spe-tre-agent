@@ -93,7 +93,8 @@ namespace Submission.Api.Controllers
                 if (isUpdate)
                 {
                     // Saved with the rename; redone if an Agent report races the sweep.
-                    var failedTasks = await FederatedTaskRenames.SaveWithSweepAsync(_DbContext, tre.Id, tre.Name);
+                    var failedTasks = await FederatedTaskRenames.SaveWithSweepAsync(_DbContext, tre.Id, tre.Name,
+                        FiveSafesTes.Core.Models.FederatedTasks.FederatedActor.User(User.FindFirst("preferred_username")?.Value ?? "unknown"));
                     if (failedTasks > 0)
                     {
                         Log.Information("{Function} Failed {Count} unfinished federated task(s) enqueued under an old name of TRE {TreName}",

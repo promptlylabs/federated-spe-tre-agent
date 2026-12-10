@@ -40,18 +40,24 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// followed), pooled result stored. A retried aggregation stays visible here after the version's fields move on.
         /// </summary>
         [JsonProperty("audit_log")] public List<FederatedAuditLogEntry> Log { get; set; } = [];
+
+        /// <summary>Everything that happened to the version, in time order: the audit entries and every hospital's phase changes.</summary>
+        [JsonProperty("trail")] public List<FederatedTrailItem> Trail { get; set; } = [];
     }
 
     [JsonObject(IsReference = false)]
     public sealed class FederatedAuditLogEntry
     {
-        /// <summary>study_submitted, study_canceled, aggregation_retried or pooled_result_stored.</summary>
+        /// <summary>The entry type: one of the wire names in FederatedAudit.Types (study_submitted, outcome_decided, result_read…).</summary>
         [JsonProperty("type")] public string Type { get; set; } = "";
         [JsonProperty("user")] public string? User { get; set; }
         [JsonProperty("at")] public DateTime At { get; set; }
 
         /// <summary>The entry's JSON details (version, study, and the pooled hash or the failure a retry followed).</summary>
         [JsonProperty("details")] public string? Details { get; set; }
+
+        /// <summary>Who did it: a user, a hospital, the orchestrator or the aggregator.</summary>
+        [JsonProperty("actor")] public FederatedActor? Actor { get; set; }
     }
 
     [JsonObject(IsReference = false)]
@@ -71,10 +77,33 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
     }
 
     [JsonObject(IsReference = false)]
+    /// <summary>
+    /// One item of a version's trail: an audit entry (its type and details) or a hospital's phase change
+    /// (<c>phase_changed</c>, with the hospital, the task, the phase and its error), with when and who.
+    /// </summary>
+    public sealed class FederatedTrailItem
+    {
+        [JsonProperty("at")] public DateTime At { get; set; }
+        [JsonProperty("type")] public string Type { get; set; } = "";
+        [JsonProperty("actor")] public FederatedActor Actor { get; set; } = FederatedActor.Orchestrator;
+        [JsonProperty("details", NullValueHandling = NullValueHandling.Ignore)] public string? Details { get; set; }
+        [JsonProperty("tre", NullValueHandling = NullValueHandling.Ignore)] public string? Tre { get; set; }
+        [JsonProperty("task_id", NullValueHandling = NullValueHandling.Ignore)] public Guid? TaskId { get; set; }
+        [JsonProperty("phase", NullValueHandling = NullValueHandling.Ignore)] public string? Phase { get; set; }
+        [JsonProperty("error_code", NullValueHandling = NullValueHandling.Ignore)] public string? ErrorCode { get; set; }
+        [JsonProperty("error_message", NullValueHandling = NullValueHandling.Ignore)] public string? ErrorMessage { get; set; }
+    }
+
     public sealed class FederatedPhaseAudit
     {
         [JsonProperty("phase")] public string Phase { get; set; } = "";
         [JsonProperty("at")] public DateTime At { get; set; }
         [JsonProperty("error_code", NullValueHandling = NullValueHandling.Ignore)] public string? ErrorCode { get; set; }
+
+        /// <summary>The reason: the reviewer's for a rejection at output approval, otherwise the Agent's or Submission's message.</summary>
+        [JsonProperty("error_message", NullValueHandling = NullValueHandling.Ignore)] public string? ErrorMessage { get; set; }
+
+        /// <summary>Who made the change: the hospital for what it reports, a user or the orchestrator for a cancel or a rename.</summary>
+        [JsonProperty("actor")] public FederatedActor? Actor { get; set; }
     }
 }

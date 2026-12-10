@@ -263,7 +263,7 @@ namespace Submission.Api.Controllers
                 var n = validation.AnalysisDocument!.Result.N;
                 apply = t =>
                 {
-                    t.MoveTo(FederatedTaskPhase.Released, DateTime.UtcNow);
+                    t.MoveTo(FederatedTaskPhase.Released, DateTime.UtcNow, FederatedActor.Hospital(t.TreName));
                     t.ResultN = n;
                     t.ResultBucket = bucket;
                     t.ResultKey = key;
@@ -286,14 +286,14 @@ namespace Submission.Api.Controllers
                 apply = rejectedPhase is { } rejected
                     ? t =>
                     {
-                        t.Reject(rejected, DateTime.UtcNow, errorCode, form.ErrorMessage!);
+                        t.Reject(rejected, DateTime.UtcNow, errorCode, form.ErrorMessage!, FederatedActor.Hospital(t.TreName));
                         t.DatasetSha256 = form.DatasetSha256;
                         t.ScanRulesVersion = form.ScanRulesVersion;
                         t.ScanRulesSha256 = form.ScanRulesSha256;
                     }
                     : t =>
                     {
-                        t.Fail(DateTime.UtcNow, state.Value, errorCode, form.ErrorMessage);
+                        t.Fail(DateTime.UtcNow, state.Value, errorCode, form.ErrorMessage, FederatedActor.Hospital(t.TreName));
                         t.DatasetSha256 = form.DatasetSha256;
                         t.ScanRulesVersion = form.ScanRulesVersion;
                         t.ScanRulesSha256 = form.ScanRulesSha256;
@@ -401,7 +401,7 @@ namespace Submission.Api.Controllers
             var items = report.Items!.Select(i => i!).ToList();
             task.CleanupJson = JsonConvert.SerializeObject(items);
             task.CleanupReportedAt = DateTime.UtcNow;
-            FederatedAudit.Add(_DbContext, FiveSafesTes.Core.Models.LogType.FederatedCleanupReported, User, HttpContext,
+            FederatedAudit.Add(_DbContext, FiveSafesTes.Core.Models.LogType.FederatedCleanupReported, FederatedActor.Hospital(task.TreName), User, HttpContext,
                 new { versionId = task.StudyVersion?.VersionId, tre = task.TreName, taskId = task.TaskId, items });
             await _DbContext.SaveChangesAsync(cancellationToken);
             Log.Information("Federated task {TaskId}: clean-up reported by TRE {Tre}: {Items}", task.TaskId, task.TreName,
@@ -487,7 +487,7 @@ namespace Submission.Api.Controllers
                     }
                 }
 
-                task.MoveTo(phase, DateTime.UtcNow);
+                task.MoveTo(phase, DateTime.UtcNow, FederatedActor.Hospital(task.TreName));
                 try
                 {
                     await _DbContext.SaveChangesAsync(cancellationToken);
@@ -685,6 +685,13 @@ namespace Submission.Api.Controllers
                 return Error(StatusCodes.Status500InternalServerError, FederatedTaskErrorCodes.InternalError, "the stored pooled result does not match its hash");
             }
 
+            if (await RecordReadAsync(FiveSafesTes.Core.Models.LogType.FederatedResultRead,
+                    new { versionId = version.VersionId, studyId = version.StudyId, version = version.Version, sha256 = version.PooledResultSha256 },
+                    cancellationToken) is { } notRecorded)
+            {
+                return notRecorded;
+            }
+
             Response.Headers["X-Content-Type-Options"] = "nosniff";
             return File(bytes, "application/json", $"{versionId}.json");
         }
@@ -724,8 +731,10 @@ namespace Submission.Api.Controllers
                 Type = FederatedAudit.Types[x.LogType],
                 User = x.LoggedInUserName,
                 At = DateTime.SpecifyKind(x.Date, DateTimeKind.Utc),
-                Details = x.HistoricFormData
+                Details = x.HistoricFormData,
+                Actor = FederatedAudit.ActorOf(x)
             }).ToList();
+            audit.Trail = FederatedStudyVersions.Trail(version, entries);
             return Ok(audit);
         }
 
@@ -774,6 +783,7 @@ namespace Submission.Api.Controllers
 
             var task = await _DbContext.FederatedTasks
                 .AsNoTracking()
+                .Include(x => x.StudyVersion)
                 .FirstOrDefaultAsync(x => x.TaskId == taskId, cancellationToken);
             if (task == null)
             {
@@ -811,8 +821,36 @@ namespace Submission.Api.Controllers
                     "stored result failed its integrity check");
             }
 
+            if (await RecordReadAsync(FiveSafesTes.Core.Models.LogType.FederatedHospitalResultRead,
+                    new { versionId = task.StudyVersion?.VersionId, tre = task.TreName, taskId = task.TaskId, sha256 = task.ResultSha256 },
+                    cancellationToken) is { } notRecorded)
+            {
+                return notRecorded;
+            }
+
             Response.Headers["X-Content-Type-Options"] = "nosniff";
             return File(bytes, "application/json", $"{task.TaskId}.json");
+        }
+
+        /// <summary>
+        /// Records a read of a result before it is served: null when saved, otherwise 503 storage_unavailable, and nothing
+        /// is served (no read without its entry).
+        /// </summary>
+        private async Task<ObjectResult?> RecordReadAsync(FiveSafesTes.Core.Models.LogType type, object details, CancellationToken cancellationToken)
+        {
+            var entry = FederatedAudit.Add(_DbContext, type, User, HttpContext, details);
+            try
+            {
+                await _DbContext.SaveChangesAsync(cancellationToken);
+                return null;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _DbContext.Entry(entry).State = EntityState.Detached;
+                Log.Error(ex, "The read of a federated result could not be recorded ({Type}); it is not served", type);
+                return Error(StatusCodes.Status503ServiceUnavailable, FederatedTaskErrorCodes.StorageUnavailable,
+                    "the read could not be recorded, try again later");
+            }
         }
 
         /// <summary>

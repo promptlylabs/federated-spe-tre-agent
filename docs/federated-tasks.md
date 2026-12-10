@@ -391,11 +391,39 @@ The permit's end. A version still `ready_for_aggregation` when its data permit e
 
 `cleanup` is the latest clean-up list the hospital reported (see "Reporting the clean-up"): `[]` when it had nothing to clean, and absent when it has not reported yet (a report still pending, or an Agent from before this change).
 
+Each phase has `actor` (who made the change, see below) and, for a rejection or a failure, `error_message` next to `error_code`: the reviewer's reason for `rejected_at_output_approval`, otherwise the Agent's or Submission's message.
+
+`trail` is everything that happened to the version, in one list in time order: the `audit_log` entries and every hospital's phase changes. At the same instant an entry comes before a phase change; then each kind by id, so every read gives the same order:
+
+```json
+"trail": [
+  { "at": "…", "type": "study_submitted", "actor": { "kind": "user", "name": "service-account-daams" }, "details": "{…}" },
+  { "at": "…", "type": "phase_changed", "actor": { "kind": "user", "name": "service-account-daams" }, "tre": "hosp-a", "task_id": "…", "phase": "queued" },
+  { "at": "…", "type": "phase_changed", "actor": { "kind": "hospital", "name": "hosp-b" }, "tre": "hosp-b", "task_id": "…",
+    "phase": "rejected_at_output_approval", "error_code": "rejected_by_reviewer", "error_message": "<the reviewer's reason>" },
+  { "at": "…", "type": "outcome_decided", "actor": { "kind": "orchestrator", "name": "orchestrator" }, "details": "{…,\"outcome\":\"ready_for_aggregation\",…}" },
+  { "at": "…", "type": "result_read", "actor": { "kind": "user", "name": "service-account-daams" }, "details": "{…,\"sha256\":\"…\"}" }
+]
+```
+
+The actor of every item, and of every `audit_log` entry (`actor`):
+
+| `kind` | `name` | For |
+|---|---|---|
+| `user` | The token's `preferred_username` | A call by a person or DAAMS's client: submit (and the hospitals' `queued`), cancel, halt (and the hospitals' `canceling`), retry, a TRE rename (the parts it fails), each read of a result |
+| `hospital` | The TRE name | The phases a hospital reports, its clean-up report |
+| `orchestrator` | `orchestrator` | Submission deciding on its own: the study's outcome, the deadline (the hospitals' `canceling`), the aggregation timeout, the permit end (also when the aggregator's poll finds it) |
+| `aggregator` | The aggregator's `preferred_username` | The aggregation starting, failing, and the pooled result stored |
+
+Rows from before the actor was recorded get one when read: a `queued` phase is the submitter's; `canceling` (or `canceled` straight from `queued`) is `stopped_by`'s, or the orchestrator's when that is empty or `orchestrator`; a `failed` with `tre_renamed` is the orchestrator's; any other phase is the hospital's. An entry with no user is the orchestrator's, a stored pooled result the aggregator's, a clean-up report the hospital's.
+
 `audit_log` is the version's entries from the audit log below, oldest first. It keeps a retried aggregation visible (which failure it followed, and who retried) after the version's own fields have moved on, and shows who cancelled.
 
 Without a stored result, `result_sha256` is null and `outcome`, `outcome_reason` and `aggregation_error_code` say why. Reviewer names are not included: they stay in each hospital's review record (`federated-outputs/<taskId>.review.json`); the orchestrator records the decision and its time. `submitted_by` is the submitter's `preferred_username`, recorded from versions submitted after this change.
 
-Audit log. Submission also writes an entry to its audit log (`AuditLogs`) in the same save as each change: `FederatedStudySubmitted` (Enqueue and TES submit), `FederatedStudyCanceled` (Cancel and TES cancel), `FederatedStudyHalted` (Halt), `FederatedPooledResultStored` (with the pooled hash), `FederatedAggregationRetried` and `FederatedCleanupReported` (`cleanup_reported` in `audit_log`, with the hospital, the task and the items; the user is the hospital's service account). Each has the user from the token (the aggregator's service account for a stored pooled result), the caller's IP, and the version ID, study and version number as JSON in `HistoricFormData`; a stop also holds its `reason`, `stoppedBy` and `stopReason`.
+Audit log. Submission also writes an entry to its audit log (`AuditLogs`) in the same save as each change: `FederatedStudySubmitted` (Enqueue and TES submit), `FederatedStudyCanceled` (Cancel and TES cancel), `FederatedStudyHalted` (Halt), `FederatedPooledResultStored` (with the pooled hash), `FederatedAggregationRetried`, `FederatedCleanupReported` (`cleanup_reported`, with the hospital, the task and the items), `FederatedOutcomeDecided` (`outcome_decided`: the sweep or the aggregator decided the version's outcome; with `outcome`, `outcome_reason` and `error_code`), `FederatedAggregationStarted` (`aggregation_started`), `FederatedResultRead` (`result_read`: `GetStudyResult` served the pooled result; with its `sha256`) and `FederatedHospitalResultRead` (`hospital_result_read`: `GetTaskResult` served one hospital's result; with the hospital, the task and the `sha256`). Each has the user from the token (none for the orchestrator's own decisions), the caller's IP, the actor (`actor`), and the version ID, study and version number as JSON in `HistoricFormData`; a stop also holds its `reason`, `stoppedBy` and `stopReason`. A read is recorded only when the file is served, and before it is: if the entry can't be saved, the route answers 503 `storage_unavailable` and serves nothing.
+
+Retention. Audit entries and the hospitals' phase changes are kept at least `FederatedTaskSettings:AuditRetentionDays` (default 365; Submission refuses to start below 365). The setting states a minimum: nothing deletes them, before or after. To read every study's trail, list the versions with `GET /v1/tasks` (as `dare-control-admin`: every version, in any state, newest first) and read each one's `GetStudyAudit`.
 
 ### Reporting a result
 
@@ -1077,6 +1105,7 @@ What a code task may ask for is set in the section `FederatedTaskSettings`:
 | `SmallNumberMinimum` | `10` | A released hospital's n below it is shown to DAAMS as `"<minimum"` (`hospital.<tre>.n`), and with exactly one such hospital the next-smallest as `"masked"`. Keep it equal to the aggregator's `SmallNumberMinimum` and to SPMS's ACRO minimum. A value below 1 is used as 1, with a warning at startup. |
 | `StudySweepSeconds` | `300` | How often the sweep decides study versions' outcomes. |
 | `AggregationTimeoutMinutes` | `1440` (24 hours) | How long a version ready for aggregation may wait before it fails with `aggregation_timeout` (see "Pooling the results"). |
+| `AuditRetentionDays` | `365` | How long audit entries and phase changes are kept, at least (see "Audit trail"). Below 365 Submission doesn't start. Nothing deletes them. |
 
 These are Submission's settings. The Agent has its own `MaxCpuCores`, `MaxRamGb` and `MaxDiskGb` (see "Buckets and policies"), with their own defaults (the disk maximum is 4 there, 20 here), and reduces a request to them. Keep Submission's maxima at or below the Agent's. The poll response carries the code of every queued code task, up to 256 KiB each.
 

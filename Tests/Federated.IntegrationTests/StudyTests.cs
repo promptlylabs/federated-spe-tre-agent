@@ -105,6 +105,16 @@ public class StudyTests
         Assert.Equal(("incomplete", "minimum_unreachable"), (audit["outcome"]!.GetValue<string>(), audit["outcome_reason"]!.GetValue<string>()));
         Assert.Null(audit["result_sha256"]);
         Assert.Equal(404, (await stack.Submission.GetStudyResultAsync(v1.VersionId!)).Status);
+
+        // The trail shows my-tre's rejection, by my-tre, with its time and the reviewer's reason; and the orchestrator's decision.
+        var trail = audit["trail"]!.AsArray();
+        var rejection = trail.Single(i => i!["type"]!.GetValue<string>() == "phase_changed" && i["tre"]!.GetValue<string>() == StackSettings.Tre
+            && i["phase"]!.GetValue<string>() == "rejected_at_output_approval")!;
+        Assert.Equal(("hospital", StackSettings.Tre), (rejection["actor"]!["kind"]!.GetValue<string>(), rejection["actor"]!["name"]!.GetValue<string>()));
+        Assert.Equal("rejected_by_reviewer", rejection["error_code"]!.GetValue<string>());
+        Assert.Contains("small cells", rejection["error_message"]!.GetValue<string>());
+        Assert.NotNull(rejection["at"]);
+        Assert.Contains(trail, i => i!["type"]!.GetValue<string>() == "outcome_decided" && i["actor"]!["kind"]!.GetValue<string>() == "orchestrator");
     }
 
     /// <summary>

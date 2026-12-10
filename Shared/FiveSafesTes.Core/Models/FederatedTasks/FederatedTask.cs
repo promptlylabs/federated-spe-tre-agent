@@ -98,14 +98,14 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// Moves the task to a phase without an error (queued, running, waiting, released, canceling or canceled), updating its TES state
         /// and recording the change. Rejections go through <see cref="Reject"/>, failures through <see cref="Fail"/>.
         /// </summary>
-        public void MoveTo(FederatedTaskPhase phase, DateTime atUtc)
+        public void MoveTo(FederatedTaskPhase phase, DateTime atUtc, FederatedActor? actor = null)
         {
             if (phase == FederatedTaskPhase.Failed || FederatedTaskPhases.IsRejection(phase))
             {
                 throw new ArgumentException($"use {nameof(Reject)} or {nameof(Fail)} for phase {phase}", nameof(phase));
             }
 
-            Record(phase, FederatedTaskPhases.ToTesState(phase), atUtc, null, null);
+            Record(phase, FederatedTaskPhases.ToTesState(phase), atUtc, null, null, actor);
         }
 
         /// <summary>
@@ -113,41 +113,42 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// canceling until its hospital confirms. Returns what happened; only <see cref="FederatedTaskTransition.Apply"/>
         /// changes the task.
         /// </summary>
-        public FederatedTaskTransition RequestCancel(DateTime atUtc)
+        public FederatedTaskTransition RequestCancel(DateTime atUtc, FederatedActor? actor = null)
         {
             var next = Phase == FederatedTaskPhase.Queued ? FederatedTaskPhase.Canceled : FederatedTaskPhase.Canceling;
             var transition = FederatedTaskPhases.Check(Phase, next);
             if (transition == FederatedTaskTransition.Apply)
             {
-                MoveTo(next, atUtc);
+                MoveTo(next, atUtc, actor);
             }
 
             return transition;
         }
 
         /// <summary>Moves the task to a rejected phase (TES CANCELED) with the reason.</summary>
-        public void Reject(FederatedTaskPhase phase, DateTime atUtc, string errorCode, string errorMessage)
+        public void Reject(FederatedTaskPhase phase, DateTime atUtc, string errorCode, string errorMessage, FederatedActor? actor = null)
         {
             if (!FederatedTaskPhases.IsRejection(phase))
             {
                 throw new ArgumentException($"{phase} is not a rejection", nameof(phase));
             }
 
-            Record(phase, FederatedTaskPhases.ToTesState(phase), atUtc, errorCode, errorMessage);
+            Record(phase, FederatedTaskPhases.ToTesState(phase), atUtc, errorCode, errorMessage, actor);
         }
 
         /// <summary>Moves the task to failed with <paramref name="state"/> (EXECUTOR_ERROR or SYSTEM_ERROR) and the reason.</summary>
-        public void Fail(DateTime atUtc, TesState state, string errorCode, string? errorMessage)
+        public void Fail(DateTime atUtc, TesState state, string errorCode, string? errorMessage, FederatedActor? actor = null)
         {
             if (state is not (TesState.EXECUTORERROREnum or TesState.SYSTEMERROREnum))
             {
                 throw new ArgumentException("a failed task must be EXECUTOR_ERROR or SYSTEM_ERROR", nameof(state));
             }
 
-            Record(FederatedTaskPhase.Failed, state, atUtc, errorCode, errorMessage);
+            Record(FederatedTaskPhase.Failed, state, atUtc, errorCode, errorMessage, actor);
         }
 
-        private void Record(FederatedTaskPhase phase, TesState state, DateTime atUtc, string? errorCode, string? errorMessage)
+        private void Record(FederatedTaskPhase phase, TesState state, DateTime atUtc, string? errorCode, string? errorMessage,
+            FederatedActor? actor)
         {
             Phase = phase;
             State = state;
@@ -163,7 +164,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                 Phase = phase,
                 At = atUtc,
                 ErrorCode = errorCode,
-                ErrorMessage = errorMessage
+                ErrorMessage = errorMessage,
+                ActorKind = actor?.Kind,
+                ActorName = actor?.Name
             });
         }
 

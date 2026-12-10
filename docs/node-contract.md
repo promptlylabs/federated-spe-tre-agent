@@ -95,7 +95,7 @@ Error codes and messages come from the fixed list in `docs/federated-tasks.md` (
 
 ### Evidence
 
-15. The node must keep, for at least one year, a record of each part it processed: the task ID, the code's SHA-256, the dataset's SHA-256, the scan rules version, the times of each phase, the reviewer's decision and the result's SHA-256, and the deletion of staged data. Each entry names who or what acted.
+15. The node must keep, for at least as long as the orchestrator's `AuditRetentionDays` (one year by default, never less), a record of each part it processed: the task ID, the code's SHA-256, the dataset's SHA-256, the scan rules version, the times of each phase, the reviewer's decision and the result's SHA-256, and the deletion of staged data. Each entry names who or what acted.
 
 ### Where the run happens
 
