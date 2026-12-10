@@ -3,7 +3,7 @@
 Question: among people with type 2 diabetes, are those whose HbA1c is poorly controlled admitted to hospital for a
 diabetes complication more often in the following 12 months?
 
-Each hospital returns, per HbA1c band, how many people it has and how many were admitted; aggregate() adds them up and
+Each hospital returns, per HbA1c band, how many people it has and how many were admitted; the pooling step adds them up and
 computes the admission rates, and how many times more often the poorly controlled (9% or more) are admitted than the
 well controlled (below 7%). The ACRO table (admissions by reason) is pooled by the orchestrator, which withholds small
 cells.
