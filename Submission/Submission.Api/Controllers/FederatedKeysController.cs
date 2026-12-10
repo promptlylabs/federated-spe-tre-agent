@@ -73,7 +73,8 @@ namespace Submission.Api.Controllers
                 return InvalidKey("reason must be \"rotated\" or \"compromised\"");
             }
 
-            var key = await db.FederatedKeys.FirstOrDefaultAsync(k => k.Kid == body.Kid && k.RemovedAt == null, ct);
+            var kid = body.Kid?.Trim().ToLowerInvariant();
+            var key = await db.FederatedKeys.FirstOrDefaultAsync(k => k.Kid == kid && k.RemovedAt == null, ct);
             if (key == null)
             {
                 return InvalidKey("no current key with that kid");

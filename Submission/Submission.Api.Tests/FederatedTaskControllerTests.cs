@@ -1365,6 +1365,16 @@ namespace Submission.Api.Tests
                 new System.Text.Json.Nodes.JsonObject { ["ciphertext_sha256"] = FederatedResultDocumentJson.Sha256Hex("crypt4gh-first"u8.ToArray()) }, out _) == null);
         }
 
+        private static string SignedJws(string header, string payload)
+        {
+            var input = Jws(header, payload);
+            return input + "." + FederatedKeys.Base64Url(TreAKey.SignData(System.Text.Encoding.ASCII.GetBytes(input),
+                System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
+        }
+
+        private static string Jws(string header, string payload) =>
+            $"{FederatedKeys.Base64Url(System.Text.Encoding.UTF8.GetBytes(header))}.{FederatedKeys.Base64Url(System.Text.Encoding.UTF8.GetBytes(payload))}";
+
         // A release is stored only with a valid signature by a current key of the hospital that sends it, over the hashes it sends.
         [Theory]
         [InlineData("valid")]
@@ -1374,6 +1384,10 @@ namespace Submission.Api.Tests
         [InlineData("removed_key")]
         [InlineData("other_ciphertext")]
         [InlineData("other_result")]
+        [InlineData("alg_hs256")]
+        [InlineData("unreadable")]
+        [InlineData("duplicate_claims")]
+        [InlineData("too_long")]
         public async Task A_release_signature_is_checked(string variant)
         {
             using var db = NewDb();
@@ -1393,7 +1407,16 @@ namespace Submission.Api.Tests
             }
             var fields = Fields(seeded.TaskId, "COMPLETE");
             fields[FederatedReportFields.ResultSha256] = sha;
-            fields[FederatedReportFields.Signature] = variant == "missing" ? "" : ReleaseStatement.Sign(claims, key, kid);
+            fields[FederatedReportFields.Signature] = variant switch
+            {
+                "missing" => "",
+                // A JWS that names another algorithm, can't be read, repeats a claim, or is far longer than any real one.
+                "alg_hs256" => Jws("{\"alg\":\"HS256\",\"kid\":\"tre-a:1\"}", claims.ToJsonString()) + ".c2ln",
+                "unreadable" => "a.b.c",
+                "duplicate_claims" => SignedJws("{\"alg\":\"ES256\",\"kid\":\"tre-a:1\"}", "{\"tre\":\"tre-a\",\"tre\":\"tre-a\"}"),
+                "too_long" => ReleaseStatement.Sign(claims, key, kid) + new string('A', FederatedResultLimits.MaxSignatureLength),
+                _ => ReleaseStatement.Sign(claims, key, kid)
+            };
 
             var result = await ReportAs(AgentControllerFor(db, "tre-a-client", store), fields, (FederatedReportFields.ResultFile, "result.json", bytes));
 

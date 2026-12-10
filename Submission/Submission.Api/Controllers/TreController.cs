@@ -59,6 +59,12 @@ namespace Submission.Api.Controllers
                     return BadRequest("A TRE cannot be named \"aggregator\": the name is reserved for the orchestrator's aggregator");
                 }
 
+                // The name is part of the TRE's key address in Keycloak (…/FederatedKeys/<name>/jwks), which a "/" would break.
+                if (tre.Name?.Contains('/') == true)
+                {
+                    return BadRequest("A TRE name cannot contain \"/\"");
+                }
+
                 if (_DbContext.Tres.Any(x => x.Name.ToLower() == tre.Name.ToLower().Trim() && x.Id != tre.Id))
                 {
                     return BadRequest("Another tre already exists with the same name");

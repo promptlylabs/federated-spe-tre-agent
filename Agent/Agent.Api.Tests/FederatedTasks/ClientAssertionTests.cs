@@ -1,3 +1,4 @@
+using FiveSafesTes.Core.Models.Settings;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -58,6 +59,16 @@ public class ClientAssertionTests
 
         private static HttpResponseMessage Json(string body) =>
             new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+    }
+
+    // A key path that can't be read is a configuration error the operator can read in the log, not an exception when
+    // every job or request builds its token helper.
+    [Fact]
+    public void A_key_file_that_cannot_be_read_gives_no_key()
+    {
+        var settings = new SubmissionKeyCloakSettings { PrivateKeyPath = "/nowhere/node.pem", KeyId = "hospital-a:1" };
+
+        Assert.Null(settings.LoadClientKey());
     }
 
     [Fact]

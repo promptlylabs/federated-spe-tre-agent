@@ -141,19 +141,8 @@ namespace Submission.Api.Tests
             Assert.NotNull(removed.RemovedAt);
             Assert.Single(_db.AuditLogs, a => a.LogType == LogType.FederatedKeyRemoved);
             AssertError(await Keys().Remove(new FederatedKeyRemoval { Kid = "hospital-a:2", Reason = "lost" }), 400, "invalid_key");
-        }
-
-        [Theory]
-        [InlineData(-1, false)]
-        [InlineData(0, true)]
-        [InlineData(5, true)]
-        [InlineData(10, false)]
-        public void ValidAt_follows_the_history(int minutes, bool valid)
-        {
-            var added = new DateTime(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc);
-            var key = new FederatedKey { AddedAt = added, RemovedAt = added.AddMinutes(10) };
-
-            Assert.Equal(valid, FederatedKeys.ValidAt(key, added.AddMinutes(minutes)));
+            // A kid is matched as Register writes it (lowercase), whatever case the operator types.
+            Assert.IsType<OkObjectResult>(await Keys().Remove(new FederatedKeyRemoval { Kid = " Hospital-A:2 ", Reason = "rotated" }));
         }
 
         [Fact]
@@ -184,18 +173,20 @@ namespace Submission.Api.Tests
             }, client["attributes"]);
         }
 
-        // The registry's owner "aggregator" is the aggregator's: a TRE of that name would share its keys and its login.
+        // The registry's owner "aggregator" is the aggregator's: a TRE of that name would share its keys and its login. A "/"
+        // would break the TRE's JWKS address, so it could never log in.
         [Theory]
         [InlineData("aggregator")]
         [InlineData(" Aggregator ")]
-        public async Task A_tre_cannot_be_named_aggregator(string name)
+        [InlineData("hospital/a")]
+        public async Task A_tre_name_the_key_registry_cannot_use_is_refused(string name)
         {
             var tres = new TreController(_db, null!, _keycloak, null!, new SubmissionKeyCloakSettings(), new ConfigurationBuilder().Build());
 
             var result = await tres.SaveTre(new FormData { FormIoString = Newtonsoft.Json.JsonConvert.SerializeObject(new Tre { Name = name, AdminUsername = "x", About = "y" }) });
 
             Assert.IsType<BadRequestObjectResult>(result);
-            Assert.DoesNotContain(_db.Tres, t => t.Name.Trim().ToLower() == "aggregator");
+            Assert.Equal(1, _db.Tres.Count());
         }
 
         [Theory]

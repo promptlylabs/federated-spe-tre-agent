@@ -67,7 +67,7 @@ namespace Agent.Api
             // Don't execute if no credentials have been uploaded.
             if (!_client.IsConfigured)
             {
-                Log.Warning("Federated tasks: the TRE service account is not configured (ConfigInputMethod Upload with ClientId and ClientSecret); not polling");
+                Log.Warning("Federated tasks: the TRE service account is not configured (ConfigInputMethod Upload with ClientId, and PrivateKeyPath and KeyId or ClientSecret); not polling");
                 return;
             }
 

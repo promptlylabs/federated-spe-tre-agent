@@ -254,6 +254,12 @@ namespace Submission.Api.Controllers
 
                 // The hospital signs what it releases with one of its current keys: a release signed by anyone else (another
                 // hospital's key included), or over other hashes than these, is refused and nothing is stored.
+                if (form.Signature?.Length > FederatedResultLimits.MaxSignatureLength)
+                {
+                    return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidSignature,
+                        $"the signature must be at most {FederatedResultLimits.MaxSignatureLength} characters");
+                }
+
                 var expected = ReleaseStatement.Claims(task.TaskId.ToString(), tre.Name, ciphertextSha, sha, form.DatasetSha256, 0);
                 expected.Remove("iat");
                 var problem = ReleaseStatement.Verify(form.Signature, await CurrentKeysAsync(tre.Name, cancellationToken), expected, out var signatureKid);

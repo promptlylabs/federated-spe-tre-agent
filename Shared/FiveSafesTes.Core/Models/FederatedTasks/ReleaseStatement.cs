@@ -51,8 +51,11 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                 header = JsonNode.Parse(TaskSignature.FromBase64Url(parts[0]));
                 claims = JsonNode.Parse(TaskSignature.FromBase64Url(parts[1]));
                 signature = TaskSignature.FromBase64Url(parts[2]);
+                // A repeated member is only found when the object is first read: read both now.
+                _ = (header as JsonObject)?.Count;
+                _ = (claims as JsonObject)?.Count;
             }
-            catch (Exception ex) when (ex is FormatException or JsonException)
+            catch (Exception ex) when (ex is FormatException or JsonException or ArgumentException)
             {
                 return "the signature cannot be read";
             }

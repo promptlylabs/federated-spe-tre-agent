@@ -54,10 +54,6 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             Q = new ECPoint { X = Coordinate(Text(jwk, "x")), Y = Coordinate(Text(jwk, "y")) }
         });
 
-        /// <summary>Registered at that time and not yet removed.</summary>
-        public static bool ValidAt(FederatedKey key, DateTime atUtc) =>
-            key.AddedAt <= atUtc && (key.RemovedAt is not { } removed || atUtc < removed);
-
         public static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
         private static string? Text(JsonObject o, string name) => o[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;

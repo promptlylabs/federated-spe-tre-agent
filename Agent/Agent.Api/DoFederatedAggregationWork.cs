@@ -52,7 +52,7 @@ namespace Agent.Api
         {
             if (!_client.IsConfigured)
             {
-                Log.Warning("Federated aggregation: the aggregator's service account is not configured (ConfigInputMethod Upload with ClientId and ClientSecret); not polling");
+                Log.Warning("Federated aggregation: the aggregator's service account is not configured (ConfigInputMethod Upload with ClientId, and PrivateKeyPath and KeyId or ClientSecret); not polling");
                 return;
             }
 

@@ -18,7 +18,20 @@ namespace FiveSafesTes.Core.Models.Settings
 
         public bool HasClientKey => !string.IsNullOrWhiteSpace(PrivateKeyPath) && !string.IsNullOrWhiteSpace(KeyId);
 
-        /// <summary>The key to log in with, or null when none is configured.</summary>
-        public ClientKey? LoadClientKey() => HasClientKey ? new ClientKey(ClientAssertion.LoadKey(PrivateKeyPath!), KeyId!) : null;
+        /// <summary>The key to log in with; null when none is configured, or when its file can't be read (logged).</summary>
+        public ClientKey? LoadClientKey()
+        {
+            if (!HasClientKey) return null;
+            try
+            {
+                return new ClientKey(ClientAssertion.LoadKey(PrivateKeyPath!), KeyId!);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.Security.Cryptography.CryptographicException)
+            {
+                Serilog.Log.Error("The client's private key {Path} (SubmissionKeyCloakSettings PrivateKeyPath) can't be read as a P-256 PEM key: {Reason}. It can't log in or sign until this is fixed",
+                    PrivateKeyPath, ex.Message);
+                return null;
+            }
+        }
     }
 }
