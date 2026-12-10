@@ -1143,6 +1143,9 @@ Every container and volume carries the label `fed.owner` (`hospital` or `aggrega
 
 ## Security
 
+Who may access the orchestrator, what each role and each infrastructure access allows, which logs record it and how
+SPMS audits it: `docs/orchestrator-access.md`.
+
 Trust boundaries:
 
 - The TRE trusts only its own RustFS, outgoing HTTPS to Submission.Api, and the hospital's Data Egress app. Nothing outside the hospital calls into the TRE. The Egress app calls the Agent's `EgressResults` with the decision.
@@ -1152,6 +1155,7 @@ Who can read what:
 
 - Data custodians read the TRE copy in `federated-outputs`, with `federated-outputs-read`. Dataset uploaders cannot.
 - A `dare-control-admin` user reads results through `GetTaskResult`.
+- A `dare-control-auditor` user reads every study's audit trail and views, never a result file, and changes nothing.
 - A submitter (DAAMS's client) reads only the pooled result of its own studies, through `GetStudyResult`. In a study with one hospital, that is the hospital's result as its reviewer released it on its own.
 - Only the Agent service account of a TRE can report, and only for the tasks of that TRE.
 - The Agent uses its existing TRE storage credentials for `federated-outputs`. Submission uses its own service account for `federated-results`.

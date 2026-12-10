@@ -1,0 +1,124 @@
+# Access to the orchestrator
+
+The orchestrator is the coordinating SPE of the federated SPE. It holds every study's code, each hospital's released
+result, every pooled result and the audit trail, and it runs the aggregator, which runs the researcher's `aggregate()`.
+The spec puts it under the same access rules as an SPE (Dev 15, middle-ground item 11; decision 4).
+
+This document states who may access the orchestrator, what each role can do, which logs record access, and how SPMS
+audits it. SPMS operates the orchestrator. Promptly has no access to it. The document is written as requirements on
+SPMS's deployment; the last section lists the points still open with UIA (SPMS's Unidade Advanced Analytics, Inteligência
+Artificial e Robótica).
+
+## 1. Who
+
+- **SPMS operators only**, each named. No shared accounts.
+- **Never a researcher.** A researcher reaches a study only through DAAMS. DAAMS gets the study's status and figures (its
+  TES view, with each hospital's n) and the pooled result, never a hospital's result or the audit trail, and has no access to the orchestrator itself.
+- **Never Promptly.** Promptly builds the software and has no account, credential or network path to the orchestrator,
+  its data or its logs.
+- **Never a hospital's staff.** Each hospital's Agent reaches the orchestrator only through its own service account
+  (below), for its own parts.
+
+## 2. Roles and what they allow
+
+### Application roles (Keycloak realm `Dare-Control`)
+
+| Role | Held by | Can | Can't |
+|---|---|---|---|
+| `dare-control-admin` | Named SPMS operators | Submit and cancel studies, retry an aggregation, read every study, its trail and every result (each hospital's and pooled), manage TREs and users | Change a hospital's phase or report for it |
+| `dare-control-auditor` | Named SPMS auditors, not operators | Read every study's audit trail (`GetStudyAudit`) and views (`GetStudy`, `GetStudyVersion`, `GetTask`, TES `GET /v1/tasks`); results appear only as their SHA-256 | Read a result file (`GetStudyResult`, `GetTaskResult`), submit, cancel, halt, retry, manage TREs or users |
+| `dare-federated-submitter` | DAAMS's client (a service account) | Submit studies through TES, follow, cancel and halt its own studies, read their pooled results | See another submitter's studies, read a hospital's result |
+| `dare-federated-aggregator` | The aggregator (a service account) | Fetch the versions ready to pool with the released results, report the pooled result | Anything else |
+| `dare-tre-admin` | Each hospital's Agent (one service account per hospital) | Fetch its own parts, report their progress, result and clean-up | See another hospital's parts, read a study |
+
+Every call is recorded in the study's audit trail with its actor (`docs/federated-tasks.md`, "Audit trail"). Each read of
+a result is recorded before the file is served.
+
+### Infrastructure access
+
+These give more than any application role. Hold each only for the operators who run that part, and log it.
+
+| Access | What it allows beyond the application | What must log it |
+|---|---|---|
+| The host or cluster running Submission and the aggregator | Everything below; read or change any data; run code as the aggregator | Host or cluster access logs (logins, `exec`, configuration changes) |
+| Postgres (`DARE-Control` database) | Change any row: phases, stored hashes, the audit trail itself | Postgres connection and statement logs for anyone but Submission's own account |
+| The result bucket (`federated-results`) | Read every hospital's and pooled result; replace a file (the next read then fails its hash check) | The bucket's access log |
+| The Keycloak admin console | Grant any role, create clients and secrets, so any access above | Keycloak admin events (on in the dev realm: `adminEventsEnabled`, `adminEventsDetailsEnabled`) |
+| Vault (the task-signing key) | Sign a task that every hospital's Agent accepts | Vault's audit device |
+
+Known limits, until results are signed by the hospitals (planned):
+
+- An operator with Postgres or bucket access can change a stored result and its hash together; nothing in the
+  application can tell.
+- Any `dare-control-admin` can read every study's results. Keep the role to the few operators who need it, and give
+  auditors `dare-control-auditor` instead.
+
+## 3. Granting and removing access
+
+Through SPMS's own identity and access process:
+
+- Each role and each infrastructure access is granted to a named person, on request, by someone other than that person.
+- No shared accounts. Service accounts (DAAMS, the aggregator, each hospital) are clients with their own secret, never
+  used by a person.
+- Access is removed when the person leaves the role, the same day.
+- Who holds each role and each access is reviewed periodically. Suggested: every three months, by an auditor.
+- A hospital's service account is created when the hospital joins and disabled when it leaves; its secret is rotated
+  if it may have been exposed.
+
+## 4. Logs
+
+| Log | Records | Where |
+|---|---|---|
+| The audit trail | Every study's events with their actor: submission, each hospital's phases and clean-up, the orchestrator's decisions, the pooling, each read of a result, cancels and halts | `GetStudyAudit`; `AuditLogs` and the phase changes in Postgres |
+| Keycloak events | Logins, failed logins and token use (events), and every change to roles, users and clients (admin events) | Keycloak, realm `Dare-Control` |
+| Vault's audit device | Every request to Vault, including each signature | Vault |
+| Postgres | Connections and statements by anyone but Submission | Postgres logs |
+| The result bucket | Every read and write | The bucket's access log |
+| Host or cluster | Logins, `exec` into containers, configuration changes | The platform |
+
+Requirements:
+
+- Each log is kept at least as long as `FederatedTaskSettings:AuditRetentionDays` (one year by default, never less).
+  Keycloak's own event expiry is set to match.
+- Nothing deletes audit entries or phase changes (`docs/federated-tasks.md`, "Audit trail").
+- The logs are reviewed by someone who does not operate the orchestrator. Suggested: the holder of
+  `dare-control-auditor`, monthly, and on any incident.
+- Operators can't change or delete the logs they appear in. Ship them to storage the operators can't write.
+
+## 5. How SPMS audits the orchestrator
+
+As `dare-control-auditor`:
+
+1. List the studies: `GET /v1/tasks` (every version, in any state, newest first; filter by `fed.study_id` or
+   `fed.permit_id`).
+2. For each, read the trail: `GET /api/FederatedTask/GetStudyAudit?id=<versionId>`. It shows, in time order and with
+   their actor: who submitted it, each hospital's phases (with a rejection's reason), the orchestrator's decisions, the
+   pooling, each hospital's clean-up, and every read of a result.
+3. Compare the hashes: a hospital's released result in its own TRE bucket (`released-sha256`) with `result_sha256` in
+   the trail; the pooled result's hash with `result_sha256` of the version.
+4. Read the logs in section 4 for the same period: who logged in, who changed roles or clients, who used the database,
+   the bucket or Vault outside Submission.
+5. Check the access review (section 3): every holder of each role and access is named and still needs it.
+
+## 6. Deployment requirements
+
+- Reachable over the network only by DAAMS, the hospitals' Agents, the aggregator and the operators.
+- Every secret (client secrets, database and bucket credentials, the signing key) in Vault, not in files or images.
+- Backups of Postgres and the result bucket kept at least as long as the retention minimum, with the same access rules
+  as the live data.
+- The aggregator runs the researcher's `aggregate()` locked down, like a hospital's run (no network, limits); in
+  production through the research environment's SPE operator, not the Docker socket.
+
+### Open points for UIA
+
+- Where the orchestrator runs. Assumed: SPMS's Data Lake infrastructure (OpenShift) and its Vault, which task signing
+  already uses.
+- Who holds `dare-control-admin` and `dare-control-auditor`, and who grants them.
+- Who reviews the logs, and how often.
+- Where the logs are shipped so that operators can't change them, and Keycloak's event retention there.
+- Whether the access review every three months fits SPMS's process.
+
+## Related
+
+- `docs/federated-tasks.md`: "Audit trail", "Security", "Orchestrator setup".
+- `docs/node-contract.md`: what a hospital's node must do. This document is the orchestrator's side.
