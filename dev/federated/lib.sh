@@ -5,7 +5,7 @@
 . "$(dirname "$0")/../../images/versions.env"
 
 SUBMISSION=http://localhost:5034
-KEYCLOAK=http://localhost:8180/realms/Dare-Control
+KEYCLOAK=http://localhost:8180/realms/Orchestrator
 EGRESS=http://localhost:5279
 EGRESS_KEYCLOAK=http://localhost:8180/realms/Data-Egress
 EGRESS_UI=http://localhost:5280
@@ -35,7 +35,7 @@ cached_login() {
   tail -n 1 <<<"$fresh"
 }
 
-token() { cached_login submission "$KEYCLOAK" Dare-Control-API dev-dare-control-api-secret control-admin 'ControlAdmin1!'; }
+token() { cached_login submission "$KEYCLOAK" Orchestrator-API dev-orchestrator-api-secret orchestrator-admin 'OrchestratorAdmin1!'; }
 
 # Prints the TES body of a code task: the Python file inline, fed.code_sha256 the SHA-256 of its bytes.
 # The hospitals are $SITES (default "my-tre|other-tre"; "my-tre" alone for a study with one hospital). The study is $STUDY_ID, by default a

@@ -46,7 +46,7 @@ namespace Submission.Api.Tests
             HttpContext = new DefaultHttpContext
             {
                 User = new ClaimsPrincipal(new ClaimsIdentity(admin
-                    ? [new Claim("preferred_username", user), new Claim("sub", user + "-sub"), new Claim(ClaimTypes.Role, "dare-control-admin")]
+                    ? [new Claim("preferred_username", user), new Claim("sub", user + "-sub"), new Claim(ClaimTypes.Role, "orchestrator-admin")]
                     : [new Claim("preferred_username", user)], "test", "preferred_username", ClaimTypes.Role))
             }
         };
@@ -57,12 +57,12 @@ namespace Submission.Api.Tests
             HttpContext = new DefaultHttpContext
             {
                 User = new ClaimsPrincipal(new ClaimsIdentity(
-                    [new Claim("preferred_username", "service-account-daams"), new Claim("sub", sub), new Claim(ClaimTypes.Role, "dare-federated-submitter")],
+                    [new Claim("preferred_username", "service-account-daams"), new Claim("sub", sub), new Claim(ClaimTypes.Role, "federated-submitter")],
                     "test", "preferred_username", ClaimTypes.Role))
             }
         };
 
-        private FederatedTaskController Studies(string user = "control-admin") =>
+        private FederatedTaskController Studies(string user = "orchestrator-admin") =>
             new(_db, _store, IntakeSettings.Default(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner()) { ControllerContext = As(user, admin: true) };
 
         private FederatedTaskController StudiesAsSubmitter(string sub) =>
@@ -76,7 +76,7 @@ namespace Submission.Api.Tests
             var version = new FederatedStudyVersion
             {
                 VersionId = Guid.NewGuid(), StudyId = "study-1", Version = 1, Sites = "tre-a|tre-b", CodeSha256 = new string('c', 64),
-                TesTaskJson = "{}", SubmittedAt = At, SubmittedBy = "control-admin", DeadlineAt = At.AddDays(7)
+                TesTaskJson = "{}", SubmittedAt = At, SubmittedBy = "orchestrator-admin", DeadlineAt = At.AddDays(7)
             };
             foreach (var (treId, tre, released) in new[] { (1, "tre-a", true), (2, "tre-b", bReleased) })
             {
@@ -131,12 +131,12 @@ namespace Submission.Api.Tests
             var version = new FederatedStudyVersion
             {
                 VersionId = Guid.NewGuid(), StudyId = "study-1", Version = 1, Sites = "tre-a|tre-b", CodeSha256 = new string('c', 64),
-                TesTaskJson = "{}", SubmittedAt = At, SubmittedBy = "control-admin", DeadlineAt = At.AddDays(7)
+                TesTaskJson = "{}", SubmittedAt = At, SubmittedBy = "orchestrator-admin", DeadlineAt = At.AddDays(7)
             };
             foreach (var (treId, tre) in new[] { (1, "tre-a"), (2, "tre-b") })
             {
                 var part = new FederatedTask { TaskId = Guid.NewGuid(), TreId = treId, TreName = tre, StudyId = "study-1", TesTaskJson = "{}", SubmittedAt = At };
-                part.MoveTo(FederatedTaskPhase.Queued, At, FederatedActor.User("control-admin"));
+                part.MoveTo(FederatedTaskPhase.Queued, At, FederatedActor.User("orchestrator-admin"));
                 part.MoveTo(FederatedTaskPhase.Running, At.AddMinutes(1), FederatedActor.Hospital(tre));
                 version.Parts.Add(part);
             }
@@ -155,7 +155,7 @@ namespace Submission.Api.Tests
         // The hospital moves its own part; an admin's cancel, the deadline and a TRE rename move it too, and are named.
         [Theory]
         [InlineData("hospital", "waiting_for_output_approval", "hospital", "tre-b")]
-        [InlineData("cancel", "canceling", "user", "control-admin")]
+        [InlineData("cancel", "canceling", "user", "orchestrator-admin")]
         [InlineData("deadline", "canceling", "orchestrator", "orchestrator")]
         [InlineData("rename", "failed", "user", "tre-admin")]
         public async Task Each_phase_change_names_its_actor(string path, string phase, string kind, string name)
@@ -206,7 +206,7 @@ namespace Submission.Api.Tests
             var version = Seed(bReleased: false);
             var audit = Assert.IsType<FederatedStudyAuditView>(Assert.IsType<OkObjectResult>(await Studies().GetStudyAudit(version.VersionId.ToString())).Value);
             var b = audit.Hospitals.Single(h => h.Tre == "tre-b").Phases;
-            Assert.Equal(("user", "control-admin"), (b[0].Actor!.Kind, b[0].Actor!.Name));
+            Assert.Equal(("user", "orchestrator-admin"), (b[0].Actor!.Kind, b[0].Actor!.Name));
             Assert.Equal(("hospital", "tre-b", "small cells"), (b.Last().Actor!.Kind, b.Last().Actor!.Name, b.Last().ErrorMessage));
 
             var open = SeedRunning();
@@ -303,7 +303,7 @@ namespace Submission.Api.Tests
             var version = SeedRunning();
             version.Parts.Single(p => p.TreName == "tre-b").Reject(FederatedTaskPhase.RejectedAtOutputApproval, At.AddMinutes(2),
                 FederatedTaskErrorCodes.RejectedByReviewer, "small cells", FederatedActor.Hospital("tre-b"));
-            _db.AuditLogs.Add(new AuditLog { LogType = LogType.FederatedStudySubmitted, Date = At, LoggedInUserName = "control-admin",
+            _db.AuditLogs.Add(new AuditLog { LogType = LogType.FederatedStudySubmitted, Date = At, LoggedInUserName = "orchestrator-admin",
                 HistoricFormData = $"{{\"versionId\":\"{version.VersionId}\"}}" });
             _db.SaveChanges();
             Assert.IsType<OkObjectResult>(await Studies().Cancel(version.VersionId.ToString()));
@@ -514,7 +514,7 @@ namespace Submission.Api.Tests
 
             var audit = Assert.IsType<FederatedStudyAuditView>(Assert.IsType<OkObjectResult>(await Studies().GetStudyAudit(version.VersionId.ToString())).Value);
 
-            Assert.Equal(("study-1", 1, version.VersionId, "control-admin", version.CodeSha256), (audit.StudyId, audit.Version, audit.VersionId, audit.SubmittedBy, audit.CodeSha256));
+            Assert.Equal(("study-1", 1, version.VersionId, "orchestrator-admin", version.CodeSha256), (audit.StudyId, audit.Version, audit.VersionId, audit.SubmittedBy, audit.CodeSha256));
             Assert.Equal(("result_ready", version.PooledResultSha256), (audit.Outcome, audit.PooledResultSha256));
             Assert.Contains("\"result_sha256\":", Newtonsoft.Json.JsonConvert.SerializeObject(audit));
             Assert.Equal(At.AddMinutes(4), audit.AggregationStartedAt);
@@ -633,15 +633,15 @@ namespace Submission.Api.Tests
         }
 
         [Theory]
-        [InlineData(nameof(FederatedTaskController.GetStudyResult), "dare-control-admin,dare-federated-submitter")]
-        [InlineData(nameof(FederatedTaskController.GetStudyAudit), "dare-control-admin,dare-control-auditor")]
-        [InlineData(nameof(FederatedTaskController.GetStudy), "dare-control-admin,dare-control-auditor")]
-        [InlineData(nameof(FederatedTaskController.GetStudyVersion), "dare-control-admin,dare-control-auditor")]
-        [InlineData(nameof(FederatedTaskController.GetTask), "dare-control-admin,dare-control-auditor")]
+        [InlineData(nameof(FederatedTaskController.GetStudyResult), "orchestrator-admin,federated-submitter")]
+        [InlineData(nameof(FederatedTaskController.GetStudyAudit), "orchestrator-admin,orchestrator-auditor")]
+        [InlineData(nameof(FederatedTaskController.GetStudy), "orchestrator-admin,orchestrator-auditor")]
+        [InlineData(nameof(FederatedTaskController.GetStudyVersion), "orchestrator-admin,orchestrator-auditor")]
+        [InlineData(nameof(FederatedTaskController.GetTask), "orchestrator-admin,orchestrator-auditor")]
         // The auditor reads trails and views, never a result file, and changes nothing.
-        [InlineData(nameof(FederatedTaskController.GetTaskResult), "dare-control-admin")]
-        [InlineData(nameof(FederatedTaskController.Cancel), "dare-control-admin")]
-        [InlineData(nameof(FederatedTaskController.Enqueue), "dare-control-admin")]
+        [InlineData(nameof(FederatedTaskController.GetTaskResult), "orchestrator-admin")]
+        [InlineData(nameof(FederatedTaskController.Cancel), "orchestrator-admin")]
+        [InlineData(nameof(FederatedTaskController.Enqueue), "orchestrator-admin")]
         public void Study_reads_need_these_roles(string action, string roles)
         {
             Assert.Equal(roles, typeof(FederatedTaskController).GetMethod(action)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles);

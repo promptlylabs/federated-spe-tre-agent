@@ -20,7 +20,7 @@ namespace Submission.Api.Controllers
     [Route("api/[controller]")]
     public class FederatedKeysController(ApplicationDbContext db, IKeycloakAdminService keycloak) : Controller
     {
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost("Register")]
         public async Task<IActionResult> Register([FromBody] FederatedKeyRegistration body, CancellationToken ct = default)
         {
@@ -64,7 +64,7 @@ namespace Submission.Api.Controllers
             return Ok(registered);
         }
 
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost("Remove")]
         public async Task<IActionResult> Remove([FromBody] FederatedKeyRemoval body, CancellationToken ct = default)
         {
@@ -108,7 +108,7 @@ namespace Submission.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "dare-control-admin,dare-control-auditor")]
+        [Authorize(Roles = "orchestrator-admin,orchestrator-auditor")]
         [HttpGet("List")]
         public async Task<IActionResult> List([FromQuery] string? owner, CancellationToken ct = default)
         {

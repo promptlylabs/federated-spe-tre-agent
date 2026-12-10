@@ -60,7 +60,7 @@
                                                               
                                                                 <p class="text-muted small mb-0">#@project.Id</p>
                                                             </div>
-                                                            @if (User.IsInRole("dare-control-admin"))
+                                                            @if (User.IsInRole("orchestrator-admin"))
                                                             {
                                                                 <a href="@Url.Action("SaveProjectForm", "Project", new { ProjectId = @project.Id })" class="btn btn-sm btn-outline-primary"><span class="small">Edit</span></a>
                                                             }

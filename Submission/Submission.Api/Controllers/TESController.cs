@@ -27,10 +27,10 @@ namespace Submission.Api.Controllers
     [ApiController]
     public class TaskServiceApiController : ControllerBase
     {
-        private const string AdminRole = "dare-control-admin";
+        private const string AdminRole = "orchestrator-admin";
 
         /// <summary>Reading: an orchestrator admin (study versions) or a hospital's Agent (its own parts only).</summary>
-        private const string ReadRoles = "dare-control-admin," + FederatedCallers.AuditorRole + ",dare-federated-submitter,dare-tre-admin";
+        private const string ReadRoles = "orchestrator-admin," + FederatedCallers.AuditorRole + ",federated-submitter,tre-admin";
         private const string WriteRoles = AdminRole + "," + FederatedCallers.SubmitterRole;
         private const int DefaultPageSize = 256;
 
@@ -175,7 +175,7 @@ namespace Submission.Api.Controllers
             }
 
             // A hospital's Agent reads only its own parts; everything else is not found for it. Any other caller must be an
-            // orchestrator admin or a submitter: a hospital's human admin (dare-tre-admin, not the Agent's service account) gets
+            // orchestrator admin or a submitter: a hospital's human admin (tre-admin, not the Agent's service account) gets
             // nothing. A token that resolves to a hospital gets the hospital's view, whatever its other roles.
             var hospital = ControllerHelpers.GetAgentTre(User, _db);
             if (hospital == null && !FederatedCallers.SeesEveryStudy(User) && !User.IsInRole(FederatedCallers.SubmitterRole))

@@ -232,7 +232,7 @@ public class DoHealthCheckWork(
         keycloakSettings.ClientSecret, keycloakSettings.Proxy, keycloakSettings.ProxyAddresURL, keycloakDemoMode);
 
       // Attempt to connect to egress using current credentials
-      var token = await keycloakTokenHelper.GetTokenForUser(keycloakSettings.Username, keycloakSettings.PasswordEnc, "dare-tre-admin");
+      var token = await keycloakTokenHelper.GetTokenForUser(keycloakSettings.Username, keycloakSettings.PasswordEnc, "tre-admin");
       isHealthy = !string.IsNullOrWhiteSpace(token.token);
 
       if (!isHealthy)

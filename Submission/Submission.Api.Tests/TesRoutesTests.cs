@@ -45,17 +45,17 @@ public class TesRoutesTests
         new(new ClaimsIdentity(claims, "test", "preferred_username", ClaimTypes.Role));
 
     private static ClaimsPrincipal Admin(bool alsoSubmitter = false) =>
-        Caller(new[] { new Claim("sub", "admin-sub"), new Claim("preferred_username", "control-admin"), new Claim(ClaimTypes.Role, "dare-control-admin") }
-            .Concat(alsoSubmitter ? [new Claim(ClaimTypes.Role, "dare-federated-submitter")] : []));
+        Caller(new[] { new Claim("sub", "admin-sub"), new Claim("preferred_username", "orchestrator-admin"), new Claim(ClaimTypes.Role, "orchestrator-admin") }
+            .Concat(alsoSubmitter ? [new Claim(ClaimTypes.Role, "federated-submitter")] : []));
 
     /// <summary>DAAMS's client: the submitter role, its Keycloak subject as "sub" or, as ASP.NET maps it by default, NameIdentifier.</summary>
     private static ClaimsPrincipal Submitter(string? sub, bool mapped = false) =>
-        Caller(new[] { new Claim("preferred_username", "service-account-daams"), new Claim(ClaimTypes.Role, "dare-federated-submitter") }
+        Caller(new[] { new Claim("preferred_username", "service-account-daams"), new Claim(ClaimTypes.Role, "federated-submitter") }
             .Concat(sub == null ? [] : [new Claim(mapped ? ClaimTypes.NameIdentifier : "sub", sub)]));
 
     private static ClaimsPrincipal Auditor(bool alsoSubmitter = false) =>
-        Caller(new[] { new Claim("sub", "auditor-sub"), new Claim("preferred_username", "control-auditor"), new Claim(ClaimTypes.Role, "dare-control-auditor") }
-            .Concat(alsoSubmitter ? [new Claim(ClaimTypes.Role, "dare-federated-submitter")] : []));
+        Caller(new[] { new Claim("sub", "auditor-sub"), new Claim("preferred_username", "orchestrator-auditor"), new Claim(ClaimTypes.Role, "orchestrator-auditor") }
+            .Concat(alsoSubmitter ? [new Claim(ClaimTypes.Role, "federated-submitter")] : []));
 
     // The auditor sees every study, whoever submitted it, and reads each. Being an auditor never makes a caller the
     // orchestrator: a token that is also a submitter cancels its own study as the researcher.
@@ -153,8 +153,8 @@ public class TesRoutesTests
             else
             {
                 Assert.Equal(reads.Contains(action.Name)
-                    ? "dare-control-admin,dare-control-auditor,dare-federated-submitter,dare-tre-admin"
-                    : "dare-control-admin,dare-federated-submitter", roles);
+                    ? "orchestrator-admin,orchestrator-auditor,federated-submitter,tre-admin"
+                    : "orchestrator-admin,federated-submitter", roles);
             }
         }
     }
@@ -553,7 +553,7 @@ public class TesRoutesTests
         Assert.Null((string?)list["next_page_token"]);
     }
 
-    // A hospital's human admin (role dare-tre-admin, but not the TRE's Agent service account) is neither a hospital Agent nor
+    // A hospital's human admin (role tre-admin, but not the TRE's Agent service account) is neither a hospital Agent nor
     // an orchestrator admin: refused, never the admin view of every study.
     [Fact]
     public async Task A_tre_admin_that_is_not_a_hospital_agent_is_refused()
@@ -567,7 +567,7 @@ public class TesRoutesTests
                 HttpContext = new DefaultHttpContext
                 {
                     User = new ClaimsPrincipal(new ClaimsIdentity(
-                        [new Claim("azp", "Dare-Control-API"), new Claim("preferred_username", "tre-agent-my-tre"), new Claim(ClaimTypes.Role, "dare-tre-admin")],
+                        [new Claim("azp", "Orchestrator-API"), new Claim("preferred_username", "tre-admin-my-tre"), new Claim(ClaimTypes.Role, "tre-admin")],
                         "test", "preferred_username", ClaimTypes.Role))
                 }
             }

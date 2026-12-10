@@ -36,19 +36,19 @@
       ]
     },
     {
-      "clientId": "Dare-TRE-API",
+      "clientId": "TRE-API",
       "enabled": true,
       "publicClient": false,
-      "secret": "dev-dare-tre-api-secret",
+      "secret": "dev-tre-api-secret",
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": true,
       "serviceAccountsEnabled": false,
       "protocolMappers": [
         {
-          "name": "aud-dare-tre-api",
+          "name": "aud-tre-api",
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
-          "config": { "included.client.audience": "Dare-TRE-API", "access.token.claim": "true", "id.token.claim": "false" }
+          "config": { "included.client.audience": "TRE-API", "access.token.claim": "true", "id.token.claim": "false" }
         }
       ]
     }

@@ -36,7 +36,7 @@ namespace Agent.Api.Controllers
             _features = features;
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet("GetMemberships")]
         public List<TreMembershipDecision> GetMemberships(int projectId, bool showOnlyUnprocessed)
         {
@@ -76,7 +76,7 @@ namespace Agent.Api.Controllers
         }
 
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet("GetAllTreProjects")]
         public List<TreProject> GetAllTreProjects(bool showOnlyUnprocessed)
         {
@@ -92,7 +92,7 @@ namespace Agent.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet("GetTreProject")]
         public TreProject GetTreProject(int projectId)
         {
@@ -107,7 +107,7 @@ namespace Agent.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet("GetAllActiveTreProjects")]
         public List<TreProject> GetAllActiveTreProjects()
         {
@@ -123,7 +123,7 @@ namespace Agent.Api.Controllers
         }
 
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet("GetAllTreUsers")]
         public List<TreUser> GetAllTreUsers()
         {
@@ -138,7 +138,7 @@ namespace Agent.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet("GetAllActiveTreUsers")]
         public List<TreUser> GetAllActiveTreUsers()
         {
@@ -153,7 +153,7 @@ namespace Agent.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet("GetAllMembershipDecisions")]
         public List<TreMembershipDecision> GetAllMembershipDecisions()
         {
@@ -168,7 +168,7 @@ namespace Agent.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet("GetAllActiveMembershipDecisions")]
         public List<TreMembershipDecision> GetAllActiveMembershipDecisions()
         {
@@ -183,7 +183,7 @@ namespace Agent.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet("GetAllUndecidedMembershipDecisions")]
         public List<TreMembershipDecision> GetAllUndecidedActiveMembershipDecisions()
         {
@@ -199,7 +199,7 @@ namespace Agent.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpPost("UpdateProjects")]
         public async Task<List<TreProject>> UpdateProjects(List<TreProject> projects)
         {
@@ -270,7 +270,7 @@ namespace Agent.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpPost("UpdateMembershipDecisions")]
         public async Task<List<TreMembershipDecision>> UpdateMembershipDecisions(
             List<TreMembershipDecision> membershipDecisions)
@@ -329,7 +329,7 @@ namespace Agent.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet("SyncSubmissionWithTre")]
         public async Task<BoolReturn> SyncSubmissionWithTre()
         {

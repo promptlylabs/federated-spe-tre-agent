@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Agent.Web.Controllers
 {
-    [Authorize(Roles = "dare-tre-admin")]
+    [Authorize(Roles = "tre-admin")]
     public class HomeController : Controller
     {
         private readonly ILogger<HomeController> _logger;

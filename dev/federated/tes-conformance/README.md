@@ -3,7 +3,7 @@
 Runs GA4GH's TES compliance suite ([ga4gh/openapi-test-runner](https://github.com/ga4gh/openapi-test-runner)) against the
 dev stack's TES API (`/v1/...`, see "The TES API" in `docs/federated-tasks.md`), through `proxy.py`, which:
 
-- adds the `dare-control-admin` login the suite cannot send;
+- adds the `orchestrator-admin` login the suite cannot send;
 - with `MODE=federated`, replaces each submitted task's body with a valid federated study (keeping the suite's `name`,
   `description` and its own tags), each with its own `fed.study_id`, as DAAMS would.
 

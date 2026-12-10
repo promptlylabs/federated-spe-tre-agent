@@ -56,7 +56,7 @@ namespace Submission.Api.Controllers
             _dispatch = dispatch;
         }
 
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost]
         [Route("Enqueue")]
         [ValidateModelState]
@@ -69,7 +69,7 @@ namespace Submission.Api.Controllers
             return await new FederatedStudyIntake(_DbContext, _settings, _dispatch, _permits, _signer).SubmitAsync(task, User, HttpContext, cancellationToken);
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet]
         [Route("GetPendingTasksForTre")]
         [ValidateModelState]
@@ -88,7 +88,7 @@ namespace Submission.Api.Controllers
             return Ok(tasks.Select(x => x.ToTesTask()).ToList());
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpPost]
         [Route("ReportResult")]
         [Consumes("multipart/form-data")]
@@ -382,7 +382,7 @@ namespace Submission.Api.Controllers
         /// latest report is kept on the task and shown in GetStudyAudit; each report is also an audit-log entry. A report may
         /// come again with changed items (a failed deletion that later succeeded).
         /// </summary>
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpPost]
         [Route("ReportCleanup")]
         [ValidateModelState]
@@ -435,7 +435,7 @@ namespace Submission.Api.Controllers
             return Ok();
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpPost]
         [Route("ReportProgress")]
         [ValidateModelState]
@@ -587,7 +587,7 @@ namespace Submission.Api.Controllers
         /// Cancels a study version. A queued part, which no hospital has picked up, is cancelled at once. A part a hospital
         /// has picked up waits in canceling until that hospital confirms it withdrew the review and removed the result.
         /// </summary>
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost]
         [Route("Cancel")]
         [ValidateModelState]
@@ -793,7 +793,7 @@ namespace Submission.Api.Controllers
         }
 
         // TODO: researcher access scoped by study once study_id → project mapping exists
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet]
         [Route("GetTaskResult")]
         [ValidateModelState]

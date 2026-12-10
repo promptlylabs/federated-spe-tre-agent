@@ -29,7 +29,7 @@ namespace Agent.Api.Services
             {
                 _username = _keycloakSettings.Username;
                 _password = _keycloakSettings.PasswordEnc;
-                _requiredRole = "dare-tre-admin";
+                _requiredRole = "tre-admin";
             }
             //Log.Information("{Function} Creds are there? {Creds} with username {Username}, Password {Password} and role {Role}", "DareClientWithoutTokenHelper", _username, _password, _requiredRole);
         }

@@ -8,7 +8,7 @@ namespace Agent.Web.Controllers
     /// <summary>
     /// Controller for DMN rule management UI
     /// </summary>
-    [Authorize(Roles = "dare-tre-admin")]
+    [Authorize(Roles = "tre-admin")]
     public class DmnController : Controller
     {
         private readonly ITREClientHelper _clientHelper;

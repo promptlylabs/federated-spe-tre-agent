@@ -62,7 +62,7 @@ export default function TokenExpired() {
                 </p>
                 <ol className="text-sm text-slate-600 space-y-1.5 list-decimal list-inside marker:text-slate-400">
                   <li>Login to your Keycloak admin console</li>
-                  <li>Select the "Dare-TRE" realm</li>
+                  <li>Select the "TRE" realm</li>
                   <li>Navigate to Realm Settings</li>
                   <li>Open the "Tokens" tab</li>
                   <li>

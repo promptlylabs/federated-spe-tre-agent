@@ -15,11 +15,11 @@
             <h1 class="fs-3 mb-0">@Model.Name</h1>
         </div>
         <div class="d-flex align-items-center">
-            @if (User.IsInRole("dare-control-admin"))
+            @if (User.IsInRole("orchestrator-admin"))
             {
                 <a href="@Url.Action("SaveATre", "Tre", new { treId = Model.Id })" class="btn btn-sm btn-outline-primary me-2"><span class="small">Edit</span></a>
             }
-            @if (User.IsInRole("dare-tre-admin") && isTreAdmin)
+            @if (User.IsInRole("tre-admin") && isTreAdmin)
             {
                 <a href="@Url.Action("DownloadConfig", "Tre", new { treId = Model.Id })" class="btn btn-sm btn-primary"><span class="small">Download config</span></a>
             }
@@ -56,7 +56,7 @@
                         <p class="mb-0">
                             @Model.About
                             Last heartbeat Received: @Model.LastHeartBeatReceived
-                            @if (!string.IsNullOrEmpty(Model.KeycloakClientId) && User.IsInRole("dare-control-admin"))
+                            @if (!string.IsNullOrEmpty(Model.KeycloakClientId) && User.IsInRole("orchestrator-admin"))
                             {
                                 <span class="d-block mt-2 text-muted small">Service account client id: @Model.KeycloakClientId</span>
                             }

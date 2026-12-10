@@ -24,7 +24,7 @@ namespace Submission.Web.Controllers
         }
 
         [HttpGet]
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public IActionResult SaveATre(int treId)
         {
             if (!ModelState.IsValid) // SonarQube security
@@ -88,7 +88,7 @@ namespace Submission.Web.Controllers
         }
 
         [HttpGet]
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         public async Task<IActionResult> DownloadConfig(int treId)
         {
             if (!ModelState.IsValid) // SonarQube security
@@ -120,7 +120,7 @@ namespace Submission.Web.Controllers
 
 
         [HttpPost]
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public async Task<IActionResult> TreFormSubmission([FromBody] object arg, int id)
         {
             if (!ModelState.IsValid) // SonarQube security

@@ -43,7 +43,7 @@ namespace Submission.Api.Tests
                 [
                     new Claim("azp", "tre-a-client"),
                     new Claim("preferred_username", "service-account-tre-a-client"),
-                    new Claim(ClaimTypes.Role, "dare-tre-admin")
+                    new Claim(ClaimTypes.Role, "tre-admin")
                 ], "Test");
                 var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), "Test");
                 return Task.FromResult(AuthenticateResult.Success(ticket));
