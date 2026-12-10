@@ -20,7 +20,7 @@ Vault runs in dev mode: everything is in memory, so each start makes a new signi
 
 On start, three one-shot steps prepare the test data:
 - `seed-tre` registers the TREs `my-tre` and `other-tre` in Submission. `other-tre` has no Agent on this stack, so its part of a study version stays `queued` until the version ends: it shows a study sent to two hospitals, one of which has not answered yet. A study with several hospitals needs at least 2 to release, and most studies here name both; a study that names only `my-tre` is released from its result alone (ANZE-6205). With one Agent, a study that names both hospitals is never ready for aggregation: one `my-tre` rejects ends `incomplete` at the next sweep (every 15 s here), and one it releases stays `open` until its deadline (30 minutes here), then ends `incomplete`;
-- `seed-dataset` uploads `data/cohort.csv` as `dataset/cohort_2024/cohort.csv`, and `data/schema.json` next to it (every task needs it). The demo's synthetic type 2 diabetes cohorts are in `data/demo/` (see its README);
+- `seed-dataset` uploads `data/cohort.csv` as `dataset/cohort_2024/cohort.csv`, and `data/schema.json` next to it (every task needs it). The demo's synthetic diabetes extracts (one per hospital, linking primary care and hospital records) are in `data/demo/` (see its README);
 - `seed-egress-creds` stores the `egress-app` login (realm `tre-test`) in the Egress app, so the app can send decisions back to the Agent.
 
 If the stored login cannot be used (for example it was stored before the Egress app moved to `Shared/FiveSafesTes.Core`, whose encryption format is different, or with another `EncryptionSettings:Key`), the Egress API cannot send decisions to the Agent. Run the step again; it replaces the stored login:
@@ -149,7 +149,7 @@ docker volume ls --filter label=fed.task-id
 
 ## Three hospitals
 
-The profile `demo` adds three simulated hospitals, `hospital-a`, `hospital-b` and `hospital-c`. Each has its own Agent, its own RustFS with its own synthetic type 2 diabetes dataset (`data/demo/`, uploaded as `t2d_hospital_a`, `_b`, `_c`), its own Egress app (API, page and database) and its own reviewer:
+The profile `demo` adds three simulated hospitals, `hospital-a`, `hospital-b` and `hospital-c`. Each has its own Agent, its own RustFS with its own synthetic diabetes extract (`data/demo/`, uploaded as `t2d_hospital_a`, `_b`, `_c`), its own Egress app (API, page and database) and its own reviewer:
 
 | Hospital | Review page | Egress API | Reviewer |
 |---|---|---|---|
@@ -174,7 +174,7 @@ Notes:
 
 `demo.sh` runs the PoC's demo on the three hospitals, in plain language, for a recorded or live demo:
 
-1. **Main path.** A type 2 diabetes study (`code/t2d_by_age.py`: the number of diabetics, their mean age, and an ACRO table by age band) is submitted through the TES API as DAAMS's client, with one dataset per hospital. Each hospital checks and runs the code on its own data. The reviewers at A and B approve, the reviewer at C rejects. The study is pooled from A and B: 229 people with type 2 diabetes, mean age 64.5. The 18–39 band (7 people) is withheld, and with it the next-smallest band (80+), so the withheld one can't be worked out from the total. The study's audit records C's rejection. The expected numbers are in `data/demo/README.md`.
+1. **Main path.** A study asks whether people with type 2 diabetes whose HbA1c is poorly controlled are admitted to hospital for a complication more often (`code/dm_control_admissions.py`: admissions per HbA1c band, and an ACRO table of admissions by reason). It is submitted through the TES API as DAAMS's client, with one dataset per hospital: each hospital's own extract, linking its primary care and hospital records. Each hospital checks and runs the code on its own data. The reviewers at A and B approve. The reviewer at C blocks its result: its ACRO table has a cell of 2 amputations, and C's own rule is not to release cells under 10. The study is pooled from A and B: 2,399 people, admitted at 6.3%, 7.7%, 11.3% and 18.1% by HbA1c band, so the poorly controlled are admitted 2.9 times as often. The 7 amputations are withheld, and with them the next-smallest reason (diabetic foot), so the withheld count can't be worked out from the total. The study's audit records C's rejection. The expected numbers are in `data/demo/README.md`.
 2. **R1.** Code that opens a network connection (`code/open_socket.py`) is refused by every hospital's code scan, before any data is read.
 
 ```bash
