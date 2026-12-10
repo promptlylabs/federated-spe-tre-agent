@@ -190,11 +190,12 @@ public class AggregationTests
 
             var ended = await Await.UntilStudyAsync(stack, version.VersionId!, s => s.Outcome is "result_ready" or "failed", PoolWait);
             Assert.Equal("result_ready", ended.Outcome);
-            var mine = JsonDocument.Parse((await stack.Submission.GetResultAsync(version.Id!))!.Bytes).RootElement.GetProperty("result").GetProperty("value");
+            // The hospital's own result reaches the orchestrator encrypted; only the aggregator read it to release it on its own.
+            var mine = (await stack.Submission.GetResultAsync(version.Id!))!.Bytes;
+            Assert.Equal("crypt4gh", Encoding.ASCII.GetString(mine, 0, 8));
             var pooled = JsonDocument.Parse((await stack.Results.GetPooledAsync(version.VersionId!))!).RootElement;
             Assert.Equal(1, pooled.GetProperty("sites").GetInt32());
             Assert.Equal(12, pooled.GetProperty("result").GetProperty("n").GetInt32());
-            Assert.Equal(mine.GetRawText(), pooled.GetProperty("result").GetProperty("value").GetRawText());
         }
         finally
         {
