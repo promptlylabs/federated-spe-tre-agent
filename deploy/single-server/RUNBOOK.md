@@ -105,6 +105,23 @@ realms do not change. But Dare-Control already exists, so the new hospital's cli
    service account the realm role `dare-tre-admin`.
 4. Run `fed.sh restart submission-api agent-<name>`.
 
+## Give someone the audit role
+
+The role `dare-control-auditor` reads every study's audit trail and views, never a result file, and changes nothing
+(`docs/orchestrator-access.md`). It needs a Submission with ANZE-6227: update to a commit that has it first.
+
+A new deployment gets the role, and Keycloak's login and admin events, from the dev realm. A deployment whose
+Dare-Control realm already exists does not, because Keycloak imports a realm only once. Add them once, by hand:
+
+1. In Keycloak's admin console (tailnet, port 8440), realm Dare-Control: Realm roles > Create role, name
+   `dare-control-auditor`.
+2. Realm settings > Events: under User events settings, turn on Save events; under Admin events settings, turn on Save
+   events and Include representation. Set the expiration to at least `AuditRetentionDays` (one year).
+3. For each auditor: Users > Add user (a named person, never shared), set a password, then Role mapping > Assign role
+   `dare-control-auditor`. Give them no other role.
+
+To remove someone's access, delete the user or remove the role (the change shows in the admin events).
+
 ## Rotate the signing key
 
 1. Get the root token from 1Password. Then rotate the key:
