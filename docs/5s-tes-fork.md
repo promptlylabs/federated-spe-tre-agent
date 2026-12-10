@@ -1,8 +1,20 @@
 # What this repository takes from 5S-TES, and what it changed
 
-This repository is a modified copy of [Five Safes TES](https://github.com/SwanseaUniversityMedical/5s-Tes) (5S-TES), from Swansea University, under the Apache License 2.0 (`LICENSE`). The federated SPE for SPMS is built on it. This document says which parts of 5S-TES the federated SPE uses, which parts it does not use, what it changed, and why.
+This repository is a modified copy of [Five Safes TES](https://github.com/SwanseaUniversityMedical/5s-Tes) (5S-TES), from Swansea University, under the Apache License 2.0 (`licenses/Apache-2.0.txt`). The federated SPE for SPMS is built on it. This document says where each part of the repository comes from, which parts of 5S-TES the federated SPE uses, which parts it does not use, what it changed, and why.
 
-Status: 2026-11-27. The marking of modified files that the licence asks for is ANZE-6061.
+Status: 2026-12-10.
+
+## Where each part comes from
+
+| Part | From | Licence | What Promptly Health did |
+|---|---|---|---|
+| Submission, the Agent, the shared core library, the credentials service, Teleport and the other 5S-TES components | [5S-TES](https://github.com/SwanseaUniversityMedical/5s-Tes), last synced at commit `217614eab7e9275194d8f3f7da4b2e972f0d10f2` (14 October 2026) | Apache 2.0 | Changed the parts the federated SPE uses, and added the federated code next to them (see below); the rest is unchanged |
+| GA4GH TES model classes (mostly `Shared/FiveSafesTes.Core/Models/Tes`) | Microsoft, included in 5S-TES | MIT (`licenses/MIT-Microsoft.txt`) | Unchanged; each file keeps its header |
+| The Data Egress app (`Egress/Data-Egress-API`, `Egress/Data-Egress-UI`) | [DARE-Control](https://github.com/SwanseaUniversityMedical/DARE-Control), commit `573be5fc6295bd91417e69b8ddaaeb594a259be2` | Apache 2.0 | Added the federated review and its tests (`Egress/README.md`) |
+| The federated SPE: the orchestrator's study workflow and TES API for DAAMS, permit checks, task signing, the aggregator, small-number checks, result encryption, node keys and signed results, the audit trail and roles, the runner image and code scan, the dev stack, the demo and these docs | Promptly Health | Proprietary (`LICENSE`) | Written for this project |
+| Front-end libraries (Bootstrap, jQuery, jQuery Validation, DataTables, clipboard.js, Font Awesome) | Their projects, as bundled by 5S-TES and DARE-Control | Their own, in their folders and file headers | Unchanged |
+
+In numbers, since the 5S-TES commit above: of its 855 files, 804 are unchanged, 44 were changed and 7 were removed. 494 files were added: 136 are the Data Egress app from DARE-Control, and 358 are Promptly Health's (65 of them database migrations). Every change is in this repository's git history. `NOTICE` lists the sources with their copyright, and neither 5S-TES nor DARE-Control ships a `NOTICE` file of its own.
 
 ## In short
 
@@ -62,6 +74,5 @@ The federated SPE adds its own code next to the 5S-TES code, with "Federated" in
 ## Open points
 
 - **Remove the native pipeline.** After the PoC: delete the parts in "What the federated SPE does not use", and move the federated code into projects of its own. Then decide if the remaining shells are worth keeping or are simpler to write again. That depends on the production design: SPMS's SPE operator may start the run at a hospital, and the output review may move to Lake Admin (Dev 09).
-- **Security between the services.** Every call carries a Keycloak token, each hospital has its own client, and the routes check roles. Before production: TLS on every connection (the dev stack uses plain HTTP), signed results (ANZE-6014), a token kept until it expires instead of a new one for each call (ANZE-6023), and possibly mutual TLS for the Agents.
+- **Security between the services.** Every call carries a Keycloak token, each hospital has its own client, and the routes check roles. Before production: TLS on every connection (the dev stack uses plain HTTP), a token kept until it expires instead of a new one for each call (ANZE-6023), and possibly mutual TLS for the Agents.
 - **More runner images.** A researcher can name an image, but each hospital runs only the images in its `ApprovedImages`. For R or other languages, the plan is more runner images with the same contract (`run-analysis`, `result.json`, locked down), not images of the researcher's choice.
-- **Marking modified files** as the Apache License asks: ANZE-6061.
