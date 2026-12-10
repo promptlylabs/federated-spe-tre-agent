@@ -217,6 +217,9 @@ namespace Agent.Api.Models
         /// <summary>The crypt4gh CLI (GA4GH), installed in the image like Semgrep.</summary>
         public string Crypt4ghPath { get; set; } = "/opt/crypt4gh/bin/crypt4gh";
 
+        /// <summary>How long one crypt4gh run may take before it is stopped (the poll then tries again).</summary>
+        public int Crypt4ghTimeoutSeconds { get; set; } = 60;
+
         /// <summary>Hospital role: the aggregator's crypt4gh public key; a released result is encrypted to it. Unset: nothing is released.</summary>
         public string? AggregatorPublicKeyPath { get; set; }
 

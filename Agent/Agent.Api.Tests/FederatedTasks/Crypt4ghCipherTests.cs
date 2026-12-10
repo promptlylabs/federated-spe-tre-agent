@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using Agent.Api.FederatedTasks;
 using Agent.Api.Models;
+using FiveSafesTes.Core.Models.FederatedTasks;
 using Xunit;
 
 namespace Agent.Api.Tests.FederatedTasks;
@@ -65,6 +66,42 @@ public sealed class Crypt4ghCipherTests : IDisposable
         var encrypted = await Cipher(otherPk).EncryptAsync(Result, CancellationToken.None);
 
         Assert.Null(await Cipher(null, sk, "pw").DecryptAsync(encrypted, CancellationToken.None));
+    }
+
+    // A result near the size limit is larger than the pipe's buffer: with another key the CLI stops reading early, and the
+    // result must still read as unreadable, not break the poll.
+    [SkippableFact]
+    public async Task A_large_result_encrypted_to_another_key_does_not_decrypt()
+    {
+        Skip.If(Bin == null, "crypt4gh is not installed");
+        var (sk, _) = KeyPair("aggregator", "pw");
+        var (_, otherPk) = KeyPair("other", "pw");
+        var large = Enumerable.Repeat((byte)'x', FederatedResultLimits.MaxResultBytes).ToArray();
+
+        var encrypted = await Cipher(otherPk).EncryptAsync(large, CancellationToken.None);
+
+        Assert.Null(await Cipher(null, sk, "pw").DecryptAsync(encrypted, CancellationToken.None));
+    }
+
+    // A CLI that hangs is stopped after the time limit, so it can't hold up the poll; the work is tried again later.
+    [Fact]
+    public async Task A_hung_cli_is_stopped_after_the_time_limit()
+    {
+        var script = Path.Combine(_dir, "hang.sh");
+        await File.WriteAllTextAsync(script, "#!/bin/sh\nsleep 30\n");
+        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var key = Path.Combine(_dir, "key");
+        await File.WriteAllTextAsync(key, "not a key");
+        var cipher = new Crypt4ghCipher(new FederatedTaskSettings
+        {
+            Crypt4ghPath = script, Crypt4ghTimeoutSeconds = 1, AggregatorPublicKeyPath = key, AggregatorPrivateKeyPath = key
+        });
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        await Assert.ThrowsAsync<ResultCipherException>(() => cipher.EncryptAsync(Result, CancellationToken.None));
+        await Assert.ThrowsAsync<ResultCipherException>(() => cipher.DecryptAsync(Result, CancellationToken.None));
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10));
     }
 
     [SkippableFact]

@@ -70,14 +70,33 @@ namespace Agent.Api.FederatedTasks
                 throw new ResultCipherException($"crypt4gh at {settings.Crypt4ghPath} could not be started: {ex.Message}");
             }
 
+            // A run that hangs is stopped, so it can't hold up the poll; the caller tries again at the next one.
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, settings.Crypt4ghTimeoutSeconds)));
             using var output = new MemoryStream();
-            var copy = process.StandardOutput.BaseStream.CopyToAsync(output, ct);
-            var error = process.StandardError.ReadToEndAsync(ct);
-            await process.StandardInput.BaseStream.WriteAsync(input, ct);
-            process.StandardInput.Close();
-            await Task.WhenAll(copy, error);
-            await process.WaitForExitAsync(ct);
-            return (process.ExitCode, output.ToArray(), await error);
+            try
+            {
+                var copy = process.StandardOutput.BaseStream.CopyToAsync(output, timeout.Token);
+                var error = process.StandardError.ReadToEndAsync(timeout.Token);
+                try
+                {
+                    await process.StandardInput.BaseStream.WriteAsync(input, timeout.Token);
+                    process.StandardInput.Close();
+                }
+                catch (IOException)
+                {
+                    // The CLI stopped reading early (for example, a header encrypted to another key): its exit code says why.
+                }
+
+                await Task.WhenAll(copy, error);
+                await process.WaitForExitAsync(timeout.Token);
+                return (process.ExitCode, output.ToArray(), await error);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                throw new ResultCipherException($"crypt4gh did not finish within {settings.Crypt4ghTimeoutSeconds} seconds and was stopped");
+            }
         }
 
         private static string LastLine(string text) =>
