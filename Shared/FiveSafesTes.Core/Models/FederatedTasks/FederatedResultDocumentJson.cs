@@ -40,6 +40,8 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         public static byte[] SerializeAnalysis(FederatedAnalysisResultDocument doc) =>
             JsonSerializer.SerializeToUtf8Bytes(doc, SerializeOptions);
 
+        public static bool IsSha256Hex(string value) => Sha256Pattern.IsMatch(value);
+
         public static string Sha256Hex(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
         private static readonly string[] RequiredTopFields =

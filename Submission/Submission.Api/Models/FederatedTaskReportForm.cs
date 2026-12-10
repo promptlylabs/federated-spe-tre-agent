@@ -22,6 +22,9 @@ namespace Submission.Api.Models
         /// <summary>Lowercase hex SHA-256 of the code-scan rules the Agent applied. Accepted on every state.</summary>
         public string? ScanRulesSha256 { get; set; }
 
+        /// <summary>COMPLETE only: lowercase hex SHA-256 of the plaintext result the hospital's reviewer approved. The file is its crypt4gh encryption.</summary>
+        public string? ResultSha256 { get; set; }
+
         /// <summary>For a CANCELED report: <c>input_checks</c> or <c>output_approval</c>.</summary>
         public string? RejectedAt { get; set; }
     }

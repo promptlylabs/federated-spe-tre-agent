@@ -175,16 +175,18 @@ namespace Submission.Api.Controllers
                     return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask, "a file must not be sent with an error report");
                 }
 
-                if (form.DatasetSha256 is not null && !Sha256Hex.IsMatch(form.DatasetSha256))
-                {
-                    return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask, "DatasetSha256 must be 64 lowercase hex characters");
-                }
             }
-            else if (files.Count != 1 || files[0].Name != FederatedReportFields.ResultFile || form.DatasetSha256 is not null)
+            else if (files.Count != 1 || files[0].Name != FederatedReportFields.ResultFile)
             {
-                // DatasetSha256 comes from the result document on COMPLETE, so the form field is not accepted.
                 return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask,
-                    $"a COMPLETE report needs exactly one file part named '{FederatedReportFields.ResultFile}' and no DatasetSha256 field");
+                    $"a COMPLETE report needs exactly one file part named '{FederatedReportFields.ResultFile}'");
+            }
+
+            // On any report: the hash of the dataset the code ran on (not a data value), for the audit. On COMPLETE it can't
+            // come from the result, which is encrypted.
+            if (form.DatasetSha256 is not null && !Sha256Hex.IsMatch(form.DatasetSha256))
+            {
+                return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask, "DatasetSha256 must be 64 lowercase hex characters");
             }
 
             if (!Guid.TryParse(form.TaskId, out var taskId))
@@ -217,10 +219,10 @@ namespace Submission.Api.Controllers
             if (state == TesState.COMPLETEEnum)
             {
                 var file = files[0];
-                if (file.Length > FederatedResultLimits.MaxResultBytes)
+                if (file.Length > FederatedResultLimits.MaxEncryptedResultBytes)
                 {
                     return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.ResultTooLarge,
-                        $"the result file must be at most {FederatedResultLimits.MaxResultBytes} bytes");
+                        $"the result file must be at most {FederatedResultLimits.MaxEncryptedResultBytes} bytes");
                 }
 
                 byte[] bytes;
@@ -232,21 +234,26 @@ namespace Submission.Api.Controllers
                 }
 
                 // Length is checked again on the bytes actually read, not only on the length the client declared.
-                if (bytes.Length > FederatedResultLimits.MaxResultBytes)
+                if (bytes.Length > FederatedResultLimits.MaxEncryptedResultBytes)
                 {
                     return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.ResultTooLarge,
-                        $"the result file must be at most {FederatedResultLimits.MaxResultBytes} bytes");
+                        $"the result file must be at most {FederatedResultLimits.MaxEncryptedResultBytes} bytes");
                 }
 
-                var validation = FederatedResultDocumentJson.Validate(bytes, task);
-                if (!validation.IsValid)
+                // The file is the result encrypted to the aggregator's key (crypt4gh): Submission can't read it. The hospital
+                // declares the plaintext's hash, the one its reviewer approved; the aggregator checks it after decrypting.
+                var sha = form.ResultSha256;
+                if (sha is null || !FederatedResultDocumentJson.IsSha256Hex(sha))
                 {
-                    return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidResult, validation.Message!);
+                    return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidResult,
+                        "ResultSha256 must be the SHA-256 (64 lowercase hex) of the result the hospital's reviewer approved");
                 }
 
                 // The client's file name is never used: the key is built only from server-known values.
-                var sha = FederatedResultDocumentJson.Sha256Hex(bytes);
-                var key = FederatedResultKeys.For(task.TreId, task.TaskId, sha);
+                var ciphertextSha = FederatedResultDocumentJson.Sha256Hex(bytes);
+                // Named by the stored bytes' own hash: each encryption differs, so a resend racing the first release writes
+                // another key and can never overwrite the file the database points to.
+                var key = FederatedResultKeys.For(task.TreId, task.TaskId, ciphertextSha);
                 try
                 {
                     await _resultStore.PutAsync(key, bytes, cancellationToken);
@@ -259,16 +266,15 @@ namespace Submission.Api.Controllers
                 }
 
                 var bucket = _resultStore.Bucket;
-                var datasetSha = validation.DatasetSha256;
-                var n = validation.AnalysisDocument!.Result.N;
                 apply = t =>
                 {
+                    // The hospital's n and dataset hash come from the aggregator, which alone reads the result.
                     t.MoveTo(FederatedTaskPhase.Released, DateTime.UtcNow, FederatedActor.Hospital(t.TreName));
-                    t.ResultN = n;
                     t.ResultBucket = bucket;
                     t.ResultKey = key;
                     t.ResultSha256 = sha;
-                    t.DatasetSha256 = datasetSha;
+                    t.ResultCiphertextSha256 = ciphertextSha;
+                    t.DatasetSha256 = form.DatasetSha256;
                     t.ScanRulesVersion = form.ScanRulesVersion;
                     t.ScanRulesSha256 = form.ScanRulesSha256;
                 };
@@ -813,8 +819,8 @@ namespace Submission.Api.Controllers
                 return Error(StatusCodes.Status404NotFound, FederatedTaskErrorCodes.ResultNotFound, "the result file is missing from storage");
             }
 
-            // Never serve bytes that do not match what was validated and recorded at upload.
-            if (FederatedResultDocumentJson.Sha256Hex(bytes) != task.ResultSha256)
+            // Never serve bytes that do not match what was stored at upload: the ciphertext's own hash.
+            if (FederatedResultDocumentJson.Sha256Hex(bytes) != task.ResultCiphertextSha256)
             {
                 Log.Error("The stored result of federated task {TaskId} failed its integrity check", task.TaskId);
                 return Error(StatusCodes.Status500InternalServerError, FederatedTaskErrorCodes.InternalError,
@@ -828,8 +834,9 @@ namespace Submission.Api.Controllers
                 return notRecorded;
             }
 
+            // Only ever the ciphertext: only the aggregator can read a hospital's result.
             Response.Headers["X-Content-Type-Options"] = "nosniff";
-            return File(bytes, "application/json", $"{task.TaskId}.json");
+            return File(bytes, "application/octet-stream", $"{task.TaskId}.c4gh");
         }
 
         /// <summary>

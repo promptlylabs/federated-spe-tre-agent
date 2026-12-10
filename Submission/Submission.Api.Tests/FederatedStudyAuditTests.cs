@@ -228,6 +228,7 @@ namespace Submission.Api.Tests
             partA.ResultBucket = _store.Bucket;
             partA.ResultKey = "1/a.json";
             partA.ResultSha256 = FederatedResultDocumentJson.Sha256Hex(hospital);
+            partA.ResultCiphertextSha256 = partA.ResultSha256;
             _store.Objects["1/a.json"] = hospital;
             _db.SaveChanges();
             return (version, partA.TaskId.ToString(), pooled, hospital);

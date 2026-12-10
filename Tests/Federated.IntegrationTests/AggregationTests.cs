@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Xunit;
@@ -49,16 +50,24 @@ public class AggregationTests
         var (version, ended) = await PoolAsync(Code.MeanAge, new JsonObject { ["n"] = 20, ["mean_age"] = 30.0 });
 
         Assert.Equal("result_ready", ended.Outcome);
-        var mine = JsonDocument.Parse((await stack.Submission.GetResultAsync(version.Id!))!.Bytes).RootElement.GetProperty("result").GetProperty("value");
-        var (myN, myMean) = (mine.GetProperty("n").GetInt32(), mine.GetProperty("mean_age").GetDouble());
+        // my-tre's result leaves the hospital encrypted to the aggregator: GetTaskResult serves only those bytes, not JSON.
+        var mine = (await stack.Submission.GetResultAsync(version.Id!))!.Bytes;
+        Assert.Equal("crypt4gh", Encoding.ASCII.GetString(mine, 0, 8));
+        Assert.ThrowsAny<JsonException>(() => JsonDocument.Parse(mine));
+        // Its n, as the aggregator read it and the SPMS reviewer sees it: a number, or "<10" when below the minimum.
+        var (_, tes) = await stack.Submission.TesAsync(HttpMethod.Get, $"/v1/tasks/{version.VersionId}?view=BASIC");
+        var shownN = tes!["logs"]![0]!["metadata"]![$"hospital.{StackSettings.Tre}.n"]!.GetValue<string>();
         var pooledBytes = await stack.Results.GetPooledAsync(version.VersionId!);
         Assert.NotNull(pooledBytes);
         Assert.Equal(ended.PooledResultSha256, SubmissionClient.CodeSha256Bytes(pooledBytes));
         var pooled = JsonDocument.Parse(pooledBytes).RootElement;
         Assert.Equal(2, pooled.GetProperty("sites").GetInt32());
         var value = pooled.GetProperty("result").GetProperty("value");
-        Assert.Equal(myN + 20, value.GetProperty("n").GetInt32());
-        Assert.Equal((myN * myMean + 20 * 30.0) / (myN + 20), value.GetProperty("mean_age").GetDouble(), 9);
+        var myN = value.GetProperty("n").GetInt32() - 20;
+        Assert.True(myN > 0);
+        Assert.Equal(myN < 10 ? "<10" : myN.ToString(), shownN);
+        // my-tre's own mean can't be read here any more (only the aggregator decrypts it); the pooled mean combines it.
+        Assert.True(double.IsFinite(value.GetProperty("mean_age").GetDouble()));
 
         // The pooled result read back, hash checked, and the audit trail of how it was produced.
         var (status, served) = await stack.Submission.GetStudyResultAsync(version.VersionId!);
@@ -108,6 +117,25 @@ public class AggregationTests
             if (DateTime.UtcNow > until) throw new TimeoutException($"study version {versionId}: no clean-up from my-tre after {Await.PhaseWait}");
             await Task.Delay(TimeSpan.FromSeconds(15));
         }
+    }
+
+    // A result the aggregator can't decrypt is never pooled: the study fails with a fixed code and nothing is released.
+    [SkippableFact]
+    public async Task A_result_encrypted_to_another_key_fails_the_study()
+    {
+        stack.EnsureReady();
+        var studyId = $"study-{Guid.NewGuid():N}";
+        var version = await stack.Submission.EnqueueCodeAsync("cohort_2024", Code.MeanAge, sites: StackSettings.BothHospitals, studyId: studyId);
+        var otherTaskId = (await stack.Submission.GetStudyVersionAsync(version.VersionId!)).Hospitals.Single(h => h.Tre == StackSettings.OtherTre).TaskId;
+        await stack.OtherTre.ReleaseAsync(otherTaskId, studyId, new JsonObject { ["n"] = 20, ["mean_age"] = 30.0 },
+            publicKey: await Crypt4gh.OtherPublicKeyAsync());
+        await Await.UntilSettledAsync(stack, version.Id!, Await.PhaseWait);
+        await stack.Egress.DecideAsync(version.Id!, approve: true, reason: null);
+
+        var ended = await Await.UntilStudyAsync(stack, version.VersionId!, s => s.Outcome is "result_ready" or "failed", PoolWait);
+
+        Assert.Equal(("failed", "result_unreadable"), (ended.Outcome, ended.AggregationErrorCode));
+        Assert.Null(await stack.Results.GetPooledAsync(version.VersionId!));
     }
 
     [SkippableFact]
@@ -162,11 +190,12 @@ public class AggregationTests
 
             var ended = await Await.UntilStudyAsync(stack, version.VersionId!, s => s.Outcome is "result_ready" or "failed", PoolWait);
             Assert.Equal("result_ready", ended.Outcome);
-            var mine = JsonDocument.Parse((await stack.Submission.GetResultAsync(version.Id!))!.Bytes).RootElement.GetProperty("result").GetProperty("value");
+            // The hospital's own result reaches the orchestrator encrypted; only the aggregator read it to release it on its own.
+            var mine = (await stack.Submission.GetResultAsync(version.Id!))!.Bytes;
+            Assert.Equal("crypt4gh", Encoding.ASCII.GetString(mine, 0, 8));
             var pooled = JsonDocument.Parse((await stack.Results.GetPooledAsync(version.VersionId!))!).RootElement;
             Assert.Equal(1, pooled.GetProperty("sites").GetInt32());
             Assert.Equal(12, pooled.GetProperty("result").GetProperty("n").GetInt32());
-            Assert.Equal(mine.GetRawText(), pooled.GetProperty("result").GetProperty("value").GetRawText());
         }
         finally
         {

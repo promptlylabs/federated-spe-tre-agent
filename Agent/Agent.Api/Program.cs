@@ -442,6 +442,7 @@ void AddDependencies(WebApplicationBuilder builder, ConfigurationManager configu
     builder.Services.AddScoped<ICodeRunner>(sp => new DockerCodeRunner(sp.GetRequiredService<IDockerClient>(),
         sp.GetRequiredService<FederatedTaskSettings>(), configuration["TreName"]));
     builder.Services.AddSingleton<ICodeScanner, SemgrepCodeScanner>();
+    builder.Services.AddSingleton<IResultCipher, Crypt4ghCipher>();
     builder.Services.AddScoped<IFederatedTaskExecution, CodeExecution>();
     builder.Services.AddScoped<IResultOutputStore, MinioResultOutputStore>();
     builder.Services.AddScoped<ICleanupRecordStore, MinioCleanupRecordStore>();

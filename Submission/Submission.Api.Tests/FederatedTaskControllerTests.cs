@@ -1167,13 +1167,24 @@ namespace Submission.Api.Tests
                 DatasetSha256 = fields.GetValueOrDefault(FederatedReportFields.DatasetSha256),
                 RejectedAt = fields.GetValueOrDefault(FederatedReportFields.RejectedAt),
                 ScanRulesVersion = fields.GetValueOrDefault(FederatedReportFields.ScanRulesVersion),
-                ScanRulesSha256 = fields.GetValueOrDefault(FederatedReportFields.ScanRulesSha256)
+                ScanRulesSha256 = fields.GetValueOrDefault(FederatedReportFields.ScanRulesSha256),
+                ResultSha256 = fields.GetValueOrDefault(FederatedReportFields.ResultSha256)
             };
             return controller.ReportResult(form);
         }
 
-        private static Task<IActionResult> ReportComplete(FederatedTaskController controller, FederatedTask task, byte[]? content = null, string fileName = "result.json") =>
-            ReportAs(controller, Fields(task.TaskId, "COMPLETE"), (FederatedReportFields.ResultFile, fileName, content ?? ValidResult(task)));
+        /// <summary>
+        /// A release as the Agent sends it: the file (the ciphertext; Submission doesn't read it, so any bytes stand in) and the
+        /// approved plaintext's hash, by default the file's own hash.
+        /// </summary>
+        private static Task<IActionResult> ReportComplete(FederatedTaskController controller, FederatedTask task, byte[]? content = null, string fileName = "result.json",
+            string? approvedSha = null)
+        {
+            var bytes = content ?? ValidResult(task);
+            var fields = Fields(task.TaskId, "COMPLETE");
+            fields[FederatedReportFields.ResultSha256] = approvedSha ?? FederatedResultDocumentJson.Sha256Hex(bytes);
+            return ReportAs(controller, fields, (FederatedReportFields.ResultFile, fileName, bytes));
+        }
 
         private static async Task<TesTask> GetTask(ApplicationDbContext db, Guid id)
         {
@@ -1182,39 +1193,24 @@ namespace Submission.Api.Tests
         }
 
         [Fact]
-        public async Task Report_complete_of_code_task_releases_analysis_result_with_dataset_hash()
-        {
-            using var db = NewDb();
-            var seeded = SeededTask(db);
-            seeded.Operation = "run-analysis";
-            db.SaveChanges();
-            const string datasetSha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-            var json = "{\"schemaVersion\":1,\"taskId\":\"" + seeded.TaskId.ToString("D") + "\",\"tre\":\"tre-a\"," +
-                "\"studyId\":\"study-1\",\"operation\":\"run-analysis\",\"dataset\":\"cohort_2024\"," +
-                "\"datasetSha256\":\"" + datasetSha + "\",\"completedAt\":\"2026-11-04T10:00:00+00:00\"," +
-                "\"result\":{\"kind\":\"analysis\",\"n\":3,\"value\":{\"mean_age\":40.0,\"n\":3}}}";
-
-            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client"), seeded, System.Text.Encoding.UTF8.GetBytes(json));
-
-            Assert.IsType<OkObjectResult>(result);
-            var row = db.FederatedTasks.AsNoTracking().Single();
-            Assert.Equal(FederatedTaskPhase.Released, row.Phase);
-            Assert.Equal(datasetSha, row.DatasetSha256);
-        }
-
-        [Fact]
         public async Task Report_complete_stores_file_and_returns_location()
         {
             using var db = NewDb();
             var store = new FakeResultStore();
             var seeded = SeededTask(db);
-            var bytes = ValidResult(seeded);
-            var sha = FederatedResultDocumentJson.Sha256Hex(bytes);
+            // The ciphertext is stored as sent; Submission can't read it and doesn't try (not even that it's JSON).
+            var bytes = System.Text.Encoding.UTF8.GetBytes("crypt4gh\u0001 not readable here");
+            var sha = new string('e', 64);
 
-            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, bytes);
+            var fields = Fields(seeded.TaskId, "COMPLETE");
+            fields[FederatedReportFields.ResultSha256] = sha;
+            fields[FederatedReportFields.DatasetSha256] = new string('b', 64);
+
+            var result = await ReportAs(AgentControllerFor(db, "tre-a-client", store), fields, (FederatedReportFields.ResultFile, "result.json", bytes));
 
             var response = Assert.IsType<FederatedReportResponse>(Assert.IsType<OkObjectResult>(result).Value);
-            var key = $"1/{seeded.TaskId}/{sha}.json";
+            // Named by the stored bytes' own hash: a resend (other ciphertext, same plaintext) can never overwrite it.
+            var key = $"1/{seeded.TaskId}/{FederatedResultDocumentJson.Sha256Hex(bytes)}.c4gh";
             Assert.True(response.Result);
             Assert.Equal("federated-results", response.ResultBucket);
             Assert.Equal(key, response.ResultKey);
@@ -1227,9 +1223,10 @@ namespace Submission.Api.Tests
             Assert.Equal("federated-results", row.ResultBucket);
             Assert.Equal(key, row.ResultKey);
             Assert.Equal(sha, row.ResultSha256);
+            Assert.Equal(FederatedResultDocumentJson.Sha256Hex(bytes), row.ResultCiphertextSha256);
+            // The dataset hash comes with the release, as with an error report; the n only from the aggregator.
+            Assert.Null(row.ResultN);
             Assert.Equal(new string('b', 64), row.DatasetSha256);
-            // The hospital's n, kept for the SPMS reviewer (the study's metadata shows it once released).
-            Assert.Equal(2, row.ResultN);
             Assert.NotNull(row.CompletedAt);
         }
 
@@ -1247,7 +1244,6 @@ namespace Submission.Api.Tests
             var metadata = task.Logs![0].Metadata;
             Assert.Equal("federated-results", metadata["result_bucket"]);
             Assert.Equal(FederatedResultDocumentJson.Sha256Hex(bytes), metadata["result_sha256"]);
-            Assert.Equal(new string('b', 64), metadata["dataset_sha256"]);
         }
 
         [Fact]
@@ -1289,39 +1285,48 @@ namespace Submission.Api.Tests
             var store = new FakeResultStore();
             var seeded = SeededTask(db);
 
-            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, new byte[FederatedResultLimits.MaxResultBytes + 1]);
+            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, new byte[FederatedResultLimits.MaxEncryptedResultBytes + 1]);
 
             AssertError(result, 400, FederatedTaskErrorCodes.ResultTooLarge);
             Assert.Empty(store.Objects);
             Assert.Equal(TesState.QUEUEDEnum, db.FederatedTasks.AsNoTracking().Single().State);
         }
 
-        [Fact]
-        public async Task Report_complete_invalid_document_returns_invalid_result()
+        // A release must say which result its reviewer approved: the hash travels with the ciphertext.
+        [Theory]
+        [InlineData(null)]
+        [InlineData("abc")]
+        [InlineData("EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE")]
+        public async Task A_release_without_the_approved_hash_is_invalid_result(string? approvedSha)
         {
             using var db = NewDb();
             var store = new FakeResultStore();
             var seeded = SeededTask(db);
+            var fields = Fields(seeded.TaskId, "COMPLETE");
+            if (approvedSha != null) fields[FederatedReportFields.ResultSha256] = approvedSha;
 
-            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, "{}"u8.ToArray());
+            var result = await ReportAs(AgentControllerFor(db, "tre-a-client", store), fields, (FederatedReportFields.ResultFile, "result.json", ValidResult(seeded)));
 
             AssertError(result, 400, FederatedTaskErrorCodes.InvalidResult);
             Assert.Empty(store.Objects);
-            Assert.Equal(TesState.QUEUEDEnum, db.FederatedTasks.AsNoTracking().Single().State);
         }
 
+        // Encrypting twice gives other bytes: a release resent after a lost answer is known by the approved hash, so the
+        // Agent gets the same hash back and marks its copy released.
         [Fact]
-        public async Task Report_complete_identity_mismatch_returns_invalid_result()
+        public async Task A_resent_release_is_answered_with_the_same_hash()
         {
             using var db = NewDb();
             var store = new FakeResultStore();
             var seeded = SeededTask(db);
-            var bytes = ValidResult(seeded, d => d.TaskId = Guid.NewGuid().ToString());
+            var sha = new string('e', 64);
+            await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, "crypt4gh-first"u8.ToArray(), approvedSha: sha);
 
-            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, bytes);
+            var again = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, "crypt4gh-second"u8.ToArray(), approvedSha: sha);
 
-            AssertError(result, 400, FederatedTaskErrorCodes.InvalidResult);
-            Assert.Empty(store.Objects);
+            var error = Assert.IsType<FederatedApiError>(Assert.IsType<ObjectResult>(again).Value);
+            Assert.Equal((FederatedTaskErrorCodes.TaskAlreadyReported, sha), (error.ErrorCode, error.ResultSha256));
+            Assert.Single(store.Objects);
         }
 
         [Fact]
@@ -1364,19 +1369,6 @@ namespace Submission.Api.Tests
         }
 
         [Fact]
-        public async Task Report_complete_with_dataset_sha_field_is_invalid_task()
-        {
-            using var db = NewDb();
-            var seeded = SeededTask(db);
-
-            var result = await ReportAs(AgentControllerFor(db, "tre-a-client"),
-                Fields(seeded.TaskId, "COMPLETE", datasetSha256: new string('c', 64)),
-                (FederatedReportFields.ResultFile, "result.json", ValidResult(seeded)));
-
-            AssertError(result, 400, FederatedTaskErrorCodes.InvalidTask);
-        }
-
-        [Fact]
         public async Task Report_complete_ignores_client_file_name()
         {
             using var db = NewDb();
@@ -1387,7 +1379,7 @@ namespace Submission.Api.Tests
             var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, bytes, "../../evil.json");
 
             Assert.IsType<OkObjectResult>(result);
-            Assert.Equal($"1/{seeded.TaskId}/{FederatedResultDocumentJson.Sha256Hex(bytes)}.json", Assert.Single(store.Objects).Key);
+            Assert.Equal($"1/{seeded.TaskId}/{FederatedResultDocumentJson.Sha256Hex(bytes)}.c4gh", Assert.Single(store.Objects).Key);
         }
 
         [Fact]
@@ -1693,8 +1685,9 @@ namespace Submission.Api.Tests
             var result = await controller.GetTaskResult(task.TaskId.ToString());
 
             var file = Assert.IsType<FileContentResult>(result);
-            Assert.Equal("application/json", file.ContentType);
-            Assert.Equal($"{task.TaskId}.json", file.FileDownloadName);
+            // Only ever the ciphertext: no route serves a hospital's result in clear.
+            Assert.Equal("application/octet-stream", file.ContentType);
+            Assert.Equal($"{task.TaskId}.c4gh", file.FileDownloadName);
             Assert.Equal(bytes, file.FileContents);
             Assert.Equal("nosniff", controller.Response.Headers["X-Content-Type-Options"].ToString());
         }
@@ -2099,6 +2092,7 @@ namespace Submission.Api.Tests
             var fields = Fields(seeded.TaskId, state);
             fields[FederatedReportFields.ScanRulesVersion] = "2026.11.1";
             fields[FederatedReportFields.ScanRulesSha256] = new string('c', 64);
+            if (state == "COMPLETE") fields[FederatedReportFields.ResultSha256] = FederatedResultDocumentJson.Sha256Hex(ValidResult(seeded));
             var files = new List<(string, string, byte[])>();
             if (state == "COMPLETE")
             {

@@ -230,6 +230,9 @@ namespace Submission.Api.Migrations
                         .HasMaxLength(63)
                         .HasColumnType("character varying(63)");
 
+                    b.Property<string>("ResultCiphertextSha256")
+                        .HasColumnType("text");
+
                     b.Property<string>("ResultErrorMessage")
                         .HasColumnType("text");
 

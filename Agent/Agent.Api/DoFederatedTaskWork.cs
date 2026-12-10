@@ -42,8 +42,9 @@ namespace Agent.Api
         public DoFederatedTaskWork(IFederatedTaskClient client, IDatasetReader reader, IFederatedTaskExecution execution,
             IResultOutputStore outputs, IOutputApproval approval, IEgressReviewClient egress, IConfiguration config,
             TimeProvider clock, FederatedTaskSettings settings, AgentStartTime startedAt, ICodeScanner scanner,
-            TrustedTaskKeys trustedKeys, ICleanupRecordStore cleanup, DockerFaultTimes? dockerFaults = null)
+            TrustedTaskKeys trustedKeys, IResultCipher cipher, ICleanupRecordStore cleanup, DockerFaultTimes? dockerFaults = null)
         {
+            _cipher = cipher;
             _cleanup = cleanup;
             _trustedKeys = trustedKeys;
             _dockerFaults = dockerFaults ?? new DockerFaultTimes();
@@ -603,8 +604,14 @@ namespace Agent.Api
                 return;
             }
 
+            // Only the aggregator can read what leaves: the approved bytes encrypted to its key, with the approved hash. Without
+            // the key this throws and nothing is sent; the decision stays recorded and the release is tried again.
+            var encrypted = await _cipher.EncryptAsync(bytes, CancellationToken.None);
             var outcome = await _client.ReportAsync(
-                WithScan(new FederatedTaskResultReport { TaskId = taskId, State = TesState.COMPLETEEnum }, scan), bytes);
+                WithScan(new FederatedTaskResultReport
+                {
+                    TaskId = taskId, State = TesState.COMPLETEEnum, ResultSha256 = sha, DatasetSha256 = DatasetShaFrom(bytes)
+                }, scan), encrypted);
             await HandleOutcomeAsync(taskId, storeKey, sha, bytes, outcome, scan);
         }
 
@@ -772,6 +779,7 @@ namespace Agent.Api
         }
 
         private readonly ICleanupRecordStore _cleanup;
+        private readonly IResultCipher _cipher;
 
         /// <summary>
         /// The part ended without a release (its final report is settled): its result, if one was saved, never left the

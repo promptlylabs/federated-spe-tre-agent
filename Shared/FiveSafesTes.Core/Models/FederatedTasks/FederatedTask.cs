@@ -49,6 +49,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         [MaxLength(64)]
         public string? ResultSha256 { get; set; }
 
+        /// <summary>The SHA-256 of the stored file: the crypt4gh ciphertext of the result whose plaintext hash is <see cref="ResultSha256"/>.</summary>
+        public string? ResultCiphertextSha256 { get; set; }
+
         /// <summary>
         /// The latest clean-up the hospital reported for this task (JSON list of FederatedCleanupItem): [] when there was
         /// nothing to clean, null when it hasn't reported. Earlier reports are in the audit log.

@@ -286,7 +286,7 @@ public class DoFederatedTaskWorkTests
         FakeResultOutputStore? outputs = null, FederatedTaskSettings? settings = null, DateTimeOffset? startedAt = null,
         IFederatedTaskExecution? execution = null, FakeOutputApproval? approval = null, FakeEgressClient? egress = null,
         FakeCodeScanner? scanner = null, DockerFaultTimes? dockerFaults = null, TrustedTaskKeys? keys = null,
-        FakeCleanupRecords? cleanup = null)
+        FakeCleanupRecords? cleanup = null, IResultCipher? cipher = null)
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["TreName"] = treName })
@@ -298,7 +298,7 @@ public class DoFederatedTaskWorkTests
             outputs ?? new FakeResultOutputStore(),
             approval ?? new FakeOutputApproval(), egress ?? new FakeEgressClient(), config, clock,
             settings ?? Approving(RunnerImage), new AgentStartTime(startedAt ?? Now.AddDays(-1)),
-            scanner ?? new FakeCodeScanner(), keys ?? new TrustedTaskKeys(TestTaskSigning.Trusted), cleanup ?? new FakeCleanupRecords(),
+            scanner ?? new FakeCodeScanner(), keys ?? new TrustedTaskKeys(TestTaskSigning.Trusted), cipher ?? new PassThroughCipher(), cleanup ?? new FakeCleanupRecords(),
             dockerFaults);
     }
 
@@ -1590,6 +1590,64 @@ public class DoFederatedTaskWorkTests
         Assert.Equal(("result", action, sha), cleanup.Records[T1].Items.Where(i => i.Item == "result").Select(i => (i.Item!, i.Action!, i.Sha256!)).Single());
         Assert.Equal(fileKept, outputs.Files.ContainsKey(T1));
         Assert.Equal(T1, Assert.Single(client.CleanupCalls).TaskId);
+    }
+
+    /// <summary>Leaves the bytes as they are, so tests that don't look at encryption read the released result.</summary>
+    private sealed class PassThroughCipher : IResultCipher
+    {
+        public Task<byte[]> EncryptAsync(byte[] plaintext, CancellationToken ct) => Task.FromResult(plaintext);
+        public Task<byte[]?> DecryptAsync(byte[] ciphertext, CancellationToken ct) => Task.FromResult<byte[]?>(ciphertext);
+    }
+
+    /// <summary>Marks what it encrypts, or fails as a missing aggregator key does.</summary>
+    private sealed class MarkingCipher(bool noKey = false) : IResultCipher
+    {
+        public Task<byte[]> EncryptAsync(byte[] plaintext, CancellationToken ct) => noKey
+            ? throw new ResultCipherException("FederatedTaskSettings:AggregatorPublicKeyPath is not set or the file does not exist")
+            : Task.FromResult(Encoding.UTF8.GetBytes("crypt4gh:").Concat(plaintext).ToArray());
+        public Task<byte[]?> DecryptAsync(byte[] ciphertext, CancellationToken ct) => throw new NotSupportedException();
+    }
+
+    // Only the aggregator can read what leaves: the approved bytes are encrypted, sent with the hash the reviewer approved,
+    // and the TRE copy stays as it was and is marked released.
+    [Fact]
+    public async Task An_approved_result_is_released_encrypted_with_its_approved_hash()
+    {
+        var client = OneTask();
+        client.Pending.Clear();
+        var outputs = Saved("{\"schemaVersion\":1,\"datasetSha256\":\"" + new string('b', 64) + "\"}");
+        var plain = outputs.Files[T1];
+        var sha = ShaOf(plain);
+        var approval = new FakeOutputApproval { AutoApprove = false }.Preset(T1, Approved(sha));
+        client.Outcomes.Enqueue(new FederatedReportOutcome(200, null, null, $"1/{T1}/{sha}.c4gh", sha));
+
+        await Work(client, new FindingReader(), outputs: outputs, approval: approval, cipher: new MarkingCipher()).ActOnDecision(T1);
+
+        var call = Assert.Single(client.Calls);
+        Assert.Equal(Encoding.UTF8.GetBytes("crypt4gh:").Concat(plain), call.Bytes);
+        Assert.Equal(sha, call.Report.ResultSha256);
+        // The dataset's hash is not a data value: it travels in clear, as on an error report, for the audit.
+        Assert.Equal(new string('b', 64), call.Report.DatasetSha256);
+        Assert.Equal(plain, outputs.Files[T1]);
+        Assert.Equal(($"1/{T1}/{sha}.c4gh", sha), outputs.Released[T1]);
+    }
+
+    // Without the aggregator's key nothing leaves, and nothing leaves in clear: the decision stays recorded and the
+    // release is tried again later.
+    [Fact]
+    public async Task Without_the_aggregators_key_the_release_is_held()
+    {
+        var client = OneTask();
+        client.Pending.Clear();
+        var outputs = Saved();
+        var approval = new FakeOutputApproval { AutoApprove = false }.Preset(T1, Approved(ShaOf(outputs.Files[T1])));
+
+        await Assert.ThrowsAsync<ResultCipherException>(() =>
+            Work(client, new FindingReader(), outputs: outputs, approval: approval, cipher: new MarkingCipher(noKey: true)).ActOnDecision(T1));
+
+        Assert.Empty(client.Calls);
+        Assert.False(outputs.Released.ContainsKey(T1));
+        Assert.True(outputs.Files.ContainsKey(T1));
     }
 
     [Fact]

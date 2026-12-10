@@ -65,10 +65,12 @@ namespace Agent.Api.FederatedTasks
                 form.Add(new StringContent(report.ErrorMessage), FederatedReportFields.ErrorMessage);
 
             // For COMPLETE the hash comes from the result document, so the form field is for error states only.
-            if (report.State != TesState.COMPLETEEnum && report.DatasetSha256 != null)
+            if (report.DatasetSha256 != null)
                 form.Add(new StringContent(report.DatasetSha256), FederatedReportFields.DatasetSha256);
 
             // The rules the code was scanned with go with every state, COMPLETE included.
+            if (report.State == TesState.COMPLETEEnum && report.ResultSha256 != null)
+                form.Add(new StringContent(report.ResultSha256), FederatedReportFields.ResultSha256);
             if (report.ScanRulesVersion != null)
                 form.Add(new StringContent(report.ScanRulesVersion), FederatedReportFields.ScanRulesVersion);
             if (report.ScanRulesSha256 != null)
@@ -167,6 +169,8 @@ namespace Agent.Api.FederatedTasks
                 form.Add(new StringContent(report.ErrorCode), FederatedAggregationPhases.ErrorCodeField);
             if (report.ErrorLine is { } line)
                 form.Add(new StringContent(line.ToString(System.Globalization.CultureInfo.InvariantCulture)), FederatedAggregationPhases.ErrorLineField);
+            if (report.Hospitals != null)
+                form.Add(new StringContent(JsonConvert.SerializeObject(report.Hospitals)), FederatedAggregationPhases.HospitalsField);
             if (pooledFile != null)
             {
                 var file = new ByteArrayContent(pooledFile);

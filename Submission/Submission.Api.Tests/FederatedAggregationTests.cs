@@ -88,6 +88,8 @@ namespace Submission.Api.Tests
                     part.ResultBucket = _store.Bucket;
                     part.ResultSha256 = FederatedResultDocumentJson.Sha256Hex(bytes);
                     part.ResultKey = FederatedResultKeys.For(treId, part.TaskId, part.ResultSha256);
+                    // What the bucket holds is the ciphertext; these tests store the document itself in its place.
+                    part.ResultCiphertextSha256 = part.ResultSha256;
                     _store.Objects[part.ResultKey] = bytes;
                 }
                 version.Parts.Add(part);
@@ -168,7 +170,7 @@ namespace Submission.Api.Tests
         }
 
         [Fact]
-        public async Task GetPending_hands_out_ready_versions_with_values_only()
+        public async Task GetPending_hands_out_ready_versions_with_their_encrypted_results()
         {
             const string acro = "{\"tables\":[{\"method\":\"crosstab\",\"statistic\":\"count\",\"rows\":[\"F\"],\"columns\":[\"n\"],\"count\":[[2]]}]}";
             var ready = Seed(FederatedStudyOutcome.ReadyForAggregation, "{\"n\":3,\"mean_age\":40}", "{\"n\":1,\"mean_age\":20}", acro);
@@ -180,13 +182,14 @@ namespace Submission.Api.Tests
 
             Assert.Equal(ready.VersionId, job.VersionId);
             Assert.Equal(("study-1", ready.Version, ready.CodeSha256, ready.TesTaskJson), (job.StudyId, job.Version, job.CodeSha256, job.TesTaskJson));
-            Assert.Equal("[{\"n\":3,\"mean_age\":40},{\"n\":1,\"mean_age\":20}]", job.ResultsJson);
-            // The ACRO evidence in the same order, null for a hospital without; the aggregator pools it, aggregate() never sees it.
-            Assert.Equal($"[{acro},null]", job.EvidenceJson);
-            // aggregate() sees only ResultsJson. (The task in TesTaskJson names the hospitals; the aggregator reads the code,
-            // image and limits from it and never stages it.)
-            Assert.DoesNotContain("tre-", job.ResultsJson);
-            Assert.DoesNotContain(ready.Parts[0].TaskId.ToString(), Newtonsoft.Json.JsonConvert.SerializeObject(job));
+            // Each hospital's stored file as it is (the ciphertext), in fed.sites order, with the hash its reviewer approved and
+            // what the aggregator checks the decrypted document against. Submission reads none of it.
+            var parts = ready.Parts.OrderBy(p => p.TreName).ToList();
+            Assert.Equal(parts.Select(p => (p.TaskId, p.TreName, p.ResultSha256!, "run-analysis", "cohort_2024")),
+                job.Results.Select(r => (r.TaskId, r.Tre, r.ResultSha256, r.Operation, r.Dataset)));
+            Assert.Equal(_store.Objects[parts[0].ResultKey!], Convert.FromBase64String(job.Results[0].CiphertextBase64));
+            Assert.Equal("[]", job.ResultsJson);
+            Assert.Equal("[]", job.EvidenceJson);
         }
 
         [Theory]
@@ -203,6 +206,31 @@ namespace Submission.Api.Tests
 
             var stored = Reload(version);
             Assert.Equal((FederatedStudyOutcome.Failed, "internal_error"), (stored.Outcome, stored.AggregationErrorCode));
+        }
+
+        // Submission can't read the results: the aggregator sends each hospital's figures with its reports, also a failure,
+        // and the SPMS reviewer's per-hospital n comes from them.
+        [Theory]
+        [InlineData("running", null)]
+        [InlineData("failed", "small_numbers")]
+        public async Task ReportAggregation_stores_each_hospitals_figures(string phase, string? code)
+        {
+            var version = Seed(FederatedStudyOutcome.ReadyForAggregation, "{\"n\":3}", "{\"n\":1}");
+            var a = version.Parts.Single(p => p.TreName == "tre-a");
+            var b = version.Parts.Single(p => p.TreName == "tre-b");
+            var figures = Newtonsoft.Json.JsonConvert.SerializeObject(new[]
+            {
+                new FederatedHospitalFigures { TaskId = a.TaskId, N = 30, DatasetSha256 = new string('1', 64) },
+                new FederatedHospitalFigures { TaskId = b.TaskId, N = 4, DatasetSha256 = new string('2', 64) },
+                new FederatedHospitalFigures { TaskId = Guid.NewGuid(), N = 99 } // not this version's: ignored
+            });
+
+            Assert.IsType<OkObjectResult>(await Controller().ReportAggregation(
+                new FederatedAggregationReportForm { VersionId = version.VersionId.ToString(), Phase = phase, ErrorCode = code, HospitalsJson = figures }, null));
+
+            var stored = _db.FederatedTasks.AsNoTracking().Where(t => t.TaskId == a.TaskId || t.TaskId == b.TaskId).OrderBy(t => t.TreName).ToList();
+            Assert.Equal(new[] { ("tre-a", (long?)30, new string('1', 64)), ("tre-b", (long?)4, new string('2', 64)) },
+                stored.Select(p => (p.TreName, p.ResultN, p.DatasetSha256!)));
         }
 
         [Fact]
@@ -291,6 +319,7 @@ namespace Submission.Api.Tests
         [InlineData("out_of_memory")]
         [InlineData("run_failed")]
         [InlineData("internal_error")]
+        [InlineData("result_unreadable")]
         public async Task Failed_records_the_code_with_a_fixed_message(string code)
         {
             var version = Seed(FederatedStudyOutcome.ReadyForAggregation, "{\"n\":3}", "{\"n\":1}");
@@ -336,6 +365,7 @@ namespace Submission.Api.Tests
         [InlineData(FederatedStudyOutcome.Failed, "aggregation_timeout", 200)]
         [InlineData(FederatedStudyOutcome.Failed, "run_failed", 200)]
         [InlineData(FederatedStudyOutcome.Failed, "internal_error", 200)]
+        [InlineData(FederatedStudyOutcome.Failed, "result_unreadable", 200)]
         [InlineData(FederatedStudyOutcome.Failed, "code_error", 409)]
         [InlineData(FederatedStudyOutcome.Aggregated, null, 409)]
         [InlineData(FederatedStudyOutcome.ReadyForAggregation, null, 409)]
