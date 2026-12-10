@@ -31,28 +31,26 @@
 			</a>
 			<nav class="eg-nav">
 				<a class="eg-nav-link" asp-area="" asp-controller="Data" asp-action="GetAllEgressesuUnprocessed">Requests</a>
+				@if (userName != null)
+				{
+					<div class="dropdown">
+						<a class="eg-nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">Settings</a>
+						<ul class="dropdown-menu">
+							<li><a class="dropdown-item" asp-area="" asp-controller="TreCredentials" asp-action="UpdateCredentials">TRE credentials</a></li>
+							<li><a class="dropdown-item" asp-area="" asp-controller="DataEgressCredentials" asp-action="UpdateCredentials">Egress credentials</a></li>
+						</ul>
+					</div>
+				}
 			</nav>
-			<div class="eg-user dropdown">
+			<div class="eg-user">
 				@if (userName == null)
 				{
 					<a class="eg-nav-link" asp-area="" asp-controller="Home" asp-action="Logout"><i class="fa-solid fa-right-to-bracket me-2"></i>Sign in</a>
 				}
 				else
 				{
-					<a class="eg-nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-						<i class="fa-solid fa-user me-2"></i>@userName
-					</a>
-					<ul class="dropdown-menu dropdown-menu-end">
-						<li><a class="dropdown-item" href="@Configuration.GetSection("DataEgressKeyCloakSettings")["AccountManagementURL"]">Account</a></li>
-						<li><a class="dropdown-item" asp-area="" asp-controller="TreCredentials" asp-action="UpdateCredentials">TRE credentials</a></li>
-						<li><a class="dropdown-item" asp-area="" asp-controller="DataEgressCredentials" asp-action="UpdateCredentials">Egress credentials</a></li>
-						@if (!string.IsNullOrWhiteSpace(Configuration.GetSection("Helpdesk")["URL"]))
-						{
-							<li><a class="dropdown-item" href="@Configuration.GetSection("Helpdesk")["URL"]">Helpdesk</a></li>
-						}
-						<li><hr class="dropdown-divider"></li>
-						<li><a class="dropdown-item" asp-area="" asp-controller="Home" asp-action="Logout"><i class="fa-solid fa-right-from-bracket me-2"></i>Sign out</a></li>
-					</ul>
+					<span class="eg-user-name"><i class="fa-solid fa-user me-2"></i>@userName</span>
+					<a class="eg-nav-link" asp-area="" asp-controller="Home" asp-action="Logout"><i class="fa-solid fa-right-from-bracket me-2"></i>Sign out</a>
 				}
 			</div>
 		</div>
@@ -62,6 +60,10 @@
 	</main>
 	<footer class="eg-footer">
 		Data Egress@(string.IsNullOrWhiteSpace(hospital) ? "" : $" · {hospital}") · results leave only after a reviewer at this hospital approves them
+		@if (!string.IsNullOrWhiteSpace(Configuration.GetSection("Helpdesk")["URL"]))
+		{
+			<span> · <a href="@Configuration.GetSection("Helpdesk")["URL"]">Helpdesk</a></span>
+		}
 	</footer>
 	<script src="~/lib/jquery/dist/jquery.min.js"></script>
 	<script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>

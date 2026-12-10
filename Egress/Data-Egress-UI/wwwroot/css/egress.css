@@ -139,3 +139,8 @@ a:hover { color: var(--eg-accent-strong); }
 .dataTables_wrapper .dataTables_filter input, .dataTables_wrapper .dataTables_length select { border: 1px solid var(--eg-line); border-radius: 8px; background: var(--eg-surface); color: var(--eg-fg); }
 .dataTables_wrapper .page-item.active .page-link, .dataTables_wrapper .paginate_button.current { background: var(--eg-accent) !important; border-color: var(--eg-accent) !important; color: #fff !important; }
 .dataTables_wrapper .page-link { color: var(--eg-accent); }
+
+/* The signed-in reviewer and Sign out, side by side, as in Lake Admin */
+.eg-user { display: flex; align-items: center; gap: 22px; }
+.eg-user-name { color: var(--eg-fg); font-weight: 500; }
+.eg-nav .dropdown-menu { font-size: 14px; }
