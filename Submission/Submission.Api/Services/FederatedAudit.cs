@@ -30,11 +30,14 @@ namespace Submission.Api.Services
         };
 
         /// <summary>An entry for a call by a person or DAAMS's client: the actor is the token's user.</summary>
-        public static AuditLog Add(ApplicationDbContext db, LogType type, ClaimsPrincipal user, HttpContext? http, object details) =>
-            Add(db, type, FederatedActor.User(UserName(user) ?? "unknown"), user, http, details);
+        public static AuditLog Add(ApplicationDbContext db, LogType type, ClaimsPrincipal user, HttpContext? http, object details,
+            DateTime? atUtc = null) =>
+            Add(db, type, FederatedActor.User(UserName(user) ?? "unknown"), user, http, details, atUtc);
 
+        /// <param name="atUtc">The time of the change the entry records, when the caller stamped the change itself: the
+        /// entry then has the same time and comes first in the trail, before the phases it caused. Now otherwise.</param>
         public static AuditLog Add(ApplicationDbContext db, LogType type, FederatedActor actor, ClaimsPrincipal? user, HttpContext? http,
-            object details)
+            object details, DateTime? atUtc = null)
         {
             var json = JObject.FromObject(details, JsonSerializer.CreateDefault());
             json["actor"] = JObject.FromObject(actor);
@@ -44,7 +47,7 @@ namespace Submission.Api.Services
                 LoggedInUserName = user == null ? null : UserName(user),
                 IPaddress = http?.Connection.RemoteIpAddress?.ToString(),
                 HistoricFormData = json.ToString(Formatting.None),
-                Date = DateTime.UtcNow
+                Date = atUtc ?? DateTime.UtcNow
             };
             db.AuditLogs.Add(entry);
             return entry;
@@ -60,7 +63,7 @@ namespace Submission.Api.Services
             {
                 versionId = version.VersionId, studyId = version.StudyId, version = version.Version,
                 outcome = version.Outcome?.ToWire(), outcome_reason = version.OutcomeReason, error_code = version.AggregationErrorCode
-            });
+            }, version.OutcomeAt);
 
         /// <summary>
         /// The entry's actor: the stored one, or for an entry from before it was stored: no user is the orchestrator; a

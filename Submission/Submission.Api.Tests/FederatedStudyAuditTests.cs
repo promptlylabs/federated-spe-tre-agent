@@ -288,7 +288,7 @@ namespace Submission.Api.Tests
             Assert.Equal(new[]
             {
                 ("study_submitted", "user"), ("phase_changed", "user"), ("phase_changed", "user"), ("phase_changed", "hospital"),
-                ("phase_changed", "hospital"), ("phase_changed", "hospital"), ("phase_changed", "user"), ("study_canceled", "user")
+                ("phase_changed", "hospital"), ("phase_changed", "hospital"), ("study_canceled", "user"), ("phase_changed", "user")
             }, trail.Select(i => (i.Type, i.Actor.Kind)));
             var rejection = trail.Single(i => i.Phase == "rejected_at_output_approval");
             Assert.Equal(("tre-b", "rejected_by_reviewer", "small cells", At.AddMinutes(2)), (rejection.Tre, rejection.ErrorCode, rejection.ErrorMessage, rejection.At));
@@ -351,6 +351,8 @@ namespace Submission.Api.Tests
 
             var entry = Assert.Single(await LogOfAsync(version), e => e.Type == type);
             Assert.Equal(kind, entry.Actor!.Kind);
+            // The entry has the time of the change it records, so the trail puts it before the phases it caused.
+            if (path == "deadline") Assert.Equal(At.AddDays(8), entry.At);
             Assert.Equal(kind == "aggregator" ? aggregator : "orchestrator", entry.Actor.Name);
             if (outcome != null) Assert.Contains($"\"outcome\":\"{outcome}\"", entry.Details);
             Assert.Contains(version.VersionId.ToString(), entry.Details);
