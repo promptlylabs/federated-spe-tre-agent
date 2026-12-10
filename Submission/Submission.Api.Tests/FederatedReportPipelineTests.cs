@@ -108,6 +108,12 @@ namespace Submission.Api.Tests
             {
                 var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
                 db.Tres.Add(new Tre { Id = 1, Name = "tre-a", AdminUsername = "tre-a-admin", KeycloakClientId = "tre-a-client", About = "", FormData = "" });
+                var q = ReleaseKey.ExportParameters(false).Q;
+                var jwk = new System.Text.Json.Nodes.JsonObject { ["kty"] = "EC", ["crv"] = "P-256", ["x"] = FederatedKeys.Base64Url(q.X!), ["y"] = FederatedKeys.Base64Url(q.Y!) };
+                db.FederatedKeys.Add(new FederatedKey
+                {
+                    Owner = "tre-a", Number = 1, Kid = "tre-a:1", PublicJwk = jwk.ToJsonString(), Fingerprint = FederatedKeys.Thumbprint(jwk), AddedAt = DateTime.UtcNow
+                });
                 db.FederatedTasks.Add(new FederatedTask
                 {
                     StudyVersion = new FederatedStudyVersion
@@ -140,13 +146,20 @@ namespace Submission.Api.Tests
             };
         }
 
+        // tre-a's release key, registered with the TRE; the report is signed with it as the Agent signs it.
+        private static readonly System.Security.Cryptography.ECDsa ReleaseKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+
         private static MultipartFormDataContent Report(Guid taskId, byte[] result)
         {
             var content = new MultipartFormDataContent
             {
                 { new StringContent(taskId.ToString()), FederatedReportFields.TaskId },
                 { new StringContent("COMPLETE"), FederatedReportFields.State },
-                { new StringContent(FederatedResultDocumentJson.Sha256Hex(result)), FederatedReportFields.ResultSha256 }
+                { new StringContent(FederatedResultDocumentJson.Sha256Hex(result)), FederatedReportFields.ResultSha256 },
+                {
+                    new StringContent(ReleaseStatement.Sign(ReleaseStatement.Claims(taskId.ToString(), "tre-a", FederatedResultDocumentJson.Sha256Hex(result),
+                        FederatedResultDocumentJson.Sha256Hex(result), null, 0), ReleaseKey, "tre-a:1")), FederatedReportFields.Signature
+                }
             };
             var file = new ByteArrayContent(result);
             file.Headers.ContentType = new MediaTypeHeaderValue("application/json");

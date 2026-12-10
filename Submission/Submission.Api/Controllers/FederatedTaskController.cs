@@ -251,6 +251,17 @@ namespace Submission.Api.Controllers
 
                 // The client's file name is never used: the key is built only from server-known values.
                 var ciphertextSha = FederatedResultDocumentJson.Sha256Hex(bytes);
+
+                // The hospital signs what it releases with one of its current keys: a release signed by anyone else (another
+                // hospital's key included), or over other hashes than these, is refused and nothing is stored.
+                var expected = ReleaseStatement.Claims(task.TaskId.ToString(), tre.Name, ciphertextSha, sha, form.DatasetSha256, 0);
+                expected.Remove("iat");
+                var problem = ReleaseStatement.Verify(form.Signature, await CurrentKeysAsync(tre.Name, cancellationToken), expected, out var signatureKid);
+                if (problem != null)
+                {
+                    Log.Warning("Federated task {TaskId}: release from TRE {TreId} refused: {Problem}", task.TaskId, task.TreId, problem);
+                    return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidSignature, problem);
+                }
                 // Named by the stored bytes' own hash: each encryption differs, so a resend racing the first release writes
                 // another key and can never overwrite the file the database points to.
                 var key = FederatedResultKeys.For(task.TreId, task.TaskId, ciphertextSha);
@@ -274,6 +285,8 @@ namespace Submission.Api.Controllers
                     t.ResultKey = key;
                     t.ResultSha256 = sha;
                     t.ResultCiphertextSha256 = ciphertextSha;
+                    t.ResultSignature = form.Signature;
+                    t.ResultSignatureKid = signatureKid;
                     t.DatasetSha256 = form.DatasetSha256;
                     t.ScanRulesVersion = form.ScanRulesVersion;
                     t.ScanRulesSha256 = form.ScanRulesSha256;
@@ -281,6 +294,7 @@ namespace Submission.Api.Controllers
                 response.ResultBucket = bucket;
                 response.ResultKey = key;
                 response.ResultSha256 = sha;
+                response.SignatureKid = signatureKid;
 
                 Log.Information("Stored result of federated task {TaskId} for TRE {TreId}: {Bytes} bytes, sha256 {Sha256}",
                     task.TaskId, task.TreId, bytes.Length, sha);
@@ -883,6 +897,14 @@ namespace Submission.Api.Controllers
 
         private static ObjectResult Error(int status, string code, string message) =>
             new(new FederatedApiError { ErrorCode = code, ErrorMessage = message }) { StatusCode = status };
+
+        /// <summary>The hospital's keys that are current now (registered and not removed), by kid.</summary>
+        private async Task<Dictionary<string, System.Security.Cryptography.ECDsa>> CurrentKeysAsync(string treName, CancellationToken ct)
+        {
+            var owner = treName.Trim().ToLowerInvariant();
+            var keys = await _DbContext.FederatedKeys.AsNoTracking().Where(k => k.Owner == owner && k.RemovedAt == null).ToListAsync(ct);
+            return keys.ToDictionary(k => k.Kid, k => FederatedKeys.ToEcdsa(FederatedKeys.ReadPublicJwk(k.PublicJwk)!));
+        }
 
         private static ObjectResult TaskNotFound() =>
             Error(StatusCodes.Status404NotFound, FederatedTaskErrorCodes.TaskNotFound, "task not found");

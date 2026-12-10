@@ -300,6 +300,12 @@ namespace Submission.Api.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<string>("ResultSignature")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ResultSignatureKid")
+                        .HasColumnType("text");
+
                     b.Property<int>("Round")
                         .HasColumnType("integer");
 

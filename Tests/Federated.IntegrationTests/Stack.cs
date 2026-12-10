@@ -162,6 +162,14 @@ public static class NodeKeys
         return key;
     }
 
+    /// <summary>A compact JWS (ES256) over <paramref name="claims"/>, as a node signs its release.</summary>
+    public static string Sign(JsonObject claims, ECDsa key, string kid)
+    {
+        var header = new JsonObject { ["alg"] = "ES256", ["typ"] = "JWT", ["kid"] = kid };
+        var input = $"{ClientTokenSource.Base64Url(Encoding.UTF8.GetBytes(header.ToJsonString()))}.{ClientTokenSource.Base64Url(Encoding.UTF8.GetBytes(claims.ToJsonString()))}";
+        return $"{input}.{ClientTokenSource.Base64Url(key.SignData(Encoding.ASCII.GetBytes(input), HashAlgorithmName.SHA256))}";
+    }
+
     /// <summary>A public key as a JWK and its RFC 7638 fingerprint, as the registry takes them.</summary>
     public static (JsonObject Jwk, string Fingerprint) PublicJwk(ECDsa key)
     {
@@ -239,12 +247,24 @@ public sealed class OtherTreAgent
             document["result"]!["acro"] = acro.DeepClone();
         }
         var plain = Encoding.UTF8.GetBytes(document.ToJsonString());
+        var resultSha = Convert.ToHexStringLower(SHA256.HashData(plain));
+        var datasetSha = document["datasetSha256"]!.GetValue<string>();
+        var ciphertext = await Crypt4gh.EncryptAsync(plain, publicKey ?? Crypt4gh.AggregatorPublicKey);
+        // Signed with other-tre's key, over the hashes it sends, as its Agent signs a release (docs/node-contract.md).
+        var statement = new JsonObject
+        {
+            ["task_id"] = taskId.ToLowerInvariant(), ["tre"] = StackSettings.OtherTre, ["ciphertext_sha256"] = Convert.ToHexStringLower(SHA256.HashData(ciphertext)),
+            ["result_sha256"] = resultSha, ["dataset_sha256"] = datasetSha, ["iat"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        };
+        using var key = NodeKeys.OtherTre();
         using var form = new MultipartFormDataContent
         {
             { new StringContent(taskId), "TaskId" },
             { new StringContent("COMPLETE"), "State" },
-            { new StringContent(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(plain))), "ResultSha256" },
-            { new ByteArrayContent(await Crypt4gh.EncryptAsync(plain, publicKey ?? Crypt4gh.AggregatorPublicKey)), "result", "result.c4gh" }
+            { new StringContent(resultSha), "ResultSha256" },
+            { new StringContent(datasetSha), "DatasetSha256" },
+            { new StringContent(NodeKeys.Sign(statement, key, NodeKeys.OtherTreKid)), "Signature" },
+            { new ByteArrayContent(ciphertext), "result", "result.c4gh" }
         };
         using var report = await SendAsync(HttpMethod.Post, "/api/FederatedTask/ReportResult", form);
         report.EnsureSuccessStatusCode();

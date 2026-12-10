@@ -52,6 +52,11 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>The SHA-256 of the stored file: the crypt4gh ciphertext of the result whose plaintext hash is <see cref="ResultSha256"/>.</summary>
         public string? ResultCiphertextSha256 { get; set; }
 
+        /// <summary>The hospital's signature on its release (a compact JWS, ReleaseStatement) and the key it was signed with.</summary>
+        public string? ResultSignature { get; set; }
+
+        public string? ResultSignatureKid { get; set; }
+
         /// <summary>
         /// The latest clean-up the hospital reported for this task (JSON list of FederatedCleanupItem): [] when there was
         /// nothing to clean, null when it hasn't reported. Earlier reports are in the audit log.

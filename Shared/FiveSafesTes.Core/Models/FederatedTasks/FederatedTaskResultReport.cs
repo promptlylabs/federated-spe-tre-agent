@@ -18,6 +18,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>COMPLETE only: the SHA-256 of the plaintext result the reviewer approved; the file sent is its crypt4gh encryption.</summary>
         public string? ResultSha256 { get; set; }
 
+        /// <summary>COMPLETE only: the hospital's signature on the release (<see cref="ReleaseStatement"/>).</summary>
+        public string? Signature { get; set; }
+
         /// <summary>For a CANCELED report: where the task was rejected (input_checks or output_approval).</summary>
         public string? RejectedAt { get; set; }
 
