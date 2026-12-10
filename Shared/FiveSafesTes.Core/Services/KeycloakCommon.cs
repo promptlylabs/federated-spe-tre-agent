@@ -19,13 +19,13 @@ namespace FiveSafesTes.Core.Services
             settingsValue || string.Equals(globalKeycloakDemoMode, "true", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>With a client key, the signed assertion that replaces the client secret (RFC 7523); otherwise none.</summary>
-        private static IdentityModel.Client.ClientAssertion Assertion(ClientKey? clientKey, string clientId, string tokenEndpoint) =>
+        private static IdentityModel.Client.ClientAssertion Assertion(ClientKey? clientKey, string clientId, string audience) =>
             clientKey == null
                 ? new IdentityModel.Client.ClientAssertion()
                 : new IdentityModel.Client.ClientAssertion
                 {
                     Type = ClientAssertion.Type,
-                    Value = ClientAssertion.Create(clientId, tokenEndpoint, clientKey.Key, clientKey.Kid, DateTimeOffset.UtcNow)
+                    Value = ClientAssertion.Create(clientId, audience, clientKey.Key, clientKey.Kid, DateTimeOffset.UtcNow)
                 };
 
         public static async Task<(string token, string Errorstring)> GetTokenForUserGuts(string username, string password, string requiredRole, HttpClientHandler proxyHandler,
@@ -61,7 +61,7 @@ namespace FiveSafesTes.Core.Services
                     Address = disco.TokenEndpoint,
                     ClientId = clientId,
                     ClientSecret = clientKey == null ? clientSecret : null,
-                    ClientAssertion = Assertion(clientKey, clientId, disco.TokenEndpoint),
+                    ClientAssertion = Assertion(clientKey, clientId, disco.Issuer),
                     ClientCredentialStyle = clientKey == null ? ClientCredentialStyle.AuthorizationHeader : ClientCredentialStyle.PostBody,
                     UserName = username,
                     Password = password
@@ -74,7 +74,7 @@ namespace FiveSafesTes.Core.Services
                     Address = disco.TokenEndpoint,
                     ClientId = clientId,
                     ClientSecret = clientKey == null ? clientSecret : null,
-                    ClientAssertion = Assertion(clientKey, clientId, disco.TokenEndpoint),
+                    ClientAssertion = Assertion(clientKey, clientId, disco.Issuer),
                     ClientCredentialStyle = clientKey == null ? ClientCredentialStyle.AuthorizationHeader : ClientCredentialStyle.PostBody
                 });
             }

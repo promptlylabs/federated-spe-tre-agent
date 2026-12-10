@@ -51,6 +51,9 @@ namespace Submission.Api.Controllers
             FederatedAudit.Add(db, LogType.FederatedKeyRegistered, User, HttpContext, new { owner, kid = key.Kid, fingerprint });
             await db.SaveChangesAsync(ct);
             Log.Information("Federated keys: registered {Kid} ({Fingerprint})", key.Kid, fingerprint);
+
+            // Keycloak reloads a client's keys at most every 10 seconds; clear its cache so the new key logs in now.
+            await ClearKeycloakCacheAsync(key.Kid);
             return Ok(FederatedKeyView.Of(key));
         }
 
@@ -77,16 +80,21 @@ namespace Submission.Api.Controllers
             Log.Warning("Federated keys: removed {Kid} as {Reason}", key.Kid, body.Reason);
 
             // Keycloak caches the keys it reads; clear it so logins with this key stop now. The removal stands either way.
+            await ClearKeycloakCacheAsync(key.Kid);
+            return Ok(FederatedKeyView.Of(key));
+        }
+
+        /// <summary>Clears Keycloak's key cache; a failure is logged and the registry change stands.</summary>
+        private async Task ClearKeycloakCacheAsync(string kid)
+        {
             try
             {
                 await keycloak.ClearKeysCacheAsync();
             }
             catch (Exception ex)
             {
-                Log.Error(ex, "Federated keys: Keycloak's key cache could not be cleared after removing {Kid}; logins with it stop when the cache expires", key.Kid);
+                Log.Error(ex, "Federated keys: Keycloak's key cache could not be cleared after a change to {Kid}; Keycloak sees it when its cache expires", kid);
             }
-
-            return Ok(FederatedKeyView.Of(key));
         }
 
         [Authorize(Roles = "dare-control-admin,dare-control-auditor")]

@@ -15,14 +15,17 @@ namespace FiveSafesTes.Core.Services
     {
         public const string Type = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
 
-        /// <summary>ES256 JWS: iss = sub = the client, aud = the token endpoint, a new jti, valid 60 seconds.</summary>
-        public static string Create(string clientId, string tokenEndpoint, ECDsa key, string kid, DateTimeOffset now)
+        /// <summary>
+        /// ES256 JWS: iss = sub = the client, aud = the authorization server's issuer (Keycloak checks it; the token
+        /// endpoint's address can differ inside a cluster), a new jti, valid 60 seconds.
+        /// </summary>
+        public static string Create(string clientId, string audience, ECDsa key, string kid, DateTimeOffset now)
         {
             var header = new JsonObject { ["alg"] = "ES256", ["typ"] = "JWT", ["kid"] = kid };
             var iat = now.ToUnixTimeSeconds();
             var claims = new JsonObject
             {
-                ["iss"] = clientId, ["sub"] = clientId, ["aud"] = tokenEndpoint, ["jti"] = Guid.NewGuid().ToString("N"),
+                ["iss"] = clientId, ["sub"] = clientId, ["aud"] = audience, ["jti"] = Guid.NewGuid().ToString("N"),
                 ["iat"] = iat, ["exp"] = iat + 60
             };
             var input = Base64Url(Encoding.UTF8.GetBytes(header.ToJsonString())) + "." + Base64Url(Encoding.UTF8.GetBytes(claims.ToJsonString()));

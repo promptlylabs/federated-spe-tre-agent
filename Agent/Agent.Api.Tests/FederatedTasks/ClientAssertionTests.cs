@@ -23,14 +23,14 @@ public class ClientAssertionTests
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 
-        var jws = ClientAssertion.Create("tre-hospital-a", "http://keycloak/realms/Dare-Control/protocol/openid-connect/token", key, "hospital-a:1", Now);
+        var jws = ClientAssertion.Create("tre-hospital-a", "http://keycloak/realms/Dare-Control", key, "hospital-a:1", Now);
 
         var parts = jws.Split('.');
         Assert.True(key.VerifyData(Encoding.ASCII.GetBytes(parts[0] + "." + parts[1]), FromBase64Url(parts[2]), HashAlgorithmName.SHA256));
         var header = JsonNode.Parse(FromBase64Url(parts[0]))!;
         Assert.Equal(("ES256", "hospital-a:1"), (header["alg"]!.GetValue<string>(), header["kid"]!.GetValue<string>()));
         var claims = JsonNode.Parse(FromBase64Url(parts[1]))!;
-        Assert.Equal(("tre-hospital-a", "tre-hospital-a", "http://keycloak/realms/Dare-Control/protocol/openid-connect/token"),
+        Assert.Equal(("tre-hospital-a", "tre-hospital-a", "http://keycloak/realms/Dare-Control"),
             (claims["iss"]!.GetValue<string>(), claims["sub"]!.GetValue<string>(), claims["aud"]!.GetValue<string>()));
         Assert.Equal(60, claims["exp"]!.GetValue<long>() - claims["iat"]!.GetValue<long>());
         Assert.False(string.IsNullOrEmpty(claims["jti"]!.GetValue<string>()));
@@ -44,7 +44,7 @@ public class ClientAssertionTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             if (request.RequestUri!.AbsolutePath.EndsWith("/.well-known/openid-configuration"))
-                return Json("{\"issuer\":\"http://keycloak/realms/Dare-Control\",\"token_endpoint\":\"http://keycloak/realms/Dare-Control/protocol/openid-connect/token\",\"jwks_uri\":\"http://keycloak/realms/Dare-Control/protocol/openid-connect/certs\"}");
+                return Json("{\"issuer\":\"http://localhost:8180/realms/Dare-Control\",\"token_endpoint\":\"http://keycloak/realms/Dare-Control/protocol/openid-connect/token\",\"jwks_uri\":\"http://keycloak/realms/Dare-Control/protocol/openid-connect/certs\"}");
             if (request.RequestUri.AbsolutePath.EndsWith("/certs"))
                 return Json("{\"keys\":[]}");
             foreach (var pair in (await request.Content!.ReadAsStringAsync(ct)).Split('&'))
@@ -73,7 +73,9 @@ public class ClientAssertionTests
         Assert.Equal("", error);
         Assert.False(string.IsNullOrEmpty(token));
         Assert.Equal("urn:ietf:params:oauth:client-assertion-type:jwt-bearer", keycloak.TokenForm["client_assertion_type"]);
-        Assert.Equal(3, keycloak.TokenForm["client_assertion"].Split('.').Length);
+        // The audience is Keycloak's issuer, which Keycloak checks, even when the token endpoint is at another (internal) address.
+        var claims = JsonNode.Parse(FromBase64Url(keycloak.TokenForm["client_assertion"].Split('.')[1]))!;
+        Assert.Equal("http://localhost:8180/realms/Dare-Control", claims["aud"]!.GetValue<string>());
         Assert.False(keycloak.TokenForm.ContainsKey("client_secret"));
     }
 }

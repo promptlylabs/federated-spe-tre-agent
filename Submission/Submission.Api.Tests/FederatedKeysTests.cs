@@ -9,6 +9,9 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using FiveSafesTes.Core.Models.Settings;
+using Submission.Api.Services;
 using Submission.Api.Controllers;
 using Submission.Api.Repositories.DbContexts;
 using Submission.Api.Services.Contract;
@@ -34,9 +37,8 @@ namespace Submission.Api.Tests
             public int CacheClears { get; private set; }
             public bool FailClear { get; set; }
             public Task ClearKeysCacheAsync() { CacheClears++; return FailClear ? throw new HttpRequestException("down") : Task.CompletedTask; }
-            public Task<(string clientUuid, string clientId, string clientSecret)> CreateServiceAccountAsync(string treName) => throw new NotSupportedException();
+            public Task<(string clientUuid, string clientId)> CreateServiceAccountAsync(string treName) => throw new NotSupportedException();
             public Task<bool> DeleteServiceAccountAsync(string clientUuid) => throw new NotSupportedException();
-            public Task<string> GetServiceAccountTokenAsync(string clientId, string clientSecret) => throw new NotSupportedException();
         }
 
         private FederatedKeysController Keys() => new(_db, _keycloak)
@@ -98,6 +100,9 @@ namespace Submission.Api.Tests
 
             var entry = Assert.Single(_db.AuditLogs, a => a.LogType == LogType.FederatedKeyRegistered && a.HistoricFormData!.Contains("hospital-a:1"));
             Assert.Equal("operator-1", entry.LoggedInUserName);
+            // Each new key clears Keycloak's key cache, so the key logs in at once (Keycloak reloads a client's keys at
+            // most every 10 seconds on its own).
+            Assert.Equal(3, _keycloak.CacheClears);
         }
 
         [Fact]
@@ -111,7 +116,7 @@ namespace Submission.Api.Tests
 
             Assert.IsType<OkObjectResult>(await Keys().Remove(new FederatedKeyRemoval { Kid = "hospital-a:1", Reason = "compromised" }));
 
-            Assert.Equal(1, _keycloak.CacheClears);
+            Assert.Equal(3, _keycloak.CacheClears);
             var jwks = JsonNode.Parse(Assert.IsType<ContentResult>(await Keys().Jwks("hospital-a")).Content!)!;
             var only = Assert.Single(jwks["keys"]!.AsArray())!;
             Assert.Equal(("hospital-a:2", "ES256", "sig"), (only["kid"]!.GetValue<string>(), only["alg"]!.GetValue<string>(), only["use"]!.GetValue<string>()));
@@ -134,6 +139,34 @@ namespace Submission.Api.Tests
             var key = new FederatedKey { AddedAt = added, RemovedAt = added.AddMinutes(10) };
 
             Assert.Equal(valid, FederatedKeys.ValidAt(key, added.AddMinutes(minutes)));
+        }
+
+        [Fact]
+        public async Task A_hospital_onboarding_file_names_its_client_and_holds_no_credential()
+        {
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["SubmissionApiUrl"] = "http://submission" }).Build();
+            var tres = new TreController(_db, null!, _keycloak, null!, new SubmissionKeyCloakSettings { MetadataAddress = "http://kc/.well-known/openid-configuration" }, configuration)
+            {
+                ControllerContext = new ControllerContext
+                {
+                    HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("preferred_username", "a")], "test")) }
+                }
+            };
+
+            var file = Assert.IsType<FileContentResult>(await tres.DownloadConfig(1));
+            var config = JsonNode.Parse(file.FileContents)!.AsObject();
+            Assert.Equal("tre-hospital-a", (string?)config["ClientId"]);
+            Assert.False(config.ContainsKey("JWT"));
+
+            // A new hospital's Keycloak client logs in with a key from the registry's JWKS, never with a secret.
+            var client = KeycloakAdminService.KeyLoginClient("tre-agent-hospital-a", "Hospital A", "http://submission-api:8080/");
+            Assert.Equal("client-jwt", client["clientAuthenticatorType"]);
+            Assert.Equal(new Dictionary<string, string>
+            {
+                ["use.jwks.url"] = "true",
+                ["jwks.url"] = "http://submission-api:8080/api/FederatedKeys/hospital%20a/jwks",
+                ["token.endpoint.auth.signing.alg"] = "ES256"
+            }, client["attributes"]);
         }
 
         [Theory]
