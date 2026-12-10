@@ -18,8 +18,18 @@ namespace FiveSafesTes.Core.Services
         public static bool ResolveKeycloakDemoMode(bool settingsValue, string? globalKeycloakDemoMode) =>
             settingsValue || string.Equals(globalKeycloakDemoMode, "true", StringComparison.OrdinalIgnoreCase);
 
+        /// <summary>With a client key, the signed assertion that replaces the client secret (RFC 7523); otherwise none.</summary>
+        private static IdentityModel.Client.ClientAssertion Assertion(ClientKey? clientKey, string clientId, string tokenEndpoint) =>
+            clientKey == null
+                ? new IdentityModel.Client.ClientAssertion()
+                : new IdentityModel.Client.ClientAssertion
+                {
+                    Type = ClientAssertion.Type,
+                    Value = ClientAssertion.Create(clientId, tokenEndpoint, clientKey.Key, clientKey.Kid, DateTimeOffset.UtcNow)
+                };
+
         public static async Task<(string token, string Errorstring)> GetTokenForUserGuts(string username, string password, string requiredRole, HttpClientHandler proxyHandler,
-            string keycloakBaseUrl, string clientId, string clientSecret, bool keycloakDemoMode, bool isServiceAccount)
+            string keycloakBaseUrl, string clientId, string clientSecret, bool keycloakDemoMode, bool isServiceAccount, ClientKey? clientKey = null)
         {
 
             Log.Information("{Function} keycloakBaseUrl > {BaseUrl} , _keycloakDemoMode: {_keycloakDemoMode}" , "GetTokenForUserGuts", keycloakBaseUrl, keycloakDemoMode);
@@ -50,7 +60,9 @@ namespace FiveSafesTes.Core.Services
                 {
                     Address = disco.TokenEndpoint,
                     ClientId = clientId,
-                    ClientSecret = clientSecret,
+                    ClientSecret = clientKey == null ? clientSecret : null,
+                    ClientAssertion = Assertion(clientKey, clientId, disco.TokenEndpoint),
+                    ClientCredentialStyle = clientKey == null ? ClientCredentialStyle.AuthorizationHeader : ClientCredentialStyle.PostBody,
                     UserName = username,
                     Password = password
                 });
@@ -61,7 +73,9 @@ namespace FiveSafesTes.Core.Services
                 {
                     Address = disco.TokenEndpoint,
                     ClientId = clientId,
-                    ClientSecret = clientSecret
+                    ClientSecret = clientKey == null ? clientSecret : null,
+                    ClientAssertion = Assertion(clientKey, clientId, disco.TokenEndpoint),
+                    ClientCredentialStyle = clientKey == null ? ClientCredentialStyle.AuthorizationHeader : ClientCredentialStyle.PostBody
                 });
             }
 
