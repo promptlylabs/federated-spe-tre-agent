@@ -64,7 +64,7 @@ Through SPMS's own identity and access process:
 - No shared accounts. Service accounts (DAAMS, the aggregator, each hospital) are clients with their own secret, never
   used by a person.
 - Access is removed when the person leaves the role, the same day.
-- Who holds each role and each access is reviewed periodically. Suggested: every three months, by an auditor.
+- Who holds each role and each access is reviewed periodically, by someone who does not operate the orchestrator.
 - A hospital's service account is created when the hospital joins and disabled when it leaves; its secret is rotated
   if it may have been exposed.
 
@@ -84,8 +84,7 @@ Requirements:
 - Each log is kept at least as long as `FederatedTaskSettings:AuditRetentionDays` (one year by default, never less).
   Keycloak's own event expiry is set to match.
 - Nothing deletes audit entries or phase changes (`docs/federated-tasks.md`, "Audit trail").
-- The logs are reviewed by someone who does not operate the orchestrator. Suggested: the holder of
-  `dare-control-auditor`, monthly, and on any incident.
+- The logs are reviewed by someone who does not operate the orchestrator, periodically and on any incident.
 - Operators can't change or delete the logs they appear in. Ship them to storage the operators can't write.
 
 ## 5. How SPMS audits the orchestrator
@@ -119,9 +118,9 @@ As `dare-control-auditor`:
 - Where the orchestrator runs. Assumed: SPMS's Data Lake infrastructure (OpenShift) and its Vault, which task signing
   already uses.
 - Who holds `dare-control-admin` and `dare-control-auditor`, and who grants them.
-- Who reviews the logs, and how often.
+- Who reviews the logs.
 - Where the logs are shipped so that operators can't change them, and Keycloak's event retention there.
-- Whether the access review every three months fits SPMS's process.
+- How often access and logs are reviewed.
 
 ## Related
 
