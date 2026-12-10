@@ -50,6 +50,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>A study version waited longer than AggregationTimeoutMinutes for the aggregator.</summary>
         public const string AggregationTimeout = "aggregation_timeout";
 
+        /// <summary>
+        /// Aggregation only: a hospital's released result could not be decrypted with the aggregator's key, or doesn't
+        /// match the hash its reviewer approved. Retryable once the aggregator's key is fixed.
+        /// </summary>
+        public const string ResultUnreadable = "result_unreadable";
+
         /// <summary>The hospitals' n add up to fewer people than the aggregator's small-number minimum; nothing is pooled.</summary>
         public const string SmallNumbers = "small_numbers";
 
@@ -96,6 +102,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         /// <summary>A hospital refused a task whose signature is missing, not trusted, or doesn't match the task (TaskSignature).</summary>
         public const string InvalidSignature = "invalid_signature";
+
+        /// <summary>Key registry only (admin): a key that isn't an EC P-256 public JWK, a wrong fingerprint, an unknown owner or kid, or a bad removal reason.</summary>
+        public const string InvalidKey = "invalid_key";
 
         /// <summary>Intake, 503: the orchestrator could not sign the study's tasks (Vault unreachable or refused); try again later.</summary>
         public const string SigningUnavailable = "signing_unavailable";

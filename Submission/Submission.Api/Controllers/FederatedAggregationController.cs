@@ -37,7 +37,9 @@ namespace Submission.Api.Controllers
             [FederatedTaskErrorCodes.Timeout] = "aggregate() ran longer than the orchestrator's limit",
             [FederatedTaskErrorCodes.OutOfMemory] = "aggregate() ran out of memory",
             [FederatedTaskErrorCodes.RunFailed] = "the pooling run ended without a result; an admin can retry",
-            [FederatedTaskErrorCodes.InternalError] = "the orchestrator could not pool the results; an admin can retry"
+            [FederatedTaskErrorCodes.InternalError] = "the orchestrator could not pool the results; an admin can retry",
+            [FederatedTaskErrorCodes.ResultUnreadable] = "a hospital's result could not be decrypted or does not match the hash its reviewer approved; an admin can retry once the aggregator's key is fixed, otherwise submit a new version",
+            [FederatedTaskErrorCodes.InvalidSignature] = "a hospital's signature on its result does not hold, or its key was removed as compromised; submit a new version"
         };
 
         private readonly ApplicationDbContext _db;
@@ -71,6 +73,8 @@ namespace Submission.Api.Controllers
                 // Its data permit ended before the sweep stopped it: stopped here, never handed out.
                 if (FederatedStudyOutcomes.EndAtPermitEnd(version, DateTime.UtcNow))
                 {
+                    // Submission decides it; the aggregator's poll only brings it about.
+                    var ended = FederatedAudit.OutcomeDecided(_db, version, FederatedActor.Orchestrator);
                     try
                     {
                         await _db.SaveChangesAsync(cancellationToken);
@@ -78,12 +82,13 @@ namespace Submission.Api.Controllers
                     catch (DbUpdateConcurrencyException)
                     {
                         _db.Entry(version).State = EntityState.Detached;
+                        _db.Entry(ended).State = EntityState.Detached;
                     }
 
                     continue;
                 }
 
-                (string Results, string Evidence)? read;
+                List<FederatedEncryptedResult>? read;
                 try
                 {
                     read = await ReadResultsAsync(version, cancellationToken);
@@ -99,6 +104,7 @@ namespace Submission.Api.Controllers
                 {
                     FederatedStudyOutcomes.Fail(version, DateTime.UtcNow, FederatedTaskErrorCodes.InternalError,
                         "a released hospital result could not be read back; an admin can retry");
+                    var failedEntry = FederatedAudit.OutcomeDecided(_db, version, FederatedActor.Orchestrator);
                     try
                     {
                         await _db.SaveChangesAsync(cancellationToken);
@@ -108,6 +114,7 @@ namespace Submission.Api.Controllers
                     catch (DbUpdateConcurrencyException)
                     {
                         _db.Entry(version).State = EntityState.Detached;
+                        _db.Entry(failedEntry).State = EntityState.Detached;
                     }
 
                     continue;
@@ -120,8 +127,7 @@ namespace Submission.Api.Controllers
                     Version = version.Version,
                     TesTaskJson = version.TesTaskJson,
                     CodeSha256 = version.CodeSha256,
-                    ResultsJson = results.Results,
-                    EvidenceJson = results.Evidence
+                    Results = results
                 });
             }
 
@@ -129,42 +135,42 @@ namespace Submission.Api.Controllers
         }
 
         /// <summary>
-        /// The released hospitals' result.value, in fed.sites order, as a JSON array, and their result.acro (null where absent)
-        /// in the same order; null when a stored file is missing,
-        /// fails its hash or isn't a result document. Throws when storage is unreachable.
+        /// The released hospitals' stored files as they are (each encrypted to the aggregator's key), in fed.sites order, with
+        /// the hash each reviewer approved and what identifies them; null when a stored file is missing or isn't the one
+        /// stored. Submission reads none of them. Throws when storage is unreachable.
         /// </summary>
-        private async Task<(string Results, string Evidence)?> ReadResultsAsync(FederatedStudyVersion version, CancellationToken ct)
+        private async Task<List<FederatedEncryptedResult>?> ReadResultsAsync(FederatedStudyVersion version, CancellationToken ct)
         {
             var sites = version.Sites.Split('|').ToList();
-            var values = new List<string>();
-            var evidence = new List<string>();
+            var results = new List<FederatedEncryptedResult>();
+            // The key each release was signed with, as the registry holds it now: removed keys stay in its history.
+            var kids = version.Parts.Select(p => p.ResultSignatureKid).OfType<string>().ToList();
+            var keys = await _db.FederatedKeys.AsNoTracking().Where(k => kids.Contains(k.Kid)).ToDictionaryAsync(k => k.Kid, ct);
             foreach (var part in version.Parts.Where(p => p.Phase == FederatedTaskPhase.Released).OrderBy(p => sites.IndexOf(p.TreName)))
             {
-                if (part.ResultBucket is null || part.ResultKey is null || part.ResultSha256 is null)
+                if (part.ResultBucket is null || part.ResultKey is null || part.ResultSha256 is null || part.ResultCiphertextSha256 is null)
                 {
                     return null;
                 }
 
                 var bytes = await _store.GetAsync(part.ResultBucket, part.ResultKey, ct);
-                if (bytes == null || FederatedResultDocumentJson.Sha256Hex(bytes) != part.ResultSha256)
+                if (bytes == null || FederatedResultDocumentJson.Sha256Hex(bytes) != part.ResultCiphertextSha256)
                 {
                     return null;
                 }
 
-                try
+                results.Add(new FederatedEncryptedResult
                 {
-                    using var doc = JsonDocument.Parse(bytes);
-                    var result = doc.RootElement.GetProperty("result");
-                    values.Add(result.GetProperty("value").GetRawText());
-                    evidence.Add(result.TryGetProperty("acro", out var acro) ? acro.GetRawText() : "null");
-                }
-                catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
-                {
-                    return null;
-                }
+                    TaskId = part.TaskId, Tre = part.TreName, Operation = part.Operation, Dataset = part.Dataset,
+                    CiphertextBase64 = Convert.ToBase64String(bytes), ResultSha256 = part.ResultSha256,
+                    Signature = part.ResultSignature, SignatureKid = part.ResultSignatureKid,
+                    KeyJwk = part.ResultSignatureKid is { } kid && keys.TryGetValue(kid, out var key) ? key.PublicJwk : null,
+                    // A key rotated after the release still holds; one removed as compromised makes every result it signed untrusted.
+                    KeyCompromised = part.ResultSignatureKid is { } k && keys.TryGetValue(k, out var removed) && removed.RemovalReason == FederatedKeys.Compromised
+                });
             }
 
-            return ("[" + string.Join(",", values) + "]", "[" + string.Join(",", evidence) + "]");
+            return results;
         }
 
         /// <summary>
@@ -202,6 +208,27 @@ namespace Submission.Api.Controllers
             if (form.ErrorLine is { } line && (form.ErrorCode != FederatedTaskErrorCodes.CodeError || line < 1))
             {
                 return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask, "ErrorLine is only taken with code_error, and is 1 or more");
+            }
+
+            // Each hospital's n and hashes, read by the aggregator: Submission can't read the encrypted results itself.
+            List<FederatedHospitalFigures>? figures = null;
+            if (form.HospitalsJson != null)
+            {
+                try
+                {
+                    figures = Newtonsoft.Json.JsonConvert.DeserializeObject<List<FederatedHospitalFigures>>(form.HospitalsJson);
+                }
+                catch (Newtonsoft.Json.JsonException)
+                {
+                    figures = null;
+                }
+
+                if (figures == null || figures.Any(f => f == null || f.N < 0
+                        || (f.DatasetSha256 != null && !FederatedResultDocumentJson.IsSha256Hex(f.DatasetSha256))))
+                {
+                    return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask,
+                        "HospitalsJson must be a list of { task_id, n (0 or more), dataset_sha256 (64 lowercase hex) }");
+                }
             }
 
             if ((phase == FederatedAggregationPhases.Aggregated) != (result != null))
@@ -251,6 +278,7 @@ namespace Submission.Api.Controllers
                 // The data permit ended after the version was handed out: stopped, and nothing reported is kept.
                 if (FederatedStudyOutcomes.EndAtPermitEnd(version, now))
                 {
+                    FederatedAudit.OutcomeDecided(_db, version, FederatedActor.Orchestrator);
                     try
                     {
                         await _db.SaveChangesAsync(cancellationToken);
@@ -267,7 +295,12 @@ namespace Submission.Api.Controllers
 
                 // Also for a final report with no running before it (lost, or an earlier run collected after a retry), so
                 // the audit trail always has a start.
-                version.AggregationStartedAt ??= now;
+                if (version.AggregationStartedAt == null)
+                {
+                    version.AggregationStartedAt = now;
+                    FederatedAudit.Add(_db, FiveSafesTes.Core.Models.LogType.FederatedAggregationStarted, Aggregator(), User, HttpContext,
+                        new { versionId = version.VersionId, studyId = version.StudyId, version = version.Version });
+                }
                 switch (phase)
                 {
                     case FederatedAggregationPhases.Running:
@@ -277,6 +310,7 @@ namespace Submission.Api.Controllers
                         FederatedStudyOutcomes.Fail(version, now, form.ErrorCode!,
                             FailureMessages[form.ErrorCode!] + (form.ErrorLine is { } failedLine ? $" (analysis.py line {failedLine})" : ""),
                             form.ErrorLine);
+                        FederatedAudit.OutcomeDecided(_db, version, Aggregator(), User, HttpContext);
                         break;
                     default:
                         var released = version.Parts.Count(p => p.Phase == FederatedTaskPhase.Released);
@@ -299,9 +333,18 @@ namespace Submission.Api.Controllers
                         }
 
                         FederatedStudyOutcomes.Aggregate(version, now, _store.Bucket, key, sha);
-                        FederatedAudit.Add(_db, FiveSafesTes.Core.Models.LogType.FederatedPooledResultStored, User, HttpContext,
+                        FederatedAudit.Add(_db, FiveSafesTes.Core.Models.LogType.FederatedPooledResultStored, Aggregator(), User, HttpContext,
                             new { versionId = version.VersionId, studyId = version.StudyId, version = version.Version, pooledResultSha256 = sha });
                         break;
+                }
+
+                foreach (var figure in figures ?? [])
+                {
+                    if (version.Parts.FirstOrDefault(p => p.TaskId == figure.TaskId && p.Phase == FederatedTaskPhase.Released) is { } part)
+                    {
+                        part.ResultN = figure.N;
+                        part.DatasetSha256 = figure.DatasetSha256;
+                    }
                 }
 
                 try
@@ -322,6 +365,8 @@ namespace Submission.Api.Controllers
 
             return Error(StatusCodes.Status409Conflict, FederatedTaskErrorCodes.TaskBusy, "the study version is being updated, try again");
         }
+
+        private FederatedActor Aggregator() => FederatedActor.Aggregator(User.FindFirst("preferred_username")?.Value ?? "aggregator");
 
         /// <summary>The report that already decided the version, sent again (its response was lost).</summary>
         private static bool IsRepeat(FederatedStudyVersion version, string phase, string? errorCode, byte[]? bytes) => phase switch

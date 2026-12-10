@@ -240,7 +240,7 @@ namespace Submission.Api.Services
                 _db.FederatedStudyVersions.Add(version);
                 FederatedAudit.Add(_db, FiveSafesTes.Core.Models.LogType.FederatedStudySubmitted, user, http,
                     new { versionId = version.VersionId, studyId = version.StudyId, version = version.Version, codeSha256 = version.CodeSha256, sites = version.Sites,
-                        permitId = version.PermitId, requestedBy = version.RequestedBy });
+                        permitId = version.PermitId, requestedBy = version.RequestedBy }, submittedAt);
                 try
                 {
                     await _db.SaveChangesAsync(cancellationToken);

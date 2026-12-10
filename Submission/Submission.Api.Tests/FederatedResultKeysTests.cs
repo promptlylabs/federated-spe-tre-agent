@@ -11,7 +11,7 @@ public class FederatedResultKeysTests
     public void For_builds_tre_id_task_sha_key()
     {
         var id = Guid.Parse("11111111-2222-3333-4444-555555555555");
-        Assert.Equal($"7/11111111-2222-3333-4444-555555555555/{Sha}.json", FederatedResultKeys.For(7, id, Sha));
+        Assert.Equal($"7/11111111-2222-3333-4444-555555555555/{Sha}.c4gh", FederatedResultKeys.For(7, id, Sha));
     }
 
     [Theory]

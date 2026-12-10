@@ -13,5 +13,8 @@ namespace Submission.Api.Models
 
         /// <summary>For failed with code_error: the line of the researcher's file that failed (1 or more).</summary>
         public int? ErrorLine { get; set; }
+
+        /// <summary>JSON array of FederatedHospitalFigures: each hospital's n and hashes, read by the aggregator. Any phase.</summary>
+        public string? HospitalsJson { get; set; }
     }
 }

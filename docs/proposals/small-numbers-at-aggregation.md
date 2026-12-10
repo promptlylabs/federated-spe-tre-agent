@@ -119,7 +119,7 @@ So the DAAMS reviewer knows which part of the pooled result needs the most atten
 
 The orchestrator must meet these conditions before production use:
 
-1. **Only the aggregator reads hospital results.** Administrators of the orchestrator cannot read a single hospital's result. (Today an administrator can read it through `GetTaskResult`.)
+1. **Only the aggregator reads hospital results.** Administrators of the orchestrator cannot read a single hospital's result. Enforced by encryption (ANZE-6226, 10 Dec 2026): each hospital encrypts its released result with crypt4gh to the aggregator's public key, the orchestrator stores and passes on ciphertext only, and the aggregator decrypts it to pool it. (Before, an administrator could read it through `GetTaskResult`.)
 2. **Hospital results are deleted after pooling.** The orchestrator keeps the pooled result and the audit trail, not the hospital results.
 3. **Every read is audited.** The study's audit trail records each time a hospital result is read.
 4. **The data-sharing agreement states the trust.** Each hospital's agreement with SPMS says that approved results can contain small counts and that only the aggregator processes them.

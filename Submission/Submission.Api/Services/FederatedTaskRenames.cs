@@ -16,7 +16,7 @@ namespace Submission.Api.Services
         /// not saved, so the caller saves them together with the rename.
         /// </summary>
         /// <returns>The number of tasks failed.</returns>
-        public static int FailUnfinishedUnderOtherNames(ApplicationDbContext db, int treId, string treName)
+        public static int FailUnfinishedUnderOtherNames(ApplicationDbContext db, int treId, string treName, FederatedActor actor)
         {
             var current = treName.Trim().ToLower();
             var orphaned = db.FederatedTasks
@@ -31,7 +31,7 @@ namespace Submission.Api.Services
             foreach (var task in orphaned)
             {
                 task.Fail(now, TesState.SYSTEMERROREnum, FederatedTaskErrorCodes.TreRenamed,
-                    $"the TRE was renamed to '{current}' before this task finished; enqueue it again under the new name");
+                    $"the TRE was renamed to '{current}' before this task finished; enqueue it again under the new name", actor);
             }
 
             return orphaned.Count;
@@ -47,11 +47,11 @@ namespace Submission.Api.Services
         /// task the report finished is left as it is.
         /// </summary>
         /// <returns>The number of tasks failed.</returns>
-        public static async Task<int> SaveWithSweepAsync(ApplicationDbContext db, int treId, string treName)
+        public static async Task<int> SaveWithSweepAsync(ApplicationDbContext db, int treId, string treName, FederatedActor actor)
         {
             for (var attempt = 1; ; attempt++)
             {
-                var failed = FailUnfinishedUnderOtherNames(db, treId, treName);
+                var failed = FailUnfinishedUnderOtherNames(db, treId, treName, actor);
                 try
                 {
                     await db.SaveChangesAsync();

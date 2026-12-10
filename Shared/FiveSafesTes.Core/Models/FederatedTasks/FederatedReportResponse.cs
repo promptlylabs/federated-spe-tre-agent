@@ -20,5 +20,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         [JsonProperty("result_sha256", NullValueHandling = NullValueHandling.Ignore)]
         public string? ResultSha256 { get; set; }
+
+        /// <summary>The key the release was signed with (a release only).</summary>
+        [JsonProperty("signature_kid", NullValueHandling = NullValueHandling.Ignore)]
+        public string? SignatureKid { get; set; }
     }
 }

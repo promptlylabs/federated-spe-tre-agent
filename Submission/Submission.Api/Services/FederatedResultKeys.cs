@@ -35,7 +35,8 @@ namespace Submission.Api.Services
                 throw new ArgumentException("sha256 must be 64 lowercase hex characters", nameof(sha256));
             }
 
-            return $"{PrefixFor(treId, taskId)}{sha256}.json";
+            // The crypt4gh ciphertext, named by its own hash.
+            return $"{PrefixFor(treId, taskId)}{sha256}.c4gh";
         }
     }
 }

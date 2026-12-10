@@ -31,19 +31,20 @@ x-hospital-agent: &hospital-agent
     dockerfile: Agent/Agent.Api/Dockerfile
   user: root
   profiles: [demo]
-  volumes:
-    - /var/run/docker.sock:/var/run/docker.sock
-    - signing-public:/signing:ro
 
 x-hospital-agent-env: &hospital-agent-env
   <<: *kc-dare-control
   TaskSigning__TrustedKeysPath: /signing/trusted-keys.json
+  FederatedTaskSettings__AggregatorPublicKeyPath: /aggregator/aggregator.pub
   ASPNETCORE_ENVIRONMENT: Development
   ASPNETCORE_URLS: http://+:8080
   KeycloakDemoMode: "true"
   Features__SeedDemoData: "false"
   ApiEndpoints__SubmissionApiUrl: http://submission-api:8080
   SubmissionKeyCloakSettings__ConfigInputMethod: Upload
+  # Each hospital logs in with its own key (node-keys; mounted at /node-key); its client has no secret.
+  SubmissionKeyCloakSettings__ClientSecret: ""
+  SubmissionKeyCloakSettings__PrivateKeyPath: /node-key/node.pem
   TreKeyCloakSettings__Authority: http://localhost:8180/realms/tre-test
   TreKeyCloakSettings__MetadataAddress: http://keycloak:8080/realms/tre-test/.well-known/openid-configuration
   TreKeyCloakSettings__ValidAudiences: Dare-TRE-API,Dare-TRE-UI
@@ -283,6 +284,11 @@ services:
       TaskSigning__VaultAddress: http://vault:8200
       TaskSigning__RoleIdPath: /signing/role_id
       TaskSigning__SecretIdPath: /signing/secret_id
+      # Removing a node's key clears Keycloak's key cache at once, as this realm user (dev: role manage-realm only).
+      KeycloakAdmin__Username: keycloak-admin
+      KeycloakAdmin__Password: KeycloakAdmin1!
+      # Keycloak fetches each node's keys here (internal); a new TRE's client is created with this JWKS address.
+      FederatedKeys__JwksBaseUrl: http://submission-api:8080
     volumes:
       - signing-orchestrator:/signing:ro
     # A fixed address: Vault accepts the orchestrator's AppRole only from it.
@@ -328,6 +334,52 @@ services:
       vault:
         condition: service_started
 
+  # The aggregator's crypt4gh key pair, made once and kept: every hospital encrypts its released result to the public key,
+  # and only the aggregator holds the private one. The public key is also copied to ./.keys (git-ignored) for the
+  # integration tests, which release other-tre's result themselves.
+  aggregator-keys:
+    build:
+      context: ../..
+      dockerfile: Agent/Agent.Api/Dockerfile
+    user: root
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if [ ! -f /private/aggregator.sec ]; then
+          printf '%s\n%s\n' "$$C4GH_PASSPHRASE" "$$C4GH_PASSPHRASE" | /opt/crypt4gh/bin/crypt4gh-keygen -f --sk /private/aggregator.sec --pk /public/aggregator.pub
+        fi
+        cp /public/aggregator.pub /host-keys/aggregator.pub
+    environment:
+      C4GH_PASSPHRASE: dev-aggregator-passphrase
+    volumes:
+      - aggregator-key:/private
+      - aggregator-public:/public
+      - ./.keys:/host-keys
+
+  # Each node's own login key (ES256): one-shot, after Submission and the TREs exist. It makes a P-256 key per hospital's
+  # Agent and for the aggregator, each in that node's own volume (made once and kept), and registers the public keys in
+  # Submission's key registry as control-admin. Keycloak reads the registry as each node's JWKS: nodes log in with their
+  # key (private_key_jwt) and have no client secret. other-tre's key goes to ./.keys for the integration tests.
+  node-keys:
+    build:
+      context: ../..
+      dockerfile: Agent/Agent.Api/Dockerfile
+    user: root
+    entrypoint: ["/opt/crypt4gh/bin/python", "/node-keys/setup.py"]
+    volumes:
+      - ./node-keys:/node-keys:ro
+      - node-key-my-tre:/keys/my-tre
+      - node-key-hospital-a:/keys/hospital-a
+      - node-key-hospital-b:/keys/hospital-b
+      - node-key-hospital-c:/keys/hospital-c
+      - node-key-aggregator:/keys/aggregator
+      - ./.keys:/host-keys
+    depends_on:
+      keycloak:
+        condition: service_healthy
+      seed-tre:
+        condition: service_completed_successfully
+
   # Stands in for DAAMS's permit read API: PERMIT-DEV-ACTIVE, PERMIT-DEV-ENDS-TOMORROW, PERMIT-DEV-NOT-STARTED, PERMIT-DEV-EXPIRED and PERMIT-DEV-REVOKED (fake-daams/permits.json).
   fake-daams:
     image: python:3.12.7-alpine3.20
@@ -350,10 +402,14 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       # Only the public key: the orchestrator's AppRole is in another volume the Agent never sees.
       - signing-public:/signing:ro
+      - aggregator-public:/aggregator:ro
+      - node-key-my-tre:/node-key:ro
     environment:
       <<: *kc-dare-control
       # The orchestrator's public signing keys this hospital trusts; it refuses any task without a valid signature.
       TaskSigning__TrustedKeysPath: /signing/trusted-keys.json
+      # Released results are encrypted to the aggregator's key: only the aggregator can read them.
+      FederatedTaskSettings__AggregatorPublicKeyPath: /aggregator/aggregator.pub
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:8080
       ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DARE-TRE;User Id=postgres;Password=postgres;Include Error Detail=true
@@ -364,11 +420,13 @@ services:
       ApiEndpoints__SubmissionApiUrl: http://submission-api:8080
       # The Agent talks to Submission as the TRE service account (client tre-my-tre, realm role dare-tre-admin).
       # These override the Dare-Control-API client set by the anchor, and match what OnboardingService stores.
+      # It logs in with its own key (node-keys made it and registered it as my-tre:1); the client has no secret.
       SubmissionKeyCloakSettings__ConfigInputMethod: Upload
       SubmissionKeyCloakSettings__ClientId: tre-my-tre
-      SubmissionKeyCloakSettings__ClientSecret: dev-tre-my-tre-secret
+      SubmissionKeyCloakSettings__ClientSecret: ""
       SubmissionKeyCloakSettings__Username: tre-my-tre
-      SubmissionKeyCloakSettings__PasswordEnc: dev-tre-my-tre-secret
+      SubmissionKeyCloakSettings__PrivateKeyPath: /node-key/node.pem
+      SubmissionKeyCloakSettings__KeyId: my-tre:1
       # The Agent checks the issuer of incoming tokens against Authority, so it is the localhost issuer the tokens carry;
       # the keys come from MetadataAddress. Dare-TRE-API is the audience of the Egress app's callback token.
       TreKeyCloakSettings__Authority: http://localhost:8180/realms/tre-test
@@ -414,6 +472,8 @@ services:
         condition: service_started
       vault-setup:
         condition: service_completed_successfully
+      node-keys:
+        condition: service_completed_successfully
 
   # The orchestrator's aggregator: the same Agent image in the Aggregator role. It polls Submission for study versions
   # ready for aggregation and runs the researcher's aggregate() in a locked-down container (the same runner rules as at a
@@ -426,10 +486,15 @@ services:
     user: root
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      # The private key only the aggregator holds; it decrypts the hospitals' results to pool them.
+      - aggregator-key:/aggregator-key:ro
+      - node-key-aggregator:/node-key:ro
     environment:
       <<: *kc-dare-control
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:8080
+      FederatedTaskSettings__AggregatorPrivateKeyPath: /aggregator-key/aggregator.sec
+      FederatedTaskSettings__AggregatorKeyPassphrase: dev-aggregator-passphrase
       # Its own databases: Hangfire must not share agent-api's jobs.
       ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DARE-Aggregator;User Id=postgres;Password=postgres;Include Error Detail=true
       ConnectionStrings__CredentialsConnection: Server=postgres;Port=5432;Database=Aggregator_Credentials;User Id=postgres;Password=postgres;Include Error Detail=true
@@ -438,10 +503,12 @@ services:
       ApiEndpoints__SubmissionApiUrl: http://submission-api:8080
       # The aggregator's service account: client federated-aggregator, realm role dare-federated-aggregator.
       SubmissionKeyCloakSettings__ConfigInputMethod: Upload
+      # It logs in with its own key (aggregator:1, from node-keys); the client has no secret.
       SubmissionKeyCloakSettings__ClientId: federated-aggregator
-      SubmissionKeyCloakSettings__ClientSecret: dev-federated-aggregator-secret
+      SubmissionKeyCloakSettings__ClientSecret: ""
       SubmissionKeyCloakSettings__Username: federated-aggregator
-      SubmissionKeyCloakSettings__PasswordEnc: dev-federated-aggregator-secret
+      SubmissionKeyCloakSettings__PrivateKeyPath: /node-key/node.pem
+      SubmissionKeyCloakSettings__KeyId: aggregator:1
       TreKeyCloakSettings__Authority: http://localhost:8180/realms/tre-test
       TreKeyCloakSettings__MetadataAddress: http://keycloak:8080/realms/tre-test/.well-known/openid-configuration
       FederatedTaskSettings__Role: Aggregator
@@ -467,6 +534,8 @@ services:
         condition: service_healthy
       submission-api:
         condition: service_started
+      node-keys:
+        condition: service_completed_successfully
 
   # The hospital's Data Egress app: a reviewer approves or rejects each federated result before it leaves the TRE.
   # Reviewers log in through realm Data-Egress; the app calls the Agent back as user egress-app of realm tre-test.
@@ -661,15 +730,19 @@ services:
 
   agent-hospital-a:
     <<: *hospital-agent
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - signing-public:/signing:ro
+      - aggregator-public:/aggregator:ro
+      - node-key-hospital-a:/node-key:ro
     environment:
       <<: *hospital-agent-env
       TreName: hospital-a
       ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DARE-TRE-hospital-a;User Id=postgres;Password=postgres;Include Error Detail=true
       ConnectionStrings__CredentialsConnection: Server=postgres;Port=5432;Database=TRE_Credentials-hospital-a;User Id=postgres;Password=postgres;Include Error Detail=true
       SubmissionKeyCloakSettings__ClientId: tre-hospital-a
-      SubmissionKeyCloakSettings__ClientSecret: dev-tre-hospital-a-secret
       SubmissionKeyCloakSettings__Username: tre-hospital-a
-      SubmissionKeyCloakSettings__PasswordEnc: dev-tre-hospital-a-secret
+      SubmissionKeyCloakSettings__KeyId: hospital-a:1
       ApiEndpoints__EgressApiUrl: http://egress-api-hospital-a:8080
       MinioTRESettings__Url: http://rustfs-hospital-a:9000
     depends_on:
@@ -682,6 +755,8 @@ services:
       submission-api:
         condition: service_started
       vault-setup:
+        condition: service_completed_successfully
+      node-keys:
         condition: service_completed_successfully
 
   egress-api-hospital-a:
@@ -731,15 +806,19 @@ services:
 
   agent-hospital-b:
     <<: *hospital-agent
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - signing-public:/signing:ro
+      - aggregator-public:/aggregator:ro
+      - node-key-hospital-b:/node-key:ro
     environment:
       <<: *hospital-agent-env
       TreName: hospital-b
       ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DARE-TRE-hospital-b;User Id=postgres;Password=postgres;Include Error Detail=true
       ConnectionStrings__CredentialsConnection: Server=postgres;Port=5432;Database=TRE_Credentials-hospital-b;User Id=postgres;Password=postgres;Include Error Detail=true
       SubmissionKeyCloakSettings__ClientId: tre-hospital-b
-      SubmissionKeyCloakSettings__ClientSecret: dev-tre-hospital-b-secret
       SubmissionKeyCloakSettings__Username: tre-hospital-b
-      SubmissionKeyCloakSettings__PasswordEnc: dev-tre-hospital-b-secret
+      SubmissionKeyCloakSettings__KeyId: hospital-b:1
       ApiEndpoints__EgressApiUrl: http://egress-api-hospital-b:8080
       MinioTRESettings__Url: http://rustfs-hospital-b:9000
     depends_on:
@@ -752,6 +831,8 @@ services:
       submission-api:
         condition: service_started
       vault-setup:
+        condition: service_completed_successfully
+      node-keys:
         condition: service_completed_successfully
 
   egress-api-hospital-b:
@@ -801,15 +882,19 @@ services:
 
   agent-hospital-c:
     <<: *hospital-agent
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - signing-public:/signing:ro
+      - aggregator-public:/aggregator:ro
+      - node-key-hospital-c:/node-key:ro
     environment:
       <<: *hospital-agent-env
       TreName: hospital-c
       ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DARE-TRE-hospital-c;User Id=postgres;Password=postgres;Include Error Detail=true
       ConnectionStrings__CredentialsConnection: Server=postgres;Port=5432;Database=TRE_Credentials-hospital-c;User Id=postgres;Password=postgres;Include Error Detail=true
       SubmissionKeyCloakSettings__ClientId: tre-hospital-c
-      SubmissionKeyCloakSettings__ClientSecret: dev-tre-hospital-c-secret
       SubmissionKeyCloakSettings__Username: tre-hospital-c
-      SubmissionKeyCloakSettings__PasswordEnc: dev-tre-hospital-c-secret
+      SubmissionKeyCloakSettings__KeyId: hospital-c:1
       ApiEndpoints__EgressApiUrl: http://egress-api-hospital-c:8080
       MinioTRESettings__Url: http://rustfs-hospital-c:9000
     depends_on:
@@ -822,6 +907,8 @@ services:
       submission-api:
         condition: service_started
       vault-setup:
+        condition: service_completed_successfully
+      node-keys:
         condition: service_completed_successfully
 
   egress-api-hospital-c:
@@ -873,6 +960,13 @@ networks:
           ip_range: 172.31.250.128/25
 
 volumes:
+  aggregator-key:
+  node-key-my-tre:
+  node-key-hospital-a:
+  node-key-hospital-b:
+  node-key-hospital-c:
+  node-key-aggregator:
+  aggregator-public:
   signing-orchestrator:
   rustfs-hospital-a:
   rustfs-hospital-b:
