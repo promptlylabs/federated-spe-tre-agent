@@ -1,99 +1,176 @@
 ﻿@using FiveSafesTes.Core.Models.Enums
+@using FiveSafesTes.Core.Models.FederatedTasks
 @using Data_Egress_UI.Helpers
 @model FiveSafesTes.Core.Models.EgressSubmission
-
 @{
-    ViewData["Title"] = "Egress Request";
-
-
+    ViewData["Title"] = "Review request";
+    var (statusText, statusCss) = EgressStatusPill.For(Model.Status);
+    var waiting = Model.Status == EgressStatus.NotCompleted && Model.TreClosedReason == null;
+    var title = RequestTitle.For(Model);
+    var result = Model.IsFederated ? ReviewResult.Read(Model.ResultContent) : null;
+    var aggregate = Model.IsFederated ? FederatedCode.AggregateFunction(Model.Code) : null;
 }
+<nav class="eg-crumbs" aria-label="Breadcrumb">
+    <a href="@Url.Action("GetAllEgressesuUnprocessed", "Data")">Requests</a><span class="sep">›</span><span>@title</span>
+</nav>
 
-<div class="container-lg p-4">
-    <div class="d-flex align-items-center justify-content-between">
-        <h1 class="fs-3 mb-0"><span class="text-muted">Egress Request:</span> #@Model.EgressID() name @Model.Name</h1>
-        <span>
-            @Model.EgressStatusDisplay
-        </span>
+<div class="eg-card">
+    <h1 class="eg-title">@title</h1>
+    <div class="eg-meta">
+        <span class="eg-pill @statusCss">@statusText</span>
+        <span>Request #@Model.EgressID()</span>
+        @if (Model.Status != EgressStatus.NotCompleted)
+        {
+            <span>decided @Model.Completed?.ToString("yyyy-MM-dd HH:mm") by @Model.Reviewer</span>
+        }
     </div>
-    <hr class="d-flex my-4">
-    <div class="d-flex align-items-center justify-content-between">
-        <div>
-            @if (Model.Status != EgressStatus.NotCompleted)
-            {
-                <p class="text-muted fs-7 mt-4 mb-0">
-                    Completed: @Model.Completed<span class="mx-2"></span>Reviewer: @Model.Reviewer
-                </p>
-            }
-        </div>
-    </div>
+
+    @if (Model.TreClosedReason != null)
+    {
+        <div class="eg-alert bad"><i class="fa-solid fa-circle-xmark mt-1"></i><p>This request was closed by the TRE and can't be decided: @Model.TreClosedReason</p></div>
+    }
+    else if (Model.Status != EgressStatus.NotCompleted && !Model.DecisionDelivered && Model.IsFederated)
+    {
+        <div class="eg-alert warn"><i class="fa-solid fa-triangle-exclamation mt-1"></i><p>This decision is saved but hasn't reached the TRE yet. It is sent again automatically, and Complete &amp; Close sends it at once.</p></div>
+    }
+
     @if (Model.IsFederated)
     {
-        <div class="mt-4">
-            <h2 class="fs-5">Study and approval <small class="text-muted">(as provided by the orchestrator)</small></h2>
-            @if (Model.Study != null)
+        <section class="eg-section">
+            <h2>Study and data permit <span class="eg-help">as the orchestrator sent them</span></h2>
+            @if (FederatedReviewFormatter.NothingProvided(Model.Study) && Model.Study?.Id == null)
             {
-                <p class="mb-1"><strong>Study:</strong> @Model.Study.Id</p>
-            }
-            @if (FederatedReviewFormatter.NothingProvided(Model.Study))
-            {
-                <p class="text-muted">Study details and data permit are not provided yet.</p>
+                <p class="eg-help">Study details and data permit are not provided yet.</p>
             }
             else
             {
-                <dl class="row">
-                    @foreach (var (label, value) in FederatedReviewFormatter.StudyRows(Model.Study!))
+                <dl class="eg-facts">
+                    @if (Model.Study != null)
                     {
-                        <dt class="col-sm-3">@label</dt>
-                        <dd class="col-sm-9">@value</dd>
+                        <div><dt>Study</dt><dd class="eg-mono">@Model.Study.Id</dd></div>
+                    }
+                    @if (Model.Study != null)
+                    {
+                        @foreach (var (label, value) in FederatedReviewFormatter.StudyRows(Model.Study))
+                        {
+                            <div><dt>@label</dt><dd>@value</dd></div>
+                        }
+                        @if (Model.Study.Hospitals is { } hospitals)
+                        {
+                            <div><dt>Hospitals in the study</dt><dd>@hospitals</dd></div>
+                        }
                     }
                 </dl>
             }
-            <h2 class="fs-5 mt-4">Code</h2>
-            <pre class="border p-2 bg-light">@Model.Code</pre>
-            @{ var aggregate = FiveSafesTes.Core.Models.FederatedTasks.FederatedCode.AggregateFunction(Model.Code); }
-            @if (Model.Study?.Hospitals == 1)
+        </section>
+
+        <section class="eg-section">
+            <h2>Result</h2>
+            @if (result == null)
             {
-                @* fed.hospitals from the orchestrator: no other hospital's result is combined with this one. *@
-                <h2 class="fs-5 mt-4">Your result is released on its own</h2>
-                <p>Your hospital is the only one in this study. Your result is not combined with other hospitals' results: it is released on its own, after the small-number checks at the orchestrator and the DAAMS review.</p>
-                @if (aggregate != null)
-                {
-                    <pre class="border p-2 bg-light">@aggregate</pre>
-                    <p>The orchestrator applies this function to your result alone.</p>
-                }
-                else if (FiveSafesTes.Core.Models.FederatedTasks.FederatedCode.DefinesAggregate(Model.Code))
-                {
-                    @* The orchestrator runs aggregate() whenever the code defines it at the top level, shown or not. *@
-                    <p>The code defines aggregate(), and the orchestrator applies it to your result alone, but it could not be shown on its own: the code defines it more than once, or names it elsewhere. Read the code above to see what is released.</p>
-                }
-                <p>Tables made with ACRO are checked for small numbers at the orchestrator, before the researcher sees anything. Other values in the result are not checked automatically: a reviewer at the orchestrator checks them.</p>
+                <pre class="eg-code" style="border-radius:8px;border:1px solid var(--eg-line)">@FederatedReviewFormatter.PrettyPrintJson(Model.ResultContent)</pre>
             }
             else
             {
-                <h2 class="fs-5 mt-4">How your result will be combined</h2>
+                @if (result.SmallCells > 0)
+                {
+                    <div class="eg-alert warn"><i class="fa-solid fa-triangle-exclamation mt-1"></i>
+                        <p>@result.SmallCells @(result.SmallCells == 1 ? "cell describes" : "cells describe") fewer than @ReviewResult.SmallCellMinimum people (highlighted).
+                            Small cells are withheld after pooling, at the orchestrator, before the researcher sees anything; your hospital may still decide not to release them.</p></div>
+                }
+                <div class="eg-result-grid mt-3">
+                    @for (var t = 0; t < result.Tables.Count; t++)
+                    {
+                        var table = result.Tables[t];
+                        <div class="eg-subtle-box">
+                            <h3>ACRO table @(t + 1) · @table.Statistic</h3>
+                            <div class="eg-table-wrap">
+                                <table class="eg-table">
+                                    <thead><tr><th></th>@foreach (var column in table.Columns) { <th class="num">@(table.Columns.Count == 1 ? table.Statistic : column)</th> }</tr></thead>
+                                    <tbody>
+                                        @for (var r = 0; r < table.Rows.Count; r++)
+                                        {
+                                            <tr>
+                                                <td>@table.Rows[r]</td>
+                                                @foreach (var cell in table.Cells[r])
+                                                {
+                                                    <td class="num @(cell.Small ? "small-cell" : "")" title="@(cell.Small ? $"Fewer than {ReviewResult.SmallCellMinimum} people" : "")">@cell.Text</td>
+                                                }
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    }
+                    @if (result.Values.Count > 0)
+                    {
+                        <div class="eg-subtle-box">
+                            <h3>Values the code returned</h3>
+                            <div class="eg-table-wrap">
+                                <table class="eg-table">
+                                    <tbody>
+                                        @foreach (var value in result.Values)
+                                        {
+                                            <tr><td>@value.Label</td><td class="num">@value.Value</td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                            <p class="eg-help">These values are not checked for small numbers automatically: you and the SPMS export reviewer are the check.</p>
+                        </div>
+                    }
+                </div>
+                <details class="eg-details">
+                    <summary>Raw result <span class="eg-help">exactly as it would be released</span></summary>
+                    <pre class="eg-code">@FederatedReviewFormatter.PrettyPrintJson(Model.ResultContent)</pre>
+                </details>
+            }
+            <dl class="eg-facts mt-3"><div><dt>SHA-256 of the result</dt><dd class="eg-mono">@Model.ResultSha256</dd></div></dl>
+        </section>
+
+        <section class="eg-section">
+            <h2>The researcher's code</h2>
+            <details class="eg-details">
+                <summary>analysis.py <span class="eg-help">the code that ran on your data</span></summary>
+                <pre class="eg-code">@Model.Code</pre>
+            </details>
+            @if (Model.Study?.Hospitals == 1)
+            {
+                @* fed.hospitals from the orchestrator: no other hospital's result is combined with this one. *@
+                <div class="eg-alert info"><i class="fa-solid fa-circle-info mt-1"></i>
+                    <p>Your hospital is the only one in this study. Your result is not combined with other hospitals' results: it is released on its own, after the small-number checks at the orchestrator and the review at SPMS.</p></div>
                 @if (aggregate != null)
                 {
-                    <pre class="border p-2 bg-light">@aggregate</pre>
+                    <details class="eg-details" open>
+                        <summary>aggregate() <span class="eg-help">the orchestrator applies it to your result alone</span></summary>
+                        <pre class="eg-code">@aggregate</pre>
+                    </details>
+                }
+                else if (FederatedCode.DefinesAggregate(Model.Code))
+                {
+                    @* The orchestrator runs aggregate() whenever the code defines it at the top level, shown or not. *@
+                    <p class="eg-help">The code defines aggregate(), and the orchestrator applies it to your result alone, but it could not be shown on its own: the code defines it more than once, or names it elsewhere. Read the code above.</p>
+                }
+            }
+            else
+            {
+                @if (aggregate != null)
+                {
+                    <details class="eg-details">
+                        <summary>How your result is combined <span class="eg-help">aggregate(), run by the orchestrator on the hospitals' results</span></summary>
+                        <pre class="eg-code">@aggregate</pre>
+                    </details>
                 }
                 else
                 {
-                    <p>aggregate() could not be shown on its own: the code does not define it exactly once, or names it elsewhere. Read the code above to see how your result will be combined.</p>
+                    <p class="eg-help">aggregate() could not be shown on its own: the code does not define it exactly once, or names it elsewhere. Read the code above to see how your result is combined.</p>
                 }
-                <p>The orchestrator combines your result with the other hospitals' results using this function. Tables made with ACRO are checked for small numbers after they are combined, before the researcher sees anything. Other values in the result are not checked automatically: a reviewer at the orchestrator checks them.</p>
+                <p class="eg-help">The orchestrator combines your result with the other hospitals' results using this function. Tables made with ACRO are checked for small numbers after pooling; other values are not checked automatically.</p>
             }
-            <h2 class="fs-5 mt-4">Result</h2>
-            <pre class="border p-2 bg-light">@FederatedReviewFormatter.PrettyPrintJson(Model.ResultContent)</pre>
-            <p class="text-muted">SHA-256: @Model.ResultSha256</p>
-            @if (Model.TreClosedReason != null)
-            {
-                <div class="alert alert-danger">This request was closed by the TRE and cannot be decided: @Model.TreClosedReason</div>
-            }
-            else if (Model.Status != EgressStatus.NotCompleted && !Model.DecisionDelivered)
-            {
-                <div class="alert alert-warning">This decision is saved but has not reached the TRE yet. It is sent again automatically, and Complete &amp; Close sends it again now.</div>
-            }
-        </div>
+        </section>
     }
+
     @using (Html.BeginForm("GetEgress", "Data", FormMethod.Post, new { id = "frmMain" }))
     {
         @Html.HiddenFor(x => x.Id)
@@ -101,66 +178,126 @@
         {
             @Html.HiddenFor(x => x.Kind)
         }
-        ;
-        <div class="form-group mb-4">
-            @Html.ValidationSummary(false, "", new { @class = "text-danger" })
-        </div>
-        <ul class="list-group list-group-flush">
-        @for (int i = 0; i < Model.Files.Count; i++)
-        {
-            
-                <li class="list-group-item">
-                    <div class="form-group">
-                        @Html.HiddenFor(x => x.Files[i].Id)
-                        @*@Html.LabelFor(x => x.Files[i].Name, new { @class = "form-label" })*@
+        <div class="eg-decision">
+            @if (!ViewData.ModelState.IsValid)
+            {
+                @Html.ValidationSummary(false, "", new { @class = "eg-alert bad d-block" })
+            }
 
-                        <a href="@Url.Action("DownloadFile", "Data",new{FileId=@Model.Files[i].Id})" class="btn btn-link">@Html.DisplayFor(x => x.Files[i].Name, new { @class = "form-control" }) <i class="ms-2 fa fa-download"></i></a>
-                   @* </div>*@
-@*                    <div class="form-group">
-*@                        <div class="form-check form-check-inline">
-                            @Html.RadioButtonFor(x => x.Files[i].Status, FileStatus.Approved, new { @class = "form-check-input"})
-                            @Html.Label(FileStatus.Approved.ToString())
-                        </div>
-                        <div class="form-check form-check-inline">
-                            @Html.RadioButtonFor(x => x.Files[i].Status, FileStatus.Rejected, new { @class = "form-check-input"})
-                            @Html.Label(FileStatus.Rejected.ToString())
-                        </div>
-                        <div class="form-check form-check-inline">
-                            @if (Model.Files[i].Status == FileStatus.Undecided)
-                            {
-                                @Html.RadioButtonFor(x => x.Files[i].Status, FileStatus.Undecided, new { @class = "form-check-input"})
-                                @Html.Label(FileStatus.Undecided.ToString())
-                            }
-                        </div>
+            @if (Model.IsFederated)
+            {
+                @* One decision for the whole result: the buttons set every file's status and complete the request. *@
+                @for (int i = 0; i < Model.Files.Count; i++)
+                {
+                    @Html.HiddenFor(x => x.Files[i].Id)
+                    @Html.HiddenFor(x => x.Files[i].Status, new { @class = "eg-file-status" })
+                }
+                @if (waiting)
+                {
+                    <h2 class="fs-6 fw-semibold mb-1">Your decision</h2>
+                    <p class="eg-help mb-0">Approving releases this result, encrypted, to the orchestrator. Rejecting keeps it at your hospital; the researcher sees your reason.</p>
+                    <div class="eg-reason" id="egReason" hidden>
+                        @Html.LabelFor(x => x.DecisionReason, "Reason for rejecting (the researcher sees it)")
+                        @Html.TextAreaFor(x => x.DecisionReason, 3, 80, new { placeholder = "For example: the ACRO table has a cell of 2 amputations; we don't release cells under 10" })
                     </div>
-                </li>
-            
-            
-        }
-        </ul>
-        @if (Model.IsFederated)
-        {
-            <div class="form-group mt-4">
-                @Html.LabelFor(x => x.DecisionReason, "Reason (required to reject)", new { @class = "form-label" })
-                @Html.TextAreaFor(x => x.DecisionReason, 3, 80, new { @class = "form-control" })
-            </div>
-        }
-        <div class="mt-4">
-            <button type="submit" name="submitButton" value="SubmitButton" class="btn btn-sm btn-primary">Complete &amp; Close Request</button>
-            <button type="submit" name="submitButton" value="SaveButton" class=" btn btn-sm btn-primary">Save</button>
-
-            
-            <a class="btn btn-sm btn-link">Cancel</a>
+                    <input type="hidden" name="submitButton" value="SubmitButton" />
+                    <div class="eg-actions">
+                        <a class="eg-btn quiet" href="@Url.Action("GetAllEgressesuUnprocessed", "Data")">Back to requests</a>
+                        <button type="button" class="eg-btn danger" id="egReject"><i class="fa-solid fa-xmark"></i>Reject…</button>
+                        <button type="submit" class="eg-btn danger-solid" id="egRejectConfirm" hidden><i class="fa-solid fa-xmark"></i>Reject this result</button>
+                        <button type="submit" class="eg-btn primary" id="egApprove"><i class="fa-solid fa-check"></i>Approve and release</button>
+                    </div>
+                }
+                else
+                {
+                    @if (!string.IsNullOrWhiteSpace(Model.DecisionReason))
+                    {
+                        <dl class="eg-facts"><div><dt>Reason given</dt><dd>@Model.DecisionReason</dd></div></dl>
+                    }
+                    <div class="eg-actions">
+                        <a class="eg-btn quiet" href="@Url.Action("GetAllEgressesuUnprocessed", "Data")">Back to requests</a>
+                        @if (Model.Status != EgressStatus.NotCompleted && !Model.DecisionDelivered && Model.TreClosedReason == null)
+                        {
+                            <button type="submit" name="submitButton" value="SubmitButton" class="eg-btn primary">Complete &amp; Close</button>
+                        }
+                    </div>
+                }
+            }
+            else
+            {
+                <h2 class="fs-6 fw-semibold">Files</h2>
+                <div class="eg-table-wrap">
+                    <table class="eg-table">
+                        <tbody>
+                            @for (int i = 0; i < Model.Files.Count; i++)
+                            {
+                                <tr>
+                                    <td>
+                                        @Html.HiddenFor(x => x.Files[i].Id)
+                                        <a href="@Url.Action("DownloadFile", "Data", new { FileId = Model.Files[i].Id })">@Model.Files[i].Name <i class="ms-1 fa-solid fa-download"></i></a>
+                                    </td>
+                                    <td class="text-end">
+                                        <div class="form-check form-check-inline">
+                                            @Html.RadioButtonFor(x => x.Files[i].Status, FileStatus.Approved, new { @class = "form-check-input", id = $"f{i}a" })
+                                            <label class="form-check-label" for="f@(i)a">Approve</label>
+                                        </div>
+                                        <div class="form-check form-check-inline">
+                                            @Html.RadioButtonFor(x => x.Files[i].Status, FileStatus.Rejected, new { @class = "form-check-input", id = $"f{i}r" })
+                                            <label class="form-check-label" for="f@(i)r">Reject</label>
+                                        </div>
+                                        @if (Model.Files[i].Status == FileStatus.Undecided)
+                                        {
+                                            <div class="form-check form-check-inline">
+                                                @Html.RadioButtonFor(x => x.Files[i].Status, FileStatus.Undecided, new { @class = "form-check-input", id = $"f{i}u" })
+                                                <label class="form-check-label" for="f@(i)u">Undecided</label>
+                                            </div>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <div class="eg-actions">
+                    <a class="eg-btn quiet" href="@Url.Action("GetAllEgressesuUnprocessed", "Data")">Back to requests</a>
+                    <button type="submit" name="submitButton" value="SaveButton" class="eg-btn danger" style="color:var(--eg-fg);border-color:var(--eg-line)">Save</button>
+                    <button type="submit" name="submitButton" value="SubmitButton" class="eg-btn primary">Complete &amp; Close</button>
+                </div>
+            }
         </div>
     }
 </div>
 
-
-
-
-
-
-
-
-
-
+@section Scripts {
+    <script>
+        (function () {
+            var form = document.getElementById("frmMain");
+            var approve = document.getElementById("egApprove");
+            if (!form || !approve) return;
+            var reject = document.getElementById("egReject");
+            var confirm = document.getElementById("egRejectConfirm");
+            var reason = document.getElementById("egReason");
+            function setAll(status) {
+                form.querySelectorAll(".eg-file-status").forEach(function (input) { input.value = status; });
+            }
+            approve.addEventListener("click", function () {
+                setAll("@FileStatus.Approved");
+                reason.querySelector("textarea").value = "";
+            });
+            reject.addEventListener("click", function () {
+                reason.hidden = false; confirm.hidden = false; reject.hidden = true; approve.hidden = true;
+                reason.querySelector("textarea").focus();
+            });
+            confirm.addEventListener("click", function (event) {
+                if (!reason.querySelector("textarea").value.trim()) {
+                    event.preventDefault();
+                    reason.querySelector("textarea").reportValidity && reason.querySelector("textarea").setCustomValidity("Give a reason for rejecting");
+                    reason.querySelector("textarea").reportValidity();
+                    return;
+                }
+                setAll("@FileStatus.Rejected");
+            });
+            reason.querySelector("textarea").addEventListener("input", function () { this.setCustomValidity(""); });
+        })();
+    </script>
+}

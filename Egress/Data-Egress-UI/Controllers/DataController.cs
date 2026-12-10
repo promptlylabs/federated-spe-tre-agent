@@ -170,7 +170,7 @@ namespace Data_Egress_UI.Controllers
 
             var paramlist = new Dictionary<string, string>();
           
-            ViewBag.PageTitle = "Unprocessed Egresses";
+            ViewBag.PageTitle = "Waiting for review";
             paramlist.Add("unprocessedonly", true.ToString());
 
         
@@ -185,7 +185,7 @@ namespace Data_Egress_UI.Controllers
 
             var paramlist = new Dictionary<string, string>();
 
-            ViewBag.PageTitle = "All Egresses";
+            ViewBag.PageTitle = "All requests";
             paramlist.Add("unprocessedonly", false.ToString());
 
             List<EgressSubmission> egresses = _dataClientHelper
