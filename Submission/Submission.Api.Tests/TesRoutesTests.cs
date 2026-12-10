@@ -77,6 +77,15 @@ public class TesRoutesTests
         {
             await Tes(db, user: auditor).CancelTask(second.ToString(), default);
             Assert.Equal(FederatedStudyOutcomeReasons.CanceledByResearcher, db.FederatedStudyVersions.Single(v => v.VersionId == second).OutcomeReason);
+
+            // Reading every study never lets it act on another submitter's: not found, and nothing changes.
+            AssertError(await Tes(db, user: auditor).CancelTask(first.ToString(), default), 404, "task_not_found");
+            Assert.Null(db.FederatedStudyVersions.Single(v => v.VersionId == first).Outcome);
+            var studies = new FederatedTaskController(db, new FakeResultStore(), IntakeSettings.Default(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
+            {
+                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = auditor } }
+            };
+            AssertError(await studies.GetStudyResult(first.ToString()), 404, "study_not_found");
         }
     }
 

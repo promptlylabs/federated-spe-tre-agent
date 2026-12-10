@@ -26,13 +26,16 @@ Artificial e Robótica).
 | Role | Held by | Can | Can't |
 |---|---|---|---|
 | `dare-control-admin` | Named SPMS operators | Submit and cancel studies, retry an aggregation, read every study, its trail and every result (each hospital's and pooled), manage TREs and users | Change a hospital's phase or report for it |
-| `dare-control-auditor` | Named SPMS auditors, not operators | Read every study's audit trail (`GetStudyAudit`) and views (`GetStudy`, `GetStudyVersion`, `GetTask`, TES `GET /v1/tasks`); results appear only as their SHA-256 | Read a result file (`GetStudyResult`, `GetTaskResult`), submit, cancel, halt, retry, manage TREs or users |
+| `dare-control-auditor` | Named SPMS auditors, not operators | Read every study's audit trail (`GetStudyAudit`) and views (`GetStudy`, `GetStudyVersion`, `GetTask`, TES `GET /v1/tasks`); the views include the researcher's code and where each result is stored (bucket and key), and results only as their SHA-256 | Read a result file (`GetStudyResult`, `GetTaskResult`), submit, cancel, halt, retry, manage TREs or users. A token that is also a submitter still acts only on its own studies |
 | `dare-federated-submitter` | DAAMS's client (a service account) | Submit studies through TES, follow, cancel and halt its own studies, read their pooled results | See another submitter's studies, read a hospital's result |
 | `dare-federated-aggregator` | The aggregator (a service account) | Fetch the versions ready to pool with the released results, report the pooled result | Anything else |
 | `dare-tre-admin` | Each hospital's Agent (one service account per hospital) | Fetch its own parts, report their progress, result and clean-up | See another hospital's parts, read a study |
 
-Every call is recorded in the study's audit trail with its actor (`docs/federated-tasks.md`, "Audit trail"). Each read of
-a result is recorded before the file is served.
+The study's audit trail (`docs/federated-tasks.md`, "Audit trail") records, with their actor: submission, cancels and
+halts, each hospital's phases and clean-up, the orchestrator's decisions, the pooling and each read of a result file
+(before it is served). It does not record reads of the trail or of the views (`GetStudyAudit`, `GetStudy`,
+`GetStudyVersion`, `GetTask`, TES `GET`), nor TRE and user management: for those, only Keycloak's events show who
+logged in.
 
 ### Infrastructure access
 
@@ -70,7 +73,7 @@ Through SPMS's own identity and access process:
 | Log | Records | Where |
 |---|---|---|
 | The audit trail | Every study's events with their actor: submission, each hospital's phases and clean-up, the orchestrator's decisions, the pooling, each read of a result, cancels and halts | `GetStudyAudit`; `AuditLogs` and the phase changes in Postgres |
-| Keycloak events | Logins, failed logins and token use (events), and every change to roles, users and clients (admin events) | Keycloak, realm `Dare-Control` |
+| Keycloak events | Logins, failed logins and each token issued, including service accounts' (events), and every change to roles, users and clients (admin events). Not each API call a token is used for | Keycloak, realm `Dare-Control` |
 | Vault's audit device | Every request to Vault, including each signature | Vault |
 | Postgres | Connections and statements by anyone but Submission | Postgres logs |
 | The result bucket | Every read and write | The bucket's access log |
@@ -89,13 +92,15 @@ Requirements:
 
 As `dare-control-auditor`:
 
-1. List the studies: `GET /v1/tasks` (every version, in any state, newest first; filter by `fed.study_id` or
-   `fed.permit_id`).
+1. List the studies: `GET /v1/tasks?view=BASIC` (every version, in any state, newest first; 256 per page, follow
+   `next_page_token`; filter by `tag_key=fed.study_id` or `fed.permit_id`). The default view, `MINIMAL`, has only each
+   version's id and state.
 2. For each, read the trail: `GET /api/FederatedTask/GetStudyAudit?id=<versionId>`. It shows, in time order and with
    their actor: who submitted it, each hospital's phases (with a rejection's reason), the orchestrator's decisions, the
    pooling, each hospital's clean-up, and every read of a result.
-3. Compare the hashes: a hospital's released result in its own TRE bucket (`released-sha256`) with `result_sha256` in
-   the trail; the pooled result's hash with `result_sha256` of the version.
+3. Where a hospital's records are needed, ask that hospital's custodian (the auditor has no access to a hospital): the
+   released result's `released-sha256` in its TRE bucket must equal the hospital's `result_sha256` in the trail, and
+   its review and clean-up records must match the trail's phases and `cleanup`.
 4. Read the logs in section 4 for the same period: who logged in, who changed roles or clients, who used the database,
    the bucket or Vault outside Submission.
 5. Check the access review (section 3): every holder of each role and access is named and still needs it.

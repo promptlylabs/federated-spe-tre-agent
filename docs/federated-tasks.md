@@ -364,7 +364,7 @@ The permit's end. A version still `ready_for_aggregation` when its data permit e
 
 ### Audit trail
 
-`GET /api/FederatedTask/GetStudyAudit?id=<versionId>` (`dare-control-admin`) shows how a version's result was produced (plain JSON):
+`GET /api/FederatedTask/GetStudyAudit?id=<versionId>` (`dare-control-admin` or `dare-control-auditor`) shows how a version's result was produced (plain JSON):
 
 ```json
 {

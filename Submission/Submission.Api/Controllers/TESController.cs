@@ -195,12 +195,12 @@ namespace Submission.Api.Controllers
                 .FirstOrDefaultAsync(v => v.VersionId == guid, cancellationToken);
             if (version != null)
             {
-                return FederatedCallers.CanSee(version, User) ? TesJson(FederatedStudyVersions.ToTesTask(version, _settings.SmallNumberMinimum), viewEnum) : TaskNotFound();
+                return FederatedCallers.CanRead(version, User) ? TesJson(FederatedStudyVersions.ToTesTask(version, _settings.SmallNumberMinimum), viewEnum) : TaskNotFound();
             }
 
             var part = await _db.FederatedTasks.AsNoTracking().Include(t => t.PhaseChanges).Include(t => t.StudyVersion)
                 .FirstOrDefaultAsync(t => t.TaskId == guid, cancellationToken);
-            if (part == null || !FederatedCallers.CanSee(part.StudyVersion, User))
+            if (part == null || !FederatedCallers.CanRead(part.StudyVersion, User))
             {
                 return TaskNotFound();
             }

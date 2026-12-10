@@ -32,13 +32,22 @@ namespace Submission.Api.Services
             return string.IsNullOrEmpty(sub) ? null : sub;
         }
 
+        /// <summary>
+        /// May act on the version or read its result: the admin, or the submitter that owns it. Never widened by the
+        /// auditor role, so a token that is also an auditor still acts only on its own studies.
+        /// </summary>
         public static bool CanSee(FederatedStudyVersion version, ClaimsPrincipal user)
         {
-            if (SeesEveryStudy(user)) return true;
+            if (IsAdmin(user)) return true;
             var sub = SubjectOf(user);
             return sub != null && string.Equals(version.SubmitterId, sub, StringComparison.Ordinal);
         }
 
+        /// <summary>May read the version's views (TES GET): <see cref="CanSee"/>, or the auditor, who reads every study.</summary>
+        public static bool CanRead(FederatedStudyVersion version, ClaimsPrincipal user) =>
+            user.IsInRole(AuditorRole) || CanSee(version, user);
+
+        /// <summary>The versions the caller may list (read only): every one for the admin or the auditor.</summary>
         public static IQueryable<FederatedStudyVersion> Visible(IQueryable<FederatedStudyVersion> query, ClaimsPrincipal user)
         {
             if (SeesEveryStudy(user)) return query;
