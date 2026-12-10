@@ -49,11 +49,12 @@ Keycloak keeps no data: recreating its container (for example after a realm file
 | Fake DAAMS permit API (stands in for DAAMS) | http://localhost:5040/api/permits/PERMIT-DEV-ACTIVE/ | header `X-API-Key: dev-daams-key` |
 | Vault (signs every hospital's task; dev mode) | http://localhost:8200 | root token `dev-root` |
 
-Keycloak users:
+Keycloak users (the `Dare-Control` realm also keeps login and admin events, as `docs/orchestrator-access.md` asks of a deployment):
 
 | Realm | User | Password | Role or group |
 |---|---|---|---|
 | `Dare-Control` | `control-admin` | `ControlAdmin1!` | `dare-control-admin`: can queue tasks |
+| `Dare-Control` | `control-auditor` | `ControlAuditor1!` | `dare-control-auditor`: reads every study's audit trail and TES views, never a result file, and changes nothing (`docs/orchestrator-access.md`). On a stack started before this user existed, recreate Keycloak (`docker compose up -d --force-recreate keycloak`, then restart the Agents) |
 | `Dare-Control` | `tre-agent-my-tre` | `TreAgent1!` | `dare-tre-admin`: a TRE human admin. Only for the negative test that it cannot call the Agent endpoints. The Agent uses the client `tre-my-tre`. |
 | `Dare-Control` | client `tre-my-tre` | secret `dev-tre-my-tre-secret` | service account with `dare-tre-admin`: what the Agent uses to call Submission |
 | `Dare-Control` | client `tre-other-tre` | secret `dev-tre-other-tre-secret` | service account with `dare-tre-admin` for `other-tre`, which has no Agent: the integration tests use it to release `other-tre`'s result, so a study pools two hospitals before a second Agent exists (ANZE-6145) |
