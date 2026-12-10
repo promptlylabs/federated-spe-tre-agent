@@ -563,7 +563,14 @@ namespace Submission.Api.Tests
 
         [Theory]
         [InlineData(nameof(FederatedTaskController.GetStudyResult), "dare-control-admin,dare-federated-submitter")]
-        [InlineData(nameof(FederatedTaskController.GetStudyAudit), "dare-control-admin")]
+        [InlineData(nameof(FederatedTaskController.GetStudyAudit), "dare-control-admin,dare-control-auditor")]
+        [InlineData(nameof(FederatedTaskController.GetStudy), "dare-control-admin,dare-control-auditor")]
+        [InlineData(nameof(FederatedTaskController.GetStudyVersion), "dare-control-admin,dare-control-auditor")]
+        [InlineData(nameof(FederatedTaskController.GetTask), "dare-control-admin,dare-control-auditor")]
+        // The auditor reads trails and views, never a result file, and changes nothing.
+        [InlineData(nameof(FederatedTaskController.GetTaskResult), "dare-control-admin")]
+        [InlineData(nameof(FederatedTaskController.Cancel), "dare-control-admin")]
+        [InlineData(nameof(FederatedTaskController.Enqueue), "dare-control-admin")]
         public void Study_reads_need_these_roles(string action, string roles)
         {
             Assert.Equal(roles, typeof(FederatedTaskController).GetMethod(action)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles);

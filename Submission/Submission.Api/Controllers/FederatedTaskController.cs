@@ -576,7 +576,7 @@ namespace Submission.Api.Controllers
         }
 
         /// <summary>A version of a study (the latest unless <paramref name="version"/> is given) with each hospital's progress.</summary>
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = FederatedCallers.AdminRole + "," + FederatedCallers.AuditorRole)]
         [HttpGet]
         [Route("GetStudy")]
         [ValidateModelState]
@@ -607,7 +607,7 @@ namespace Submission.Api.Controllers
         }
 
         /// <summary>One study version by its id, with each hospital's progress.</summary>
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = FederatedCallers.AdminRole + "," + FederatedCallers.AuditorRole)]
         [HttpGet]
         [Route("GetStudyVersion")]
         [ValidateModelState]
@@ -697,7 +697,7 @@ namespace Submission.Api.Controllers
         }
 
         /// <summary>How a study version's result was produced: submitter, code hash, each hospital's phases, hashes and the pooling.</summary>
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = FederatedCallers.AdminRole + "," + FederatedCallers.AuditorRole)]
         [HttpGet]
         [Route("GetStudyAudit")]
         [SwaggerResponse(statusCode: 200, type: typeof(FederatedStudyAuditView), description: "")]
@@ -738,7 +738,7 @@ namespace Submission.Api.Controllers
             return Ok(audit);
         }
 
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = FederatedCallers.AdminRole + "," + FederatedCallers.AuditorRole)]
         [HttpGet]
         [Route("GetTask")]
         [ValidateModelState]

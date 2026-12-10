@@ -6,6 +6,8 @@
 | Owner | Rita Peixoto |
 | For | Hospitals that build their own node, SPMS (to put the obligations in each hospital's agreement), and reviewers |
 
+The orchestrator's side (who may access it, its roles and logs) is in `docs/orchestrator-access.md`.
+
 A **node** is the software at a hospital that takes the hospital's part of a study, runs it on the hospital's data, has the hospital's reviewer approve the result, and reports back to the orchestrator. Our Agent is the reference implementation (section 7). A hospital can run our Agent, or build its own node against this contract.
 
 The words **must**, **must not** and **may** are requirements. `docs/federated-tasks.md` has the full detail of each route and format; this document says what a node has to do with them.

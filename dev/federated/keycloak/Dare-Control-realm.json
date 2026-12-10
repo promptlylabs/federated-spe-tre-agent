@@ -2,9 +2,13 @@
   "realm": "Dare-Control",
   "enabled": true,
   "sslRequired": "none",
+  "eventsEnabled": true,
+  "adminEventsEnabled": true,
+  "adminEventsDetailsEnabled": true,
   "roles": {
     "realm": [
       { "name": "dare-control-admin" },
+      { "name": "dare-control-auditor" },
       { "name": "dare-tre-admin" },
       { "name": "dare-federated-aggregator" },
       { "name": "dare-federated-submitter" }
@@ -212,6 +216,16 @@
       "lastName": "Admin",
       "credentials": [{ "type": "password", "value": "ControlAdmin1!", "temporary": false }],
       "realmRoles": ["dare-control-admin"]
+    },
+    {
+      "username": "control-auditor",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "control-auditor@example.local",
+      "firstName": "Control",
+      "lastName": "Auditor",
+      "credentials": [{ "type": "password", "value": "ControlAuditor1!", "temporary": false }],
+      "realmRoles": ["dare-control-auditor"]
     },
     {
       "username": "tre-agent-my-tre",
