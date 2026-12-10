@@ -214,6 +214,17 @@ namespace Agent.Api.Models
         /// <summary>The Semgrep executable that scans researcher code.</summary>
         public string SemgrepPath { get; set; } = "/opt/semgrep/bin/semgrep";
 
+        /// <summary>The crypt4gh CLI (GA4GH), installed in the image like Semgrep.</summary>
+        public string Crypt4ghPath { get; set; } = "/opt/crypt4gh/bin/crypt4gh";
+
+        /// <summary>Hospital role: the aggregator's crypt4gh public key; a released result is encrypted to it. Unset: nothing is released.</summary>
+        public string? AggregatorPublicKeyPath { get; set; }
+
+        /// <summary>Aggregator role: its crypt4gh private key, and the key's passphrase (a secret, given to the aggregator only).</summary>
+        public string? AggregatorPrivateKeyPath { get; set; }
+
+        public string? AggregatorKeyPassphrase { get; set; }
+
         /// <summary>The longest, in seconds, a code scan may take. After it Semgrep is killed and the task fails.</summary>
         public int ScanTimeoutSeconds { get; set; } = 30;
 
