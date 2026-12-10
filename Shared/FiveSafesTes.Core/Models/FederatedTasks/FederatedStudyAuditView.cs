@@ -48,7 +48,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
     [JsonObject(IsReference = false)]
     public sealed class FederatedAuditLogEntry
     {
-        /// <summary>study_submitted, study_canceled, aggregation_retried or pooled_result_stored.</summary>
+        /// <summary>The entry type: one of the wire names in FederatedAudit.Types (study_submitted, outcome_decided, result_read…).</summary>
         [JsonProperty("type")] public string Type { get; set; } = "";
         [JsonProperty("user")] public string? User { get; set; }
         [JsonProperty("at")] public DateTime At { get; set; }
