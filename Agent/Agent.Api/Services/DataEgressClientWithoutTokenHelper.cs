@@ -24,7 +24,7 @@ namespace Agent.Api.Services
             {
                 _username = _keycloakSettings.Username;
                 _password = _keycloakSettings.PasswordEnc;
-                _requiredRole = "dare-tre-admin";
+                _requiredRole = "tre-admin";
             }
 
 

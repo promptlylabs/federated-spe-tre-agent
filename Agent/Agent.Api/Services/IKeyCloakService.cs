@@ -71,7 +71,7 @@ namespace Agent.Api.Services
             var login = applicationDbContext.ProjectAcount.FirstOrDefault(x => x.Name == Uers);
             if (login != null)
             {
-                var domain = _treKeyCloakSettings.BaseUrl.Replace("/realms/Dare-TRE", "");
+                var domain = _treKeyCloakSettings.BaseUrl.Replace("/realms/TRE", "");
                 var realm = _treKeyCloakSettings.Realm;
                 var creds = applicationDbContext.KeycloakCredentials.FirstOrDefault(x => x.CredentialType == CredentialType.Tre);
                 var adminName = creds.UserName;
@@ -104,7 +104,7 @@ namespace Agent.Api.Services
 
         public async Task<TokenResponse> GenAccessTokenSimple(string adminName, string adminPassword, string max_age)
         {
-            var domain = _treKeyCloakSettings.BaseUrl.Replace("/realms/Dare-TRE", "");
+            var domain = _treKeyCloakSettings.BaseUrl.Replace("/realms/TRE", "");
             var realm = _treKeyCloakSettings.Realm;
             return await GetAccessTokenAsync(domain, realm, adminName, adminPassword, max_age);
         }
@@ -146,7 +146,7 @@ namespace Agent.Api.Services
 
         public async Task<bool> GenAccount(GenAccountData GenAccountData)
         {
-            var domain = _treKeyCloakSettings.BaseUrl.Replace("/realms/Dare-TRE", "");
+            var domain = _treKeyCloakSettings.BaseUrl.Replace("/realms/TRE", "");
             var realm = _treKeyCloakSettings.Realm;
             var creds = applicationDbContext.KeycloakCredentials.FirstOrDefault(x => x.CredentialType == CredentialType.Tre);
 

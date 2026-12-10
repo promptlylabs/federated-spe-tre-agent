@@ -14,7 +14,7 @@ services:
     environment:
       - POSTGRES_USER=postgres
       - POSTGRES_PASSWORD=password123
-      - POSTGRES_DB=DARE-Control
+      - POSTGRES_DB=Orchestrator
       - POSTGRES_DB=myCoolDataDB
     networks:
       - communicating
@@ -171,8 +171,8 @@ services:
     environment:
       - MINIO_ROOT_USER=minio
       - MINIO_ROOT_PASSWORD=minio123
-      - MINIO_IDENTITY_OPENID_CONFIG_URL=https://auth2.ukserp.ac.uk/realms/Dare-Control/.well-known/openid-configuration
-      - MINIO_IDENTITY_OPENID_CLIENT_ID=Dare-Control-Minio
+      - MINIO_IDENTITY_OPENID_CONFIG_URL=https://auth2.ukserp.ac.uk/realms/Orchestrator/.well-known/openid-configuration
+      - MINIO_IDENTITY_OPENID_CLIENT_ID=Orchestrator-Minio
       - MINIO_IDENTITY_OPENID_CLIENT_SECRET=MfjRrZJn6vL48MgCyoRn6H8Rr7sv02i0
       - MINIO_IDENTITY_OPENID_DISPLAY_NAME=SSO_IDENTIFIER
       - MINIO_IDENTITY_OPENID_SCOPES=openid
@@ -193,8 +193,8 @@ services:
     environment:
       - MINIO_ROOT_USER=minio
       - MINIO_ROOT_PASSWORD=minio123
-      - MINIO_IDENTITY_OPENID_CONFIG_URL=https://auth2.ukserp.ac.uk/realms/Dare-TRE/.well-known/openid-configuration
-      - MINIO_IDENTITY_OPENID_CLIENT_ID=Dare-TRE-Minio
+      - MINIO_IDENTITY_OPENID_CONFIG_URL=https://auth2.ukserp.ac.uk/realms/TRE/.well-known/openid-configuration
+      - MINIO_IDENTITY_OPENID_CLIENT_ID=TRE-Minio
       - MINIO_IDENTITY_OPENID_CLIENT_SECRET=dZx08fCXVjonxBqg54CFvFv9MteoaqAT
       - MINIO_IDENTITY_OPENID_DISPLAY_NAME=SSO_IDENTIFIER
       - MINIO_IDENTITY_OPENID_SCOPES=openid
@@ -394,7 +394,7 @@ services:
 #    ports:
 #      - 8088:80
 #    environment:
-#      CONNECTIONSTRINGS__DEFAULTCONNECTION: "Server=postgres;Port=32769;Database=DARE-Control;UserId=postgres;Password=password123;"
+#      CONNECTIONSTRINGS__DEFAULTCONNECTION: "Server=postgres;Port=32769;Database=Orchestrator;UserId=postgres;Password=password123;"
 ######################################################
 # VOLUME
 ######################################################

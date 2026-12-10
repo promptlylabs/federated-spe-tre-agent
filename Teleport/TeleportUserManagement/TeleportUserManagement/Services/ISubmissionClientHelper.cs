@@ -34,7 +34,7 @@ public class SubmissionClientHelper : BaseClientHelper, ISubmissionClientHelper
         {
             _username = _keycloakSettings.Username;
             _password = encDec.Decrypt(_keycloakSettings.PasswordEnc);
-            _requiredRole = "dare-tre-admin";
+            _requiredRole = "tre-admin";
         }
     }
 

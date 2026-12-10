@@ -22,7 +22,7 @@ export const metadata: Metadata = {
 export default async function ProjectsPage(props: ProjectsProps) {
   // check if user is authenticated and has the required role
   // This will redirect to /sign-in if not authenticated or if session is invalid
-  await authcheck("dare-tre-admin");
+  await authcheck("tre-admin");
 
   // page logics
   const searchParams = await props.searchParams;

@@ -49,7 +49,7 @@ namespace Submission.Api.Controllers
 
         }
         
-        [Authorize(Roles = "dare-control-admin,dare-tre-admin")]
+        [Authorize(Roles = "orchestrator-admin,tre-admin")]
         [HttpGet]
         [Route("GetWaitingSubmissionsForTre")]
         [ValidateModelState]
@@ -112,7 +112,7 @@ namespace Submission.Api.Controllers
             return StatusCode(200, results);
         }
 
-        [Authorize(Roles = "dare-control-admin,dare-tre-admin")]
+        [Authorize(Roles = "orchestrator-admin,tre-admin")]
         [HttpGet]
         [Route("GetRequestCancelSubsForTre")]
         [ValidateModelState]
@@ -158,7 +158,7 @@ namespace Submission.Api.Controllers
             return StatusCode(200, results);
         }
 
-        [Authorize(Roles = "dare-control-admin,dare-tre-admin")]
+        [Authorize(Roles = "orchestrator-admin,tre-admin")]
         [HttpGet]
         [Route("UpdateStatusForTre")]
         [ValidateModelState]
@@ -226,7 +226,7 @@ namespace Submission.Api.Controllers
             return sub;
         }
 
-        [Authorize(Roles = "dare-control-admin,dare-tre-admin")]
+        [Authorize(Roles = "orchestrator-admin,tre-admin")]
         [HttpGet]
         [Route("CloseSubmissionForTre")]
         [ValidateModelState]
@@ -531,7 +531,7 @@ namespace Submission.Api.Controllers
         }              
        
 
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost("SaveSubmissionFiles")]
         public IActionResult SaveSubmissionFiles(int submissionId, List<SubmissionFile> submissionFiles)
         {

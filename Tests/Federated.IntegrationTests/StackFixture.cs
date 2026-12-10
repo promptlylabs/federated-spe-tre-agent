@@ -40,7 +40,7 @@ public sealed class StackFixture : IAsyncLifetime
     public string? UnavailableReason { get; private set; }
     public string? Problem { get; private set; }
     public SubmissionClient Submission { get; }
-    /// <summary>DAAMS's client (role dare-federated-submitter), and a second submitter for the tests that keep two apart.</summary>
+    /// <summary>DAAMS's client (role federated-submitter), and a second submitter for the tests that keep two apart.</summary>
     public SubmissionClient Daams { get; }
     public SubmissionClient DaamsB { get; }
     public EgressClient Egress { get; }

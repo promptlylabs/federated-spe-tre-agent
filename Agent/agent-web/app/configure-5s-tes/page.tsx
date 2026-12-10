@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 };
 
 export default async function UpdateCredentials() {
-  await authcheck("dare-tre-admin");
+  await authcheck("tre-admin");
 
   return (
     <>

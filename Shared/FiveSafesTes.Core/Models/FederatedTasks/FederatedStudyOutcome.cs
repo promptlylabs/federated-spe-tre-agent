@@ -55,7 +55,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>Lake Admin halted the version because its data permit was revoked.</summary>
         public const string PermitRevoked = "permit_revoked";
 
-        /// <summary>The orchestrator's own admin (dare-control-admin) cancelled the version.</summary>
+        /// <summary>The orchestrator's own admin (orchestrator-admin) cancelled the version.</summary>
         public const string CanceledByOrchestrator = "canceled_by_orchestrator";
 
         /// <summary>The canceled reasons that mean a person stopped the version (canceled_at is set for these).</summary>

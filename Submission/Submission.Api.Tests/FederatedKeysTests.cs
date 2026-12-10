@@ -190,9 +190,9 @@ namespace Submission.Api.Tests
         }
 
         [Theory]
-        [InlineData(nameof(FederatedKeysController.Register), "dare-control-admin")]
-        [InlineData(nameof(FederatedKeysController.Remove), "dare-control-admin")]
-        [InlineData(nameof(FederatedKeysController.List), "dare-control-admin,dare-control-auditor")]
+        [InlineData(nameof(FederatedKeysController.Register), "orchestrator-admin")]
+        [InlineData(nameof(FederatedKeysController.Remove), "orchestrator-admin")]
+        [InlineData(nameof(FederatedKeysController.List), "orchestrator-admin,orchestrator-auditor")]
         public void Key_routes_need_these_roles(string action, string roles)
         {
             Assert.Equal(roles, typeof(FederatedKeysController).GetMethod(action)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles);

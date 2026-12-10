@@ -57,7 +57,7 @@ namespace Agent.Api.Controllers
         }
 
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet("IsUserApprovedOnProject")]
         public BoolReturn IsUserApprovedOnProject(int projectId, int userId)
         {
@@ -67,7 +67,7 @@ namespace Agent.Api.Controllers
             };
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet]
         [Route("GetWaitingSubmissionsForTre")]
         [ValidateModelState]
@@ -88,7 +88,7 @@ namespace Agent.Api.Controllers
         }
 
 
-        [Authorize(Roles = "dare-hutch-admin,dare-tre-admin")]
+        [Authorize(Roles = "hutch-admin,tre-admin")]
         [HttpPost]
         [Route("UpdateStatusForTre")]
         [ValidateModelState]
@@ -124,7 +124,7 @@ namespace Agent.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "dare-hutch-admin,dare-tre-admin")]
+        [Authorize(Roles = "hutch-admin,tre-admin")]
         [HttpGet]
         [Route("GetOutputBucketInfo")]
         [ValidateModelState]
@@ -156,7 +156,7 @@ namespace Agent.Api.Controllers
         }
 
 
-        [Authorize(Roles = "dare-hutch-admin,dare-tre-admin")]
+        [Authorize(Roles = "hutch-admin,tre-admin")]
         [HttpPost]
         [Route("FilesReadyForReview")]
         [ValidateModelState]
@@ -177,7 +177,7 @@ namespace Agent.Api.Controllers
         }
 
 
-        [Authorize(Roles = "dare-tre-admin,data-egress-admin")]
+        [Authorize(Roles = "tre-admin,data-egress-admin")]
         [HttpPost]
         [Route("EgressResults")]
         [ValidateModelState]
@@ -260,7 +260,7 @@ namespace Agent.Api.Controllers
         }
 
 
-        [Authorize(Roles = "dare-hutch-admin,dare-tre-admin")]
+        [Authorize(Roles = "hutch-admin,tre-admin")]
         [HttpPost]
         [Route("FinalOutcome")]
         [ValidateModelState]

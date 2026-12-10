@@ -1,0 +1,49 @@
+@using Data_Egress_UI.Helpers
+@model List<FiveSafesTes.Core.Models.EgressSubmission>
+@{
+    var waitingOnly = ViewData["WaitingOnly"] as bool? ?? false;
+}
+<div class="eg-card">
+    <h1 class="eg-title">Requests</h1>
+    <p class="eg-meta mb-0">Results from studies that ran at this hospital. Nothing leaves until a reviewer here approves it.</p>
+    <nav class="eg-tabs" aria-label="Requests">
+        <a class="@(waitingOnly ? "active" : "")" href="@Url.Action("GetAllEgressesuUnprocessed", "Data")">Waiting for review</a>
+        <a class="@(waitingOnly ? "" : "active")" href="@Url.Action("GetAllEgresses", "Data")">All requests</a>
+    </nav>
+    @if (Model == null || Model.Count == 0)
+    {
+        <p class="eg-empty">@(waitingOnly ? "Nothing is waiting for review." : "No requests yet.")</p>
+    }
+    else
+    {
+        <div class="eg-table-wrap">
+            <table id="fileList" class="eg-table">
+                <thead>
+                    <tr>
+                        <th>Request</th>
+                        <th>Study</th>
+                        <th>Researcher</th>
+                        <th>Status</th>
+                        <th>Decided</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var egress in Model)
+                    {
+                        var (text, css) = EgressStatusPill.For(egress.Status);
+                        <tr>
+                            <td><a class="eg-row-link" href="@Url.Action("GetEgress", "Data", new { id = egress.Id })">@RequestTitle.For(egress)</a>
+                                <div class="eg-mono text-muted">#@egress.EgressID()</div></td>
+                            <td class="eg-mono text-nowrap">@(egress.Study?.Id ?? egress.tesId)</td>
+                            <td>@(egress.Study?.Researcher ?? "—")</td>
+                            <td><span class="eg-pill @css">@text</span></td>
+                            <td>@(egress.Completed?.ToString("yyyy-MM-dd HH:mm") ?? "—")</td>
+                            <td class="text-end"><a class="eg-btn @(egress.Status == FiveSafesTes.Core.Models.Enums.EgressStatus.NotCompleted ? "primary" : "quiet")" href="@Url.Action("GetEgress", "Data", new { id = egress.Id })">@(egress.Status == FiveSafesTes.Core.Models.Enums.EgressStatus.NotCompleted ? "Review" : "Open")</a></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>

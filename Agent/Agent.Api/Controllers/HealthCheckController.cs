@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Agent.Api.Controllers
 {
-    [Authorize(Roles = "dare-tre-admin")]
+    [Authorize(Roles = "tre-admin")]
     [Route("api/[controller]")]
     [ApiController]
     public class HealthCheckController : Controller

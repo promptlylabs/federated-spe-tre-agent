@@ -30,18 +30,18 @@ namespace Agent.Api.Controllers
               _treKeyCloakSettings.ClientSecret, _treKeyCloakSettings.Proxy, _treKeyCloakSettings.ProxyAddresURL, _treKeyCloakSettings.KeycloakDemoMode);
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet("CheckCredentialsAreValid")]
         public async Task<BoolReturn> CheckCredentialsAreValidAsync()
         {
             return await ControllerHelpers.CheckCredentialsAreValid(_keycloakTokenHelper, _encDecHelper, _DbContext, CredentialType.Tre);
         }
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpPost("UpdateCredentials")]
 
         public async Task<KeycloakCredentials> UpdateCredentials(KeycloakCredentials creds)
         {
-            creds = await ControllerHelpers.UpdateCredentials(creds, _keycloakTokenHelper, _DbContext, _encDecHelper, CredentialType.Tre, "dare-tre-admin");
+            creds = await ControllerHelpers.UpdateCredentials(creds, _keycloakTokenHelper, _DbContext, _encDecHelper, CredentialType.Tre, "tre-admin");
             return creds;
         }
     }

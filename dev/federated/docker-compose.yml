@@ -11,12 +11,12 @@
 
 name: federated-dev
 
-x-keycloak-urls: &kc-dare-control
-  SubmissionKeyCloakSettings__Authority: http://keycloak:8080/realms/Dare-Control
-  SubmissionKeyCloakSettings__MetadataAddress: http://keycloak:8080/realms/Dare-Control/.well-known/openid-configuration
-  SubmissionKeyCloakSettings__BaseUrl: http://keycloak:8080/realms/Dare-Control
-  SubmissionKeyCloakSettings__ClientId: Dare-Control-API
-  SubmissionKeyCloakSettings__ClientSecret: dev-dare-control-api-secret
+x-keycloak-urls: &kc-orchestrator
+  SubmissionKeyCloakSettings__Authority: http://keycloak:8080/realms/Orchestrator
+  SubmissionKeyCloakSettings__MetadataAddress: http://keycloak:8080/realms/Orchestrator/.well-known/openid-configuration
+  SubmissionKeyCloakSettings__BaseUrl: http://keycloak:8080/realms/Orchestrator
+  SubmissionKeyCloakSettings__ClientId: Orchestrator-API
+  SubmissionKeyCloakSettings__ClientSecret: dev-orchestrator-api-secret
   SubmissionKeyCloakSettings__Server: keycloak:8080
   SubmissionKeyCloakSettings__Protocol: http
   SubmissionKeyCloakSettings__RequireHttpsMetadata: "false"
@@ -33,7 +33,7 @@ x-hospital-agent: &hospital-agent
   profiles: [demo]
 
 x-hospital-agent-env: &hospital-agent-env
-  <<: *kc-dare-control
+  <<: *kc-orchestrator
   TaskSigning__TrustedKeysPath: /signing/trusted-keys.json
   FederatedTaskSettings__AggregatorPublicKeyPath: /aggregator/aggregator.pub
   ASPNETCORE_ENVIRONMENT: Development
@@ -47,7 +47,7 @@ x-hospital-agent-env: &hospital-agent-env
   SubmissionKeyCloakSettings__PrivateKeyPath: /node-key/node.pem
   TreKeyCloakSettings__Authority: http://localhost:8180/realms/tre-test
   TreKeyCloakSettings__MetadataAddress: http://keycloak:8080/realms/tre-test/.well-known/openid-configuration
-  TreKeyCloakSettings__ValidAudiences: Dare-TRE-API,Dare-TRE-UI
+  TreKeyCloakSettings__ValidAudiences: TRE-API,TRE-UI
   DataEgressKeyCloakSettings__Authority: http://localhost:8180/realms/Data-Egress
   DataEgressKeyCloakSettings__MetadataAddress: http://keycloak:8080/realms/Data-Egress/.well-known/openid-configuration
   FederatedEgressSettings__BaseUrl: http://keycloak:8080/realms/Data-Egress
@@ -103,8 +103,8 @@ x-hospital-egress-api-env: &hospital-egress-api-env
   TreKeyCloakSettings__MetadataAddress: http://keycloak:8080/realms/tre-test/.well-known/openid-configuration
   TreKeyCloakSettings__BaseUrl: http://keycloak:8080/realms/tre-test
   TreKeyCloakSettings__Realm: tre-test
-  TreKeyCloakSettings__ClientId: Dare-TRE-API
-  TreKeyCloakSettings__ClientSecret: dev-dare-tre-api-secret
+  TreKeyCloakSettings__ClientId: TRE-API
+  TreKeyCloakSettings__ClientSecret: dev-tre-api-secret
   MinioSettings__AccessKey: rustfsadmin
   MinioSettings__SecretKey: rustfsadmin123
   EmailSettings__EmailOverride: reviewer@localhost
@@ -258,10 +258,10 @@ services:
       context: ../..
       dockerfile: Submission/Submission.Api/Dockerfile
     environment:
-      <<: *kc-dare-control
+      <<: *kc-orchestrator
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:8080
-      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DARE-Control;User Id=postgres;Password=postgres;Include Error Detail=true
+      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=Orchestrator;User Id=postgres;Password=postgres;Include Error Detail=true
       KeycloakDemoMode: "true"
       Features__SeedDemoData: "false"
       RabbitMQ__HostAddress: rabbitmq-not-used
@@ -358,7 +358,7 @@ services:
 
   # Each node's own login key (ES256): one-shot, after Submission and the TREs exist. It makes a P-256 key per hospital's
   # Agent and for the aggregator, each in that node's own volume (made once and kept), and registers the public keys in
-  # Submission's key registry as control-admin. Keycloak reads the registry as each node's JWKS: nodes log in with their
+  # Submission's key registry as orchestrator-admin. Keycloak reads the registry as each node's JWKS: nodes log in with their
   # key (private_key_jwt) and have no client secret. other-tre's key goes to ./.keys for the integration tests.
   node-keys:
     build:
@@ -405,21 +405,21 @@ services:
       - aggregator-public:/aggregator:ro
       - node-key-my-tre:/node-key:ro
     environment:
-      <<: *kc-dare-control
+      <<: *kc-orchestrator
       # The orchestrator's public signing keys this hospital trusts; it refuses any task without a valid signature.
       TaskSigning__TrustedKeysPath: /signing/trusted-keys.json
       # Released results are encrypted to the aggregator's key: only the aggregator can read them.
       FederatedTaskSettings__AggregatorPublicKeyPath: /aggregator/aggregator.pub
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:8080
-      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DARE-TRE;User Id=postgres;Password=postgres;Include Error Detail=true
+      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=TRE;User Id=postgres;Password=postgres;Include Error Detail=true
       ConnectionStrings__CredentialsConnection: Server=postgres;Port=5432;Database=TRE_Credentials;User Id=postgres;Password=postgres;Include Error Detail=true
       KeycloakDemoMode: "true"
       Features__SeedDemoData: "false" # must stay false: seeding writes to the 5S-TES credentials Vault, which this stack doesn't set up
       TreName: my-tre
       ApiEndpoints__SubmissionApiUrl: http://submission-api:8080
-      # The Agent talks to Submission as the TRE service account (client tre-my-tre, realm role dare-tre-admin).
-      # These override the Dare-Control-API client set by the anchor, and match what OnboardingService stores.
+      # The Agent talks to Submission as the TRE service account (client tre-my-tre, realm role tre-admin).
+      # These override the Orchestrator-API client set by the anchor, and match what OnboardingService stores.
       # It logs in with its own key (node-keys made it and registered it as my-tre:1); the client has no secret.
       SubmissionKeyCloakSettings__ConfigInputMethod: Upload
       SubmissionKeyCloakSettings__ClientId: tre-my-tre
@@ -428,12 +428,12 @@ services:
       SubmissionKeyCloakSettings__PrivateKeyPath: /node-key/node.pem
       SubmissionKeyCloakSettings__KeyId: my-tre:1
       # The Agent checks the issuer of incoming tokens against Authority, so it is the localhost issuer the tokens carry;
-      # the keys come from MetadataAddress. Dare-TRE-API is the audience of the Egress app's callback token.
+      # the keys come from MetadataAddress. TRE-API is the audience of the Egress app's callback token.
       TreKeyCloakSettings__Authority: http://localhost:8180/realms/tre-test
       TreKeyCloakSettings__MetadataAddress: http://keycloak:8080/realms/tre-test/.well-known/openid-configuration
-      TreKeyCloakSettings__ValidAudiences: Dare-TRE-API,Dare-TRE-UI
+      TreKeyCloakSettings__ValidAudiences: TRE-API,TRE-UI
       # Output approval: the Agent registers each result with the Egress app as the service account of client
-      # tre-agent (realm Data-Egress, role dare-tre-admin), then acts on the reviewer's decision as soon as it arrives.
+      # tre-agent (realm Data-Egress, role tre-admin), then acts on the reviewer's decision as soon as it arrives.
       ApiEndpoints__EgressApiUrl: http://egress-api:8080
       DataEgressKeyCloakSettings__Authority: http://localhost:8180/realms/Data-Egress
       DataEgressKeyCloakSettings__MetadataAddress: http://keycloak:8080/realms/Data-Egress/.well-known/openid-configuration
@@ -490,18 +490,18 @@ services:
       - aggregator-key:/aggregator-key:ro
       - node-key-aggregator:/node-key:ro
     environment:
-      <<: *kc-dare-control
+      <<: *kc-orchestrator
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:8080
       FederatedTaskSettings__AggregatorPrivateKeyPath: /aggregator-key/aggregator.sec
       FederatedTaskSettings__AggregatorKeyPassphrase: dev-aggregator-passphrase
       # Its own databases: Hangfire must not share agent-api's jobs.
-      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DARE-Aggregator;User Id=postgres;Password=postgres;Include Error Detail=true
+      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=Aggregator;User Id=postgres;Password=postgres;Include Error Detail=true
       ConnectionStrings__CredentialsConnection: Server=postgres;Port=5432;Database=Aggregator_Credentials;User Id=postgres;Password=postgres;Include Error Detail=true
       KeycloakDemoMode: "true"
       Features__SeedDemoData: "false"
       ApiEndpoints__SubmissionApiUrl: http://submission-api:8080
-      # The aggregator's service account: client federated-aggregator, realm role dare-federated-aggregator.
+      # The aggregator's service account: client federated-aggregator, realm role federated-aggregator.
       SubmissionKeyCloakSettings__ConfigInputMethod: Upload
       # It logs in with its own key (aggregator:1, from node-keys); the client has no secret.
       SubmissionKeyCloakSettings__ClientId: federated-aggregator
@@ -562,8 +562,8 @@ services:
       TreKeyCloakSettings__MetadataAddress: http://keycloak:8080/realms/tre-test/.well-known/openid-configuration
       TreKeyCloakSettings__BaseUrl: http://keycloak:8080/realms/tre-test
       TreKeyCloakSettings__Realm: tre-test
-      TreKeyCloakSettings__ClientId: Dare-TRE-API
-      TreKeyCloakSettings__ClientSecret: dev-dare-tre-api-secret
+      TreKeyCloakSettings__ClientId: TRE-API
+      TreKeyCloakSettings__ClientSecret: dev-tre-api-secret
       TreAPISettings__Address: http://agent-api:8080
       DataEgressAPISettings__Address: http://localhost:5279
       MinioSettings__Url: http://rustfs:9000
@@ -635,7 +635,7 @@ services:
       PGHOST: postgres
       PGUSER: postgres
       PGPASSWORD: postgres
-      PGDATABASE: DARE-Control
+      PGDATABASE: Orchestrator
     command:
       - sh
       - -c
@@ -643,7 +643,7 @@ services:
         # Waits for the newest column it writes, not only the table: migrations add columns after the table exists.
         until psql -tAc 'SELECT "KeycloakClientId" FROM "Tres" LIMIT 1' >/dev/null 2>&1; do echo "waiting for Submission migrations"; sleep 3; done
         psql -c "INSERT INTO \"Tres\" (\"Name\",\"AdminUsername\",\"About\",\"FormData\",\"LastHeartBeatReceived\",\"KeycloakClientId\")
-                 SELECT 'my-tre','tre-agent-my-tre','Local federated dev TRE','{}',now(),'tre-my-tre'
+                 SELECT 'my-tre','tre-admin-my-tre','Local federated dev TRE','{}',now(),'tre-my-tre'
                  WHERE NOT EXISTS (SELECT 1 FROM \"Tres\" WHERE lower(\"Name\")='my-tre');"
         psql -c "UPDATE \"Tres\" SET \"KeycloakClientId\"='tre-my-tre' WHERE lower(\"Name\")='my-tre' AND (\"KeycloakClientId\" IS NULL OR \"KeycloakClientId\" = '');"
         # A second hospital with no Agent: its part of a study version stays queued until the version ends. Its Keycloak
@@ -738,7 +738,7 @@ services:
     environment:
       <<: *hospital-agent-env
       TreName: hospital-a
-      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DARE-TRE-hospital-a;User Id=postgres;Password=postgres;Include Error Detail=true
+      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=TRE-hospital-a;User Id=postgres;Password=postgres;Include Error Detail=true
       ConnectionStrings__CredentialsConnection: Server=postgres;Port=5432;Database=TRE_Credentials-hospital-a;User Id=postgres;Password=postgres;Include Error Detail=true
       SubmissionKeyCloakSettings__ClientId: tre-hospital-a
       SubmissionKeyCloakSettings__Username: tre-hospital-a
@@ -776,6 +776,8 @@ services:
       <<: *hospital-egress-ui-env
       DataEgressKeyCloakSettings__TokenExpiredAddress: http://localhost:5281/Account/LoginAfterTokenExpired
       DataEgressAPISettings__Address: http://egress-api-hospital-a:8080
+      # Shown in the header, so a reviewer always sees which hospital's requests these are.
+      HospitalName: hospital-a
     ports:
       - "5281:8080"
     depends_on:
@@ -814,7 +816,7 @@ services:
     environment:
       <<: *hospital-agent-env
       TreName: hospital-b
-      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DARE-TRE-hospital-b;User Id=postgres;Password=postgres;Include Error Detail=true
+      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=TRE-hospital-b;User Id=postgres;Password=postgres;Include Error Detail=true
       ConnectionStrings__CredentialsConnection: Server=postgres;Port=5432;Database=TRE_Credentials-hospital-b;User Id=postgres;Password=postgres;Include Error Detail=true
       SubmissionKeyCloakSettings__ClientId: tre-hospital-b
       SubmissionKeyCloakSettings__Username: tre-hospital-b
@@ -852,6 +854,8 @@ services:
       <<: *hospital-egress-ui-env
       DataEgressKeyCloakSettings__TokenExpiredAddress: http://localhost:5282/Account/LoginAfterTokenExpired
       DataEgressAPISettings__Address: http://egress-api-hospital-b:8080
+      # Shown in the header, so a reviewer always sees which hospital's requests these are.
+      HospitalName: hospital-b
     ports:
       - "5282:8080"
     depends_on:
@@ -890,7 +894,7 @@ services:
     environment:
       <<: *hospital-agent-env
       TreName: hospital-c
-      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DARE-TRE-hospital-c;User Id=postgres;Password=postgres;Include Error Detail=true
+      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=TRE-hospital-c;User Id=postgres;Password=postgres;Include Error Detail=true
       ConnectionStrings__CredentialsConnection: Server=postgres;Port=5432;Database=TRE_Credentials-hospital-c;User Id=postgres;Password=postgres;Include Error Detail=true
       SubmissionKeyCloakSettings__ClientId: tre-hospital-c
       SubmissionKeyCloakSettings__Username: tre-hospital-c
@@ -928,6 +932,8 @@ services:
       <<: *hospital-egress-ui-env
       DataEgressKeyCloakSettings__TokenExpiredAddress: http://localhost:5283/Account/LoginAfterTokenExpired
       DataEgressAPISettings__Address: http://egress-api-hospital-c:8080
+      # Shown in the header, so a reviewer always sees which hospital's requests these are.
+      HospitalName: hospital-c
     ports:
       - "5283:8080"
     depends_on:

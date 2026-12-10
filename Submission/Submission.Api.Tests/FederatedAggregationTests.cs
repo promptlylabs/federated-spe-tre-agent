@@ -478,9 +478,9 @@ namespace Submission.Api.Tests
         }
 
         [Theory]
-        [InlineData(nameof(FederatedAggregationController.GetPendingAggregations), "dare-federated-aggregator")]
-        [InlineData(nameof(FederatedAggregationController.ReportAggregation), "dare-federated-aggregator")]
-        [InlineData(nameof(FederatedAggregationController.RetryAggregation), "dare-control-admin")]
+        [InlineData(nameof(FederatedAggregationController.GetPendingAggregations), "federated-aggregator")]
+        [InlineData(nameof(FederatedAggregationController.ReportAggregation), "federated-aggregator")]
+        [InlineData(nameof(FederatedAggregationController.RetryAggregation), "orchestrator-admin")]
         public void Routes_need_their_role(string action, string role)
         {
             var authorize = typeof(FederatedAggregationController).GetMethod(action)!.GetCustomAttribute<AuthorizeAttribute>();

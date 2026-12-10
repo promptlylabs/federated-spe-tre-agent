@@ -21,7 +21,7 @@
         <p class="text-muted mb-0">@Model.Organisation</p>
     </div>
 
-    @if (User.IsInRole("dare-control-admin"))
+    @if (User.IsInRole("orchestrator-admin"))
     {
         <a href="@Url.Action("SaveUserForm", "User",new{userId=@Model.Id})" class="btn btn-sm btn-outline-primary"><span class="small">Edit</span></a>
     }
@@ -79,7 +79,7 @@
         </div>
     </div>
     <div class="tab-pane fade" id="projects-tab" role="tabpanel" aria-labelledby="projects">
-        @if (User.IsInRole("dare-control-admin"))
+        @if (User.IsInRole("orchestrator-admin"))
         {
             <div class="mt-2 mb-2 align-items-md-end">
                 <button type="button" class="btn btn-sm btn-primary mb-3" id="addProject"><i class="fa fa-plus me-2"></i>Add User To A Project</button>
@@ -107,7 +107,7 @@
                                             <p class="text-muted font-monospace small mb-0">#@project.Id</p>
                                         </div>
                                         <div>
-                                            @if (User.IsInRole("dare-control-admin"))
+                                            @if (User.IsInRole("orchestrator-admin"))
                                             {
                                                 <a href="@Url.Action("RemoveProjectfromUser", "User", new { UserId = Model.Id, ProjectId = @project.Id })" class="btn btn-sm btn-outline-primary">
                                                     <span class="small"><i class="fa fa-user-alt-slash me-2"></i>Remove user from project</span>

@@ -85,7 +85,7 @@ public class FederatedEgressDecisionTests
     public async Task Federated_review_from_tre_admin_is_forbidden()
     {
         var approval = Registered();
-        var status = await FederatedEgressDecision.TryHandleAsync(Review(), User("dare-tre-admin"), approval, a => Acted.Add(a), default);
+        var status = await FederatedEgressDecision.TryHandleAsync(Review(), User("tre-admin"), approval, a => Acted.Add(a), default);
         Assert.Equal(403, status);
         Assert.Empty(approval.Decisions);
         Assert.Empty(Acted);
@@ -122,8 +122,8 @@ public class FederatedEgressDecisionTests
     {
         var approval = Registered();
         var unknown = await FederatedEgressDecision.TryHandleAsync(
-            Review("22222222-2222-2222-2222-222222222222"), User("dare-tre-admin"), approval, a => Acted.Add(a), default);
-        var known = await FederatedEgressDecision.TryHandleAsync(Review(), User("dare-tre-admin"), approval, a => Acted.Add(a), default);
+            Review("22222222-2222-2222-2222-222222222222"), User("tre-admin"), approval, a => Acted.Add(a), default);
+        var known = await FederatedEgressDecision.TryHandleAsync(Review(), User("tre-admin"), approval, a => Acted.Add(a), default);
         Assert.Equal(403, unknown);
         Assert.Equal(403, known);
         Assert.Equal(0, approval.GetCalls);
