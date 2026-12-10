@@ -909,6 +909,7 @@ TODO: researcher access scoped by study once study_id → project mapping exists
 | `task_already_finished` | API only, 409. A cancel or halt for a version that is `incomplete`, `result_ready` or `failed`, or an aggregation report for a version no longer `ready_for_aggregation`. |
 | `aggregation_timeout` | A study's outcome: it was ready for aggregation but not pooled within `AggregationTimeoutMinutes` (see "Pooling the results"). |
 | `small_numbers` | A study's outcome: the pooled `n` is below `SmallNumberMinimum`, so nothing is pooled (see "Small numbers in the pooled result"). |
+| `invalid_key` | API only (key registry, `dare-control-admin`): the key isn't an EC P-256 public JWK, its fingerprint isn't the one given, the owner isn't a registered TRE or `aggregator`, or a removal names no current key or an unknown reason. |
 | `invalid_signature` | A hospital refused the task before running it: its signature (`fed.signature`) is missing, from a key the hospital doesn't trust, or doesn't match the task (phase `rejected_by_input_checks`; see "Task signing"). The details are in the Agent's log. |
 | `signing_unavailable` | Intake only, status 503. The orchestrator could not sign the study's tasks (Vault unreachable or refused); try again later. Nothing is stored. |
 | `permit_missing` | Intake only. DAAMS doesn't know the study's data permit (see "The data permit check"). |

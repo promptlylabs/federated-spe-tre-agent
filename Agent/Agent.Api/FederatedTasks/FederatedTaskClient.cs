@@ -34,7 +34,7 @@ namespace Agent.Api.FederatedTasks
                 var s = _keycloak.CurrentValue;
                 return s.ConfigInputMethod == ConfigInputMethod.Upload
                        && !string.IsNullOrEmpty(s.ClientId)
-                       && !string.IsNullOrEmpty(s.ClientSecret);
+                       && (!string.IsNullOrEmpty(s.ClientSecret) || s.HasClientKey);
             }
         }
 

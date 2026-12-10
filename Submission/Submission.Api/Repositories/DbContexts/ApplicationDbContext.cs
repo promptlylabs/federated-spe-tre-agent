@@ -32,6 +32,8 @@ namespace Submission.Api.Repositories.DbContexts
 
         public DbSet<FederatedTask> FederatedTasks { get; set; }
 
+        public DbSet<FederatedKey> FederatedKeys { get; set; }
+
         public DbSet<FederatedStudyVersion> FederatedStudyVersions { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -55,6 +57,12 @@ namespace Submission.Api.Repositories.DbContexts
                 // Like FederatedTask: once saved, EF refuses to change the submitted code.
                 b.Property(x => x.TesTaskJson).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Throw);
             });
+            modelBuilder.Entity<FederatedKey>(b =>
+            {
+                b.HasIndex(x => x.Kid).IsUnique();
+                b.HasIndex(x => new { x.Owner, x.Number }).IsUnique();
+            });
+
             modelBuilder.Entity<FederatedTask>(b =>
             {
                 b.HasIndex(x => x.TaskId).IsUnique();

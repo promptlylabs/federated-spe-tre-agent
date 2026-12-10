@@ -115,16 +115,14 @@ namespace Submission.Api.Controllers
                 {
                     try
                     {
-                        var (clientUuid, clientId, clientSecret) = await _keycloakAdminService.CreateServiceAccountAsync(tre.Name);
+                        var (clientUuid, clientId) = await _keycloakAdminService.CreateServiceAccountAsync(tre.Name);
 
-                        // Write to Vault first, then persist KeycloakClientId only if the secret was stored.
-                        // This keeps the DB and Vault in sync: DownloadConfig needs both the client id and
-                        // the Vault-held secret, so we never record an id whose secret is missing from Vault.
+                        // Write to Vault first, then persist KeycloakClientId only if the client was recorded there.
+                        // The client logs in with the hospital's key (private_key_jwt), so there is no secret.
                         var vaultWritten = await _vaultCredentialsService.AddCredentialAsync($"tre/{tre.Name.ToLowerInvariant()}/keycloak",
                             new Dictionary<string, object>
                             {
                                 { "clientId", clientId },
-                                { "clientSecret", clientSecret },
                                 { "clientUuid", clientUuid }
                             });
 
@@ -340,21 +338,6 @@ namespace Submission.Api.Controllers
                     return StatusCode(500, "TRE has no Keycloak service account configured");
                 }
 
-                // Service-account credentials are persisted under a TRE-specific vault path.
-                var vaultPath = $"tre/{tre.Name.ToLowerInvariant()}/keycloak";
-                var credential = await _vaultCredentialsService.GetCredentialAsync(vaultPath);
-                if (credential == null || !credential.TryGetValue("clientSecret", out var secretObj) ||
-                    string.IsNullOrEmpty(secretObj?.ToString()))
-                {
-                    Log.Error("{Function} Could not retrieve service account secret from Vault for TRE {TreName}",
-                        "DownloadConfig", tre.Name);
-                    return StatusCode(500, "Service account secret not found in Vault");
-                }
-
-                var clientSecret = secretObj!.ToString()!;
-                var serviceAccountJwt = await _keycloakAdminService.GetServiceAccountTokenAsync(
-                    tre.KeycloakClientId, clientSecret);
-
                 // IsConfigurationImported is set by the Agent in code after upload, not in this file.
                 var config = new
                 {
@@ -362,7 +345,9 @@ namespace Submission.Api.Controllers
                     TREName = tre.Name,
                     SubmissionURL = _configuration["SubmissionApiUrl"] ?? string.Empty,
                     KeycloakRealmSettingURL = _keycloakSettings.MetadataAddress,
-                    JWT = serviceAccountJwt
+                    // The Agent logs in as this client with its own private key (private_key_jwt); the file holds
+                    // no credential. An operator registers the hospital's public key in FederatedKeys.
+                    ClientId = tre.KeycloakClientId
                 };
 
                 var json = JsonConvert.SerializeObject(config, Formatting.Indented);

@@ -69,9 +69,13 @@ public class FederatedTaskClientTests
     }
 
     private static FederatedTaskClient Client(StubHandler handler, ConfigInputMethod method = ConfigInputMethod.Upload,
-        string clientId = "tre-client", string clientSecret = "secret", IFederatedTokenSource? tokens = null)
+        string clientId = "tre-client", string clientSecret = "secret", IFederatedTokenSource? tokens = null, bool key = false)
     {
-        var settings = new SubmissionKeyCloakSettings { ConfigInputMethod = method, ClientId = clientId, ClientSecret = clientSecret };
+        var settings = new SubmissionKeyCloakSettings
+        {
+            ConfigInputMethod = method, ClientId = clientId, ClientSecret = clientSecret,
+            PrivateKeyPath = key ? "/keys/agent.pem" : null, KeyId = key ? "hospital-a:1" : null
+        };
         return new FederatedTaskClient(
             new Factory(handler),
             new FixedMonitor(settings),
@@ -249,9 +253,12 @@ public class FederatedTaskClientTests
     [InlineData(ConfigInputMethod.Manual, "id", "secret", false)]
     [InlineData(ConfigInputMethod.Upload, "", "secret", false)]
     [InlineData(ConfigInputMethod.Upload, "id", "", false)]
-    public void IsConfigured_needs_upload_mode_and_client_credentials(ConfigInputMethod method, string id, string secret, bool expected)
+    // A key (its file and kid) instead of a secret: the hospital logs in with its own key.
+    [InlineData(ConfigInputMethod.Upload, "id", "", true, true)]
+    [InlineData(ConfigInputMethod.Upload, "", "", false, true)]
+    public void IsConfigured_needs_upload_mode_and_client_credentials(ConfigInputMethod method, string id, string secret, bool expected, bool key = false)
     {
-        var client = Client(new StubHandler(HttpStatusCode.OK, "{}"), method, id, secret);
+        var client = Client(new StubHandler(HttpStatusCode.OK, "{}"), method, id, secret, key: key);
         Assert.Equal(expected, client.IsConfigured);
     }
 

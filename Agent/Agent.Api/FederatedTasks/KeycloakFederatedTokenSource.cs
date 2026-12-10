@@ -26,7 +26,8 @@ namespace Agent.Api.FederatedTasks
         {
             var s = _keycloak.CurrentValue;
             var demoMode = KeycloakCommon.ResolveKeycloakDemoMode(s.KeycloakDemoMode, _config["KeycloakDemoMode"]);
-            var helper = new KeycloakTokenHelper(s.BaseUrl, s.ClientId, s.ClientSecret, s.Proxy, s.ProxyAddresURL, demoMode, isServiceAccount: true);
+            var helper = new KeycloakTokenHelper(s.BaseUrl, s.ClientId, s.ClientSecret, s.Proxy, s.ProxyAddresURL, demoMode, isServiceAccount: true,
+                clientKey: s.LoadClientKey());
             var (token, error) = await helper.GetTokenForUser(s.ClientId, s.ClientSecret, _settings.SubmissionRole);
             // The helper reports failures as an empty token plus a message; never let an empty token reach Submission.
             if (string.IsNullOrEmpty(token))

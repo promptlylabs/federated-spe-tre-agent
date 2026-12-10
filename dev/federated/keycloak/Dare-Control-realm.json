@@ -40,7 +40,12 @@
       "clientId": "tre-my-tre",
       "enabled": true,
       "publicClient": false,
-      "secret": "dev-tre-my-tre-secret",
+      "clientAuthenticatorType": "client-jwt",
+      "attributes": {
+        "use.jwks.url": "true",
+        "jwks.url": "http://submission-api:8080/api/FederatedKeys/my-tre/jwks",
+        "token.endpoint.auth.signing.alg": "ES256"
+      },
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": true,
@@ -62,7 +67,12 @@
       "clientId": "tre-other-tre",
       "enabled": true,
       "publicClient": false,
-      "secret": "dev-tre-other-tre-secret",
+      "clientAuthenticatorType": "client-jwt",
+      "attributes": {
+        "use.jwks.url": "true",
+        "jwks.url": "http://submission-api:8080/api/FederatedKeys/other-tre/jwks",
+        "token.endpoint.auth.signing.alg": "ES256"
+      },
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": true,
@@ -83,7 +93,12 @@
       "clientId": "tre-hospital-a",
       "enabled": true,
       "publicClient": false,
-      "secret": "dev-tre-hospital-a-secret",
+      "clientAuthenticatorType": "client-jwt",
+      "attributes": {
+        "use.jwks.url": "true",
+        "jwks.url": "http://submission-api:8080/api/FederatedKeys/hospital-a/jwks",
+        "token.endpoint.auth.signing.alg": "ES256"
+      },
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": true,
@@ -104,7 +119,12 @@
       "clientId": "tre-hospital-b",
       "enabled": true,
       "publicClient": false,
-      "secret": "dev-tre-hospital-b-secret",
+      "clientAuthenticatorType": "client-jwt",
+      "attributes": {
+        "use.jwks.url": "true",
+        "jwks.url": "http://submission-api:8080/api/FederatedKeys/hospital-b/jwks",
+        "token.endpoint.auth.signing.alg": "ES256"
+      },
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": true,
@@ -125,7 +145,12 @@
       "clientId": "tre-hospital-c",
       "enabled": true,
       "publicClient": false,
-      "secret": "dev-tre-hospital-c-secret",
+      "clientAuthenticatorType": "client-jwt",
+      "attributes": {
+        "use.jwks.url": "true",
+        "jwks.url": "http://submission-api:8080/api/FederatedKeys/hospital-c/jwks",
+        "token.endpoint.auth.signing.alg": "ES256"
+      },
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": true,
@@ -146,7 +171,12 @@
       "clientId": "federated-aggregator",
       "enabled": true,
       "publicClient": false,
-      "secret": "dev-federated-aggregator-secret",
+      "clientAuthenticatorType": "client-jwt",
+      "attributes": {
+        "use.jwks.url": "true",
+        "jwks.url": "http://submission-api:8080/api/FederatedKeys/aggregator/jwks",
+        "token.endpoint.auth.signing.alg": "ES256"
+      },
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": true,
@@ -216,6 +246,16 @@
       "lastName": "Admin",
       "credentials": [{ "type": "password", "value": "ControlAdmin1!", "temporary": false }],
       "realmRoles": ["dare-control-admin"]
+    },
+    {
+      "username": "keycloak-admin",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "keycloak-admin@example.local",
+      "firstName": "Keycloak",
+      "lastName": "Admin",
+      "credentials": [{ "type": "password", "value": "KeycloakAdmin1!", "temporary": false }],
+      "clientRoles": { "realm-management": ["manage-realm"] }
     },
     {
       "username": "control-auditor",

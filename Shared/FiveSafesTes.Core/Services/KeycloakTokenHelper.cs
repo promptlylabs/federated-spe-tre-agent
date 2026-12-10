@@ -20,8 +20,13 @@ namespace FiveSafesTes.Core.Services
         public string _proxyUrl { get; set; }
         public bool _isServiceAccount { get; set; }
 
-        public KeycloakTokenHelper(string keycloakBaseUrl, string clientId, string clientSecret, bool useProxy, string proxyurl, bool keycloakDemoMode, bool isServiceAccount = false)
+        /// <summary>When set, the client logs in with this key instead of its secret.</summary>
+        public ClientKey? _clientKey { get; set; }
+
+        public KeycloakTokenHelper(string keycloakBaseUrl, string clientId, string clientSecret, bool useProxy, string proxyurl, bool keycloakDemoMode, bool isServiceAccount = false,
+            ClientKey? clientKey = null)
         {
+            _clientKey = clientKey;
             _keycloakBaseUrl = keycloakBaseUrl;
             _clientId = clientId;
             _clientSecret = clientSecret;
@@ -49,7 +54,7 @@ namespace FiveSafesTes.Core.Services
 
             Log.Information("{Function} 2  user {KeycloakDemoMode}", "GetTokenForUser", _keycloakDemoMode);
             // Create an HttpClient with the handler
-            return await KeycloakCommon.GetTokenForUserGuts(username, password, requiredRole, handler, keycloakBaseUrl, clientId, clientSecret, _keycloakDemoMode, _isServiceAccount);
+            return await KeycloakCommon.GetTokenForUserGuts(username, password, requiredRole, handler, keycloakBaseUrl, clientId, clientSecret, _keycloakDemoMode, _isServiceAccount, _clientKey);
 
         }
     }

@@ -46,7 +46,7 @@ public class OnboardingService(
 
         await AddKeycloakSettingsToVault(configSettings.CurrentValue.KeycloakRealmSettingURL);
 
-        await LogIntoSubmissionLayer();
+        await SaveClientId();
 
         // Update configuration again to apply new vault changes
         await _vaultConfigProvider.LoadAsync();
@@ -95,43 +95,20 @@ public class OnboardingService(
     }
 
     /// <summary>
-    /// Log into the submission layer using the JWT and add the retrieved credentials to vault.
+    /// Record the TRE's Keycloak client named in the onboarding file. There is no secret: the Agent logs in with its
+    /// own private key (SubmissionKeyCloakSettings PrivateKeyPath and KeyId, set at the hospital).
     /// </summary>
-    private async Task LogIntoSubmissionLayer()
+    private async Task SaveClientId()
     {
-        if (string.IsNullOrEmpty(configSettings.CurrentValue.SubmissionURL))
+        var clientId = configSettings.CurrentValue.ClientId;
+        if (string.IsNullOrWhiteSpace(clientId))
         {
-            Log.Error("OnboardingService:LogIntoSubmissionlayer - SumbissionURL is missing");
+            Log.Error("OnboardingService:SaveClientId - ClientId is missing from the onboarding file");
             return;
         }
 
-        HttpClient httpClient = new();
-        httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", configSettings.CurrentValue.JWT);
-
-        HttpResponseMessage response = await httpClient.PostAsync(UrlHelper.Combine(configSettings.CurrentValue.SubmissionURL, "api/Onboarding/RetrieveCredentials"), null);
-
-        if (response.IsSuccessStatusCode)
-        {
-            OnboardingCredentialsResponse? credentials = await response.Content.ReadFromJsonAsync<OnboardingCredentialsResponse>();
-
-            if (credentials != null)
-            {
-                object vaultCredentials = new
-                {
-                    credentials.ClientId,
-                    credentials.ClientSecret,
-                    Username = credentials.ClientId,
-                    PasswordEnc = credentials.ClientSecret,
-                    ConfigInputMethod = ConfigInputMethod.Upload
-                };
-
-                await configService.AddConfigurationToVault(JsonSerializer.Serialize(vaultCredentials), nameof(SubmissionKeyCloakSettings));
-            }
-        }
-        else
-        {
-            Log.Error("OnboardingService:LogIntoSubmissionlayer - " + response.StatusCode);
-        }
+        object vaultCredentials = new { ClientId = clientId, Username = clientId, ConfigInputMethod = ConfigInputMethod.Upload };
+        await configService.AddConfigurationToVault(JsonSerializer.Serialize(vaultCredentials), nameof(SubmissionKeyCloakSettings));
     }
 
     /// <summary>

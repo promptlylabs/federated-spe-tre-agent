@@ -103,6 +103,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>A hospital refused a task whose signature is missing, not trusted, or doesn't match the task (TaskSignature).</summary>
         public const string InvalidSignature = "invalid_signature";
 
+        /// <summary>Key registry only (admin): a key that isn't an EC P-256 public JWK, a wrong fingerprint, an unknown owner or kid, or a bad removal reason.</summary>
+        public const string InvalidKey = "invalid_key";
+
         /// <summary>Intake, 503: the orchestrator could not sign the study's tasks (Vault unreachable or refused); try again later.</summary>
         public const string SigningUnavailable = "signing_unavailable";
 
