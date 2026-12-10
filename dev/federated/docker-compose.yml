@@ -776,6 +776,8 @@ services:
       <<: *hospital-egress-ui-env
       DataEgressKeyCloakSettings__TokenExpiredAddress: http://localhost:5281/Account/LoginAfterTokenExpired
       DataEgressAPISettings__Address: http://egress-api-hospital-a:8080
+      # Shown in the header, so a reviewer always sees which hospital's requests these are.
+      HospitalName: hospital-a
     ports:
       - "5281:8080"
     depends_on:
@@ -852,6 +854,8 @@ services:
       <<: *hospital-egress-ui-env
       DataEgressKeyCloakSettings__TokenExpiredAddress: http://localhost:5282/Account/LoginAfterTokenExpired
       DataEgressAPISettings__Address: http://egress-api-hospital-b:8080
+      # Shown in the header, so a reviewer always sees which hospital's requests these are.
+      HospitalName: hospital-b
     ports:
       - "5282:8080"
     depends_on:
@@ -928,6 +932,8 @@ services:
       <<: *hospital-egress-ui-env
       DataEgressKeyCloakSettings__TokenExpiredAddress: http://localhost:5283/Account/LoginAfterTokenExpired
       DataEgressAPISettings__Address: http://egress-api-hospital-c:8080
+      # Shown in the header, so a reviewer always sees which hospital's requests these are.
+      HospitalName: hospital-c
     ports:
       - "5283:8080"
     depends_on:
