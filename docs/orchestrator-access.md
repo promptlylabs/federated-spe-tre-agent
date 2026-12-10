@@ -52,9 +52,12 @@ These give more than any application role. Hold each only for the operators who 
 
 Each hospital signs its releases with its own key (`docs/federated-tasks.md`, "Node keys"):
 
-- An operator with Postgres or bucket access can still change a stored result and its hash, but the change no longer
-  matches the hospital's signature: Submission and the aggregator check it, and a third party can check it with the
-  fingerprint the hospital published outside the orchestrator.
+- An operator with bucket access, or who changes a stored result's columns, no longer gets past the hospital's
+  signature: Submission and the aggregator check it.
+- An operator with Postgres access can still replace a hospital's key in the registry with their own and sign again,
+  and the in-system checks then pass, with no audit entry. Only the check against the fingerprint the hospital
+  published outside the orchestrator (its participation agreement) catches this. Audits must do that check
+  (section 5).
 - An operator who registers a key of their own for a hospital can sign as that hospital inside the orchestrator. The
   registration is an audit entry with the operator, and its fingerprint is not the one the hospital published.
 

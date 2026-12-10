@@ -1210,15 +1210,34 @@ Each hospital's Agent and the aggregator log in to Keycloak with their own key, 
 | `GET /api/FederatedKeys/List?owner=` | `dare-control-admin`, `dare-control-auditor` | Every key, current and removed, with `added_at`, `added_by`, `removed_at`, `removed_by` and `removal_reason`. |
 | `GET /api/FederatedKeys/{owner}/jwks` | none (internal) | The owner's current keys as a JWKS. Keycloak reads it. It is not on the public allow-list. |
 
-A key is never replaced or deleted. Each registration and each removal is an audit entry (`key_registered`, `key_removed`) with the operator. A refused request gets 400 `invalid_key`.
+A key is never replaced or deleted, and a key is registered only once: the same public key can't be registered again, for any owner, even after it was removed. A TRE can't be named `aggregator`. Each registration and each removal is an audit entry (`key_registered`, `key_removed`) with the operator. A refused request gets 400 `invalid_key`.
 
-Each hospital's Keycloak client uses Signed JWT authentication with the JWKS address `<FederatedKeys:JwksBaseUrl>/api/FederatedKeys/<tre>/jwks` (setting `FederatedKeys:JwksBaseUrl`, Submission's address as Keycloak reaches it, else `SubmissionApiUrl`). Submission creates new TREs' clients this way, without a secret, and the onboarding file names the client and holds no credential. After each registration or removal, Submission clears Keycloak's key cache (as the `KeycloakAdmin` account, which needs realm-management `manage-realm` for this), so the change takes effect at once. If the clear fails, Submission logs an error and keeps the change; Keycloak then sees it only when its cache is reloaded.
+Each hospital's Keycloak client uses Signed JWT authentication with the JWKS address `<FederatedKeys:JwksBaseUrl>/api/FederatedKeys/<tre>/jwks` (setting `FederatedKeys:JwksBaseUrl`, Submission's address as Keycloak reaches it, else `SubmissionApiUrl`). Submission creates new TREs' clients this way, without a secret, and the onboarding file names the client and holds no credential. After each registration or removal, Submission clears Keycloak's key cache (as the `KeycloakAdmin` account, which needs realm-management `manage-realm` for this), so the change takes effect at once. If the clear fails, Submission keeps the change, logs an error, and answers with `keycloak_cache_cleared: false`. Keycloak may then keep using its old list of keys, so a removed key may still log in. Clear the cache again (`POST /admin/realms/<realm>/clear-keys-cache`, or "Clear keys cache" in the realm's settings) until it succeeds. Access tokens issued before a removal stay valid until they expire (5 minutes by default).
 
 Removal:
 
 - A removed key stops logging in, and Submission refuses new releases signed with it.
 - `rotated`: results the key signed while it was current stay valid.
 - `compromised`: results the key signed that are not pooled yet are never pooled. Their version fails with `invalid_signature`. Pooled results stay as they are; the audit shows the key's removal, so a reader can judge them.
+
+### Renaming a TRE
+
+The registry and the Keycloak client name the TRE's keys by its name. After a rename (see "TRE name"), do these steps, or the TRE's releases are refused with `invalid_signature`:
+
+1. Register the TRE's public key under the new name (a new key: a key can't be registered twice).
+2. In Keycloak, set the client's `jwks.url` to `…/api/FederatedKeys/<new name>/jwks`, and give the Agent the new `KeyId`.
+3. Remove the keys under the old name as `rotated`, so a TRE created later with the old name can't use them.
+
+### Moving an existing deployment to key login
+
+Clients that existed before this change keep their client secret: Submission doesn't change an existing client. For each hospital's client and `federated-aggregator`:
+
+1. The node makes its key pair and gives SPMS the public key and its fingerprint. An operator registers it (`Register`, owner the TRE's name or `aggregator`).
+2. In Keycloak, on the client's "Credentials" tab, set "Client Authenticator" to "Signed Jwt" and the algorithm to `ES256`. On the "Keys" tab, turn on "Use JWKS URL" and set it to `<FederatedKeys:JwksBaseUrl>/api/FederatedKeys/<owner>/jwks`. Then regenerate the client secret and don't hand it out, so the former secret no longer logs in.
+3. Set the node's `SubmissionKeyCloakSettings:PrivateKeyPath` and `KeyId` (`<owner>:<n>`), remove its `ClientSecret`, and restart it.
+4. On Submission, set `FederatedKeys:JwksBaseUrl`, and give its `KeycloakAdmin` account the realm-management role `manage-realm`.
+
+Do all hospitals and the aggregator together: a node with a key but a client that still expects a secret can't log in, and a node with only a secret can log in but can't release.
 
 ### Verifying a result without the orchestrator
 

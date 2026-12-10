@@ -870,8 +870,16 @@ namespace Agent.Api
                 return;
             }
 
-            Log.Warning("Federated tasks: Submission did not accept the result for task {TaskId} (status {Status}, {ErrorCode}); it keeps its phase",
-                taskId, outcome.StatusCode, outcome.ErrorCode);
+            if (outcome.ErrorCode == FederatedTaskErrorCodes.InvalidSignature)
+            {
+                // Submission's fixed reason says which check failed (a wrong KeyId, a removed key, another TreName…).
+                Log.Error("Federated tasks: Submission refused the signature on the release of task {TaskId}: {Reason}. Check SubmissionKeyCloakSettings KeyId and PrivateKeyPath, TreName, and that the key is registered; it is tried again at the next poll",
+                    taskId, outcome.ErrorMessage);
+                return;
+            }
+
+            Log.Warning("Federated tasks: Submission did not accept the result for task {TaskId} (status {Status}, {ErrorCode}: {ErrorMessage}); it keeps its phase",
+                taskId, outcome.StatusCode, outcome.ErrorCode, outcome.ErrorMessage);
         }
 
         private async Task VerifyAndMarkReleasedAsync(string taskId, string storeKey, string sha, FederatedReportOutcome outcome)

@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using FiveSafesTes.Core.Models.Settings;
+using FiveSafesTes.Core.Models.ViewModels;
 using Submission.Api.Services;
 using Submission.Api.Controllers;
 using Submission.Api.Repositories.DbContexts;
@@ -98,11 +99,23 @@ namespace Submission.Api.Tests
             AssertError(await Keys().Register(new FederatedKeyRegistration { Owner = "hospital-a", Jwk = "{\"kty\":\"RSA\",\"n\":\"x\",\"e\":\"AQAB\"}", Fingerprint = firstFp }), 400, "invalid_key");
             AssertError(await Keys().Register(new FederatedKeyRegistration { Owner = "nobody", Jwk = third.ToJsonString(), Fingerprint = firstFp }), 400, "invalid_key");
 
+            // A point that isn't on the curve (a typo in y) is refused, even with its own fingerprint.
+            var offCurve = third.DeepClone().AsObject();
+            offCurve["y"] = Base64Url(new byte[32]);
+            AssertError(await Keys().Register(new FederatedKeyRegistration { Owner = "hospital-a", Jwk = offCurve.ToJsonString(), Fingerprint = FederatedKeys.Thumbprint(offCurve) }), 400, "invalid_key");
+            // A key is registered once: a removed key can't come back, and two owners can't share one.
+            AssertError(await Keys().Register(new FederatedKeyRegistration { Owner = "aggregator", Jwk = first.ToJsonString(), Fingerprint = firstFp }), 400, "invalid_key");
+            // Only the key's own members are kept and handed to Keycloak.
+            var extra = third.DeepClone().AsObject();
+            extra["key_ops"] = new JsonArray("sign");
+            Assert.Equal("hospital-a:3", await RegisterAsync("hospital-a", extra, FederatedKeys.Thumbprint(third)));
+            Assert.False(JsonNode.Parse(_db.FederatedKeys.Single(k => k.Kid == "hospital-a:3").PublicJwk)!.AsObject().ContainsKey("key_ops"));
+
             var entry = Assert.Single(_db.AuditLogs, a => a.LogType == LogType.FederatedKeyRegistered && a.HistoricFormData!.Contains("hospital-a:1"));
             Assert.Equal("operator-1", entry.LoggedInUserName);
             // Each new key clears Keycloak's key cache, so the key logs in at once (Keycloak reloads a client's keys at
             // most every 10 seconds on its own).
-            Assert.Equal(3, _keycloak.CacheClears);
+            Assert.Equal(4, _keycloak.CacheClears);
         }
 
         [Fact]
@@ -114,7 +127,9 @@ namespace Submission.Api.Tests
             await RegisterAsync("hospital-a", second, secondFp);
             _keycloak.FailClear = true; // the removal stands even when Keycloak doesn't answer
 
-            Assert.IsType<OkObjectResult>(await Keys().Remove(new FederatedKeyRemoval { Kid = "hospital-a:1", Reason = "compromised" }));
+            var removedView = Assert.IsType<FederatedKeyView>(Assert.IsType<OkObjectResult>(await Keys().Remove(new FederatedKeyRemoval { Kid = "hospital-a:1", Reason = "compromised" })).Value);
+            // The operator is told Keycloak may still accept the key, so they can clear its cache again.
+            Assert.False(removedView.KeycloakCacheCleared);
 
             Assert.Equal(3, _keycloak.CacheClears);
             var jwks = JsonNode.Parse(Assert.IsType<ContentResult>(await Keys().Jwks("hospital-a")).Content!)!;
@@ -167,6 +182,20 @@ namespace Submission.Api.Tests
                 ["jwks.url"] = "http://submission-api:8080/api/FederatedKeys/hospital%20a/jwks",
                 ["token.endpoint.auth.signing.alg"] = "ES256"
             }, client["attributes"]);
+        }
+
+        // The registry's owner "aggregator" is the aggregator's: a TRE of that name would share its keys and its login.
+        [Theory]
+        [InlineData("aggregator")]
+        [InlineData(" Aggregator ")]
+        public async Task A_tre_cannot_be_named_aggregator(string name)
+        {
+            var tres = new TreController(_db, null!, _keycloak, null!, new SubmissionKeyCloakSettings(), new ConfigurationBuilder().Build());
+
+            var result = await tres.SaveTre(new FormData { FormIoString = Newtonsoft.Json.JsonConvert.SerializeObject(new Tre { Name = name, AdminUsername = "x", About = "y" }) });
+
+            Assert.IsType<BadRequestObjectResult>(result);
+            Assert.DoesNotContain(_db.Tres, t => t.Name.Trim().ToLower() == "aggregator");
         }
 
         [Theory]
