@@ -175,16 +175,18 @@ namespace Submission.Api.Controllers
                     return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask, "a file must not be sent with an error report");
                 }
 
-                if (form.DatasetSha256 is not null && !Sha256Hex.IsMatch(form.DatasetSha256))
-                {
-                    return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask, "DatasetSha256 must be 64 lowercase hex characters");
-                }
             }
-            else if (files.Count != 1 || files[0].Name != FederatedReportFields.ResultFile || form.DatasetSha256 is not null)
+            else if (files.Count != 1 || files[0].Name != FederatedReportFields.ResultFile)
             {
-                // DatasetSha256 comes from the result document on COMPLETE, so the form field is not accepted.
                 return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask,
-                    $"a COMPLETE report needs exactly one file part named '{FederatedReportFields.ResultFile}' and no DatasetSha256 field");
+                    $"a COMPLETE report needs exactly one file part named '{FederatedReportFields.ResultFile}'");
+            }
+
+            // On any report: the hash of the dataset the code ran on (not a data value), for the audit. On COMPLETE it can't
+            // come from the result, which is encrypted.
+            if (form.DatasetSha256 is not null && !Sha256Hex.IsMatch(form.DatasetSha256))
+            {
+                return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask, "DatasetSha256 must be 64 lowercase hex characters");
             }
 
             if (!Guid.TryParse(form.TaskId, out var taskId))
@@ -249,7 +251,9 @@ namespace Submission.Api.Controllers
 
                 // The client's file name is never used: the key is built only from server-known values.
                 var ciphertextSha = FederatedResultDocumentJson.Sha256Hex(bytes);
-                var key = FederatedResultKeys.For(task.TreId, task.TaskId, sha);
+                // Named by the stored bytes' own hash: each encryption differs, so a resend racing the first release writes
+                // another key and can never overwrite the file the database points to.
+                var key = FederatedResultKeys.For(task.TreId, task.TaskId, ciphertextSha);
                 try
                 {
                     await _resultStore.PutAsync(key, bytes, cancellationToken);
@@ -270,6 +274,7 @@ namespace Submission.Api.Controllers
                     t.ResultKey = key;
                     t.ResultSha256 = sha;
                     t.ResultCiphertextSha256 = ciphertextSha;
+                    t.DatasetSha256 = form.DatasetSha256;
                     t.ScanRulesVersion = form.ScanRulesVersion;
                     t.ScanRulesSha256 = form.ScanRulesSha256;
                 };

@@ -1615,7 +1615,7 @@ public class DoFederatedTaskWorkTests
     {
         var client = OneTask();
         client.Pending.Clear();
-        var outputs = Saved();
+        var outputs = Saved("{\"schemaVersion\":1,\"datasetSha256\":\"" + new string('b', 64) + "\"}");
         var plain = outputs.Files[T1];
         var sha = ShaOf(plain);
         var approval = new FakeOutputApproval { AutoApprove = false }.Preset(T1, Approved(sha));
@@ -1626,6 +1626,8 @@ public class DoFederatedTaskWorkTests
         var call = Assert.Single(client.Calls);
         Assert.Equal(Encoding.UTF8.GetBytes("crypt4gh:").Concat(plain), call.Bytes);
         Assert.Equal(sha, call.Report.ResultSha256);
+        // The dataset's hash is not a data value: it travels in clear, as on an error report, for the audit.
+        Assert.Equal(new string('b', 64), call.Report.DatasetSha256);
         Assert.Equal(plain, outputs.Files[T1]);
         Assert.Equal(($"1/{T1}/{sha}.c4gh", sha), outputs.Released[T1]);
     }

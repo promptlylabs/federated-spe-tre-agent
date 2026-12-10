@@ -1202,10 +1202,15 @@ namespace Submission.Api.Tests
             var bytes = System.Text.Encoding.UTF8.GetBytes("crypt4gh\u0001 not readable here");
             var sha = new string('e', 64);
 
-            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, bytes, approvedSha: sha);
+            var fields = Fields(seeded.TaskId, "COMPLETE");
+            fields[FederatedReportFields.ResultSha256] = sha;
+            fields[FederatedReportFields.DatasetSha256] = new string('b', 64);
+
+            var result = await ReportAs(AgentControllerFor(db, "tre-a-client", store), fields, (FederatedReportFields.ResultFile, "result.json", bytes));
 
             var response = Assert.IsType<FederatedReportResponse>(Assert.IsType<OkObjectResult>(result).Value);
-            var key = $"1/{seeded.TaskId}/{sha}.c4gh";
+            // Named by the stored bytes' own hash: a resend (other ciphertext, same plaintext) can never overwrite it.
+            var key = $"1/{seeded.TaskId}/{FederatedResultDocumentJson.Sha256Hex(bytes)}.c4gh";
             Assert.True(response.Result);
             Assert.Equal("federated-results", response.ResultBucket);
             Assert.Equal(key, response.ResultKey);
@@ -1219,9 +1224,9 @@ namespace Submission.Api.Tests
             Assert.Equal(key, row.ResultKey);
             Assert.Equal(sha, row.ResultSha256);
             Assert.Equal(FederatedResultDocumentJson.Sha256Hex(bytes), row.ResultCiphertextSha256);
-            // The hospital's n and dataset hash come from the aggregator, which alone reads the result.
+            // The dataset hash comes with the release, as with an error report; the n only from the aggregator.
             Assert.Null(row.ResultN);
-            Assert.Null(row.DatasetSha256);
+            Assert.Equal(new string('b', 64), row.DatasetSha256);
             Assert.NotNull(row.CompletedAt);
         }
 
@@ -1359,19 +1364,6 @@ namespace Submission.Api.Tests
 
             var result = await ReportAs(AgentControllerFor(db, "tre-a-client"), Fields(seeded.TaskId, "COMPLETE"),
                 ("file", "result.json", ValidResult(seeded)));
-
-            AssertError(result, 400, FederatedTaskErrorCodes.InvalidTask);
-        }
-
-        [Fact]
-        public async Task Report_complete_with_dataset_sha_field_is_invalid_task()
-        {
-            using var db = NewDb();
-            var seeded = SeededTask(db);
-
-            var result = await ReportAs(AgentControllerFor(db, "tre-a-client"),
-                Fields(seeded.TaskId, "COMPLETE", datasetSha256: new string('c', 64)),
-                (FederatedReportFields.ResultFile, "result.json", ValidResult(seeded)));
 
             AssertError(result, 400, FederatedTaskErrorCodes.InvalidTask);
         }

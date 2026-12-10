@@ -608,7 +608,10 @@ namespace Agent.Api
             // the key this throws and nothing is sent; the decision stays recorded and the release is tried again.
             var encrypted = await _cipher.EncryptAsync(bytes, CancellationToken.None);
             var outcome = await _client.ReportAsync(
-                WithScan(new FederatedTaskResultReport { TaskId = taskId, State = TesState.COMPLETEEnum, ResultSha256 = sha }, scan), encrypted);
+                WithScan(new FederatedTaskResultReport
+                {
+                    TaskId = taskId, State = TesState.COMPLETEEnum, ResultSha256 = sha, DatasetSha256 = DatasetShaFrom(bytes)
+                }, scan), encrypted);
             await HandleOutcomeAsync(taskId, storeKey, sha, bytes, outcome, scan);
         }
 

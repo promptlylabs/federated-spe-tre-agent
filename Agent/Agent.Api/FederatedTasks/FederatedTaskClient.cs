@@ -65,7 +65,7 @@ namespace Agent.Api.FederatedTasks
                 form.Add(new StringContent(report.ErrorMessage), FederatedReportFields.ErrorMessage);
 
             // For COMPLETE the hash comes from the result document, so the form field is for error states only.
-            if (report.State != TesState.COMPLETEEnum && report.DatasetSha256 != null)
+            if (report.DatasetSha256 != null)
                 form.Add(new StringContent(report.DatasetSha256), FederatedReportFields.DatasetSha256);
 
             // The rules the code was scanned with go with every state, COMPLETE included.
