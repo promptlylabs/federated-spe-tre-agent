@@ -50,6 +50,15 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         public string? ResultSha256 { get; set; }
 
         /// <summary>
+        /// The latest clean-up the hospital reported for this task (JSON list of FederatedCleanupItem): [] when there was
+        /// nothing to clean, null when it hasn't reported. Earlier reports are in the audit log.
+        /// </summary>
+        public string? CleanupJson { get; set; }
+
+        /// <summary>When the latest clean-up report was received (UTC).</summary>
+        public DateTime? CleanupReportedAt { get; set; }
+
+        /// <summary>
         /// The hospital's n (the result's n), kept when its result arrives so the study's metadata can show it to DAAMS for the
         /// SPMS reviewer, masked below the minimum. Never the hospital's values.
         /// </summary>

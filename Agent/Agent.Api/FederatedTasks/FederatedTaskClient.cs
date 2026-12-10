@@ -115,6 +115,37 @@ namespace Agent.Api.FederatedTasks
                 : ErrorOutcome(status, body);
         }
 
+        public async Task<TesState?> GetStateAsync(string taskId)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, Url($"/v1/tasks/{Uri.EscapeDataString(taskId)}?view=MINIMAL"));
+            await Authorize(request);
+
+            using var response = await _httpClientFactory.CreateClient().SendAsync(request);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+            response.EnsureSuccessStatusCode();
+
+            var body = await response.Content.ReadAsStringAsync();
+            return JsonConvert.DeserializeObject<TesTask>(body)?.State;
+        }
+
+        public async Task<FederatedReportOutcome> ReportCleanupAsync(string taskId, IReadOnlyList<FederatedCleanupItem> items)
+        {
+            var payload = new FederatedCleanupReport { TaskId = taskId, Items = items.ToList<FederatedCleanupItem?>() };
+            using var request = new HttpRequestMessage(HttpMethod.Post, Url("/api/FederatedTask/ReportCleanup"))
+            {
+                Content = new StringContent(JsonConvert.SerializeObject(payload), System.Text.Encoding.UTF8, "application/json")
+            };
+            await Authorize(request);
+
+            using var response = await _httpClientFactory.CreateClient().SendAsync(request);
+            var status = (int)response.StatusCode;
+            var body = await response.Content.ReadAsStringAsync();
+
+            return status == 200
+                ? new FederatedReportOutcome(status, null, null, null, null)
+                : ErrorOutcome(status, body);
+        }
+
         public async Task<List<FederatedAggregationJob>> GetPendingAggregationsAsync()
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, Url("/api/FederatedAggregation/GetPendingAggregations"));

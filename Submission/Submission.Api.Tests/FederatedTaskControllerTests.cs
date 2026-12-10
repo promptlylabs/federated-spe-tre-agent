@@ -107,6 +107,66 @@ namespace Submission.Api.Tests
                 DeadlineAt = DateTime.UtcNow.AddDays(7)
             };
 
+        private static FederatedCleanupItem CleanupItem(string item, string action, string? reason = null) =>
+            new() { Item = item, Action = action, Sha256 = new string('d', 64), At = new DateTime(2026, 12, 9, 10, 0, 0, DateTimeKind.Utc), Reason = reason };
+
+        // A hospital reports what it deleted or kept once its part has ended: only for its own tasks, and only well-formed items.
+        [Theory]
+        [InlineData("accepted", 200, null)]
+        [InlineData("empty", 200, null)]
+        [InlineData("other tre", 404, "task_not_found")]
+        [InlineData("not ended", 409, "invalid_transition")]
+        [InlineData("bad item", 400, "invalid_task")]
+        [InlineData("reason without failed", 400, "invalid_task")]
+        public async Task ReportCleanup_answers(string what, int status, string? code)
+        {
+            using var db = NewDb();
+            var task = SeedTask(db, what == "other tre" ? 2 : 1, what == "not ended" ? TesState.RUNNINGEnum : TesState.COMPLETEEnum);
+            if (what == "not ended") task.Phase = FederatedTaskPhase.Running;
+            db.SaveChanges();
+            List<FederatedCleanupItem> items = what switch
+            {
+                "empty" => [],
+                "bad item" => [CleanupItem("dataset", "deleted")],
+                "reason without failed" => [CleanupItem("result", "deleted", "the TRE storage did not answer")],
+                _ => [CleanupItem("dataset_copy", "deleted"), CleanupItem("result", "kept")]
+            };
+
+            var result = await AgentControllerFor(db, "tre-a-client")
+                .ReportCleanup(new FederatedCleanupReport { TaskId = task.TaskId.ToString(), Items = items });
+
+            if (code is null)
+            {
+                Assert.True(result is OkResult or OkObjectResult, result.GetType().Name);
+                Assert.Equal(items.Count, JsonConvert.DeserializeObject<List<FederatedCleanupItem>>(Reload(db, task.TaskId).CleanupJson!)!.Count);
+            }
+            else
+            {
+                AssertError(result, status, code);
+                Assert.Null(Reload(db, task.TaskId).CleanupJson);
+            }
+        }
+
+        // A deletion that failed and then succeeded is reported again: the part keeps the latest list, the audit log both.
+        [Fact]
+        public async Task A_later_cleanup_report_replaces_the_earlier_one()
+        {
+            using var db = NewDb();
+            var task = SeedTask(db, 1, TesState.EXECUTORERROREnum);
+            db.SaveChanges();
+            var agent = AgentControllerFor(db, "tre-a-client");
+
+            await agent.ReportCleanup(new FederatedCleanupReport
+                { TaskId = task.TaskId.ToString(), Items = [CleanupItem("result", "failed", "the TRE storage did not answer")] });
+            await agent.ReportCleanup(new FederatedCleanupReport { TaskId = task.TaskId.ToString(), Items = [CleanupItem("result", "deleted")] });
+
+            var stored = JsonConvert.DeserializeObject<List<FederatedCleanupItem>>(Reload(db, task.TaskId).CleanupJson!)!;
+            Assert.Equal(("result", "deleted"), (Assert.Single(stored).Item, stored[0].Action));
+            var entries = db.AuditLogs.Where(a => a.LogType == FiveSafesTes.Core.Models.LogType.FederatedCleanupReported).ToList();
+            Assert.Equal(2, entries.Count);
+            Assert.All(entries, e => Assert.Contains(task.StudyVersion!.VersionId.ToString(), e.HistoricFormData));
+        }
+
         private static FederatedTask SeedTask(ApplicationDbContext db, int treId, TesState state, TesTask? task = null, string? treName = null, FederatedStudyVersion? version = null)
         {
             version ??= NewVersion(db);

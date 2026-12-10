@@ -37,8 +37,9 @@ namespace Agent.Api.FederatedTasks
         private readonly TimeProvider _clock;
 
         public CodeExecution(ICodeRunner runner, IDatasetStore store, IResultOutputStore outputs,
-            FederatedTaskSettings settings, TimeProvider clock)
+            FederatedTaskSettings settings, TimeProvider clock, ICleanupRecordStore cleanup)
         {
+            _cleanup = cleanup;
             _runner = runner;
             _store = store;
             _outputs = outputs;
@@ -52,7 +53,55 @@ namespace Agent.Api.FederatedTasks
         public async Task<bool> CanStartAsync(FederatedTaskSpec spec, CancellationToken ct) =>
             (await _runner.ListAsync(ct)).Count < _settings.MaxConcurrentRuns;
 
-        public Task RemoveRunAsync(string taskId, CancellationToken ct) => _runner.RemoveAsync(taskId, ct);
+        private readonly ICleanupRecordStore _cleanup;
+
+        /// <remarks>
+        /// Removing a run deletes the hospital's copy of the dataset staged in it: recorded in the task's clean-up record with
+        /// the staged dataset's hash (or as failed, then the error is thrown as before). No run: nothing to record.
+        /// </remarks>
+        public Task RemoveRunAsync(string taskId, CancellationToken ct) => RemoveAndRecordAsync(taskId, ct);
+
+        private async Task RemoveAndRecordAsync(string taskId, CancellationToken ct)
+        {
+            var run = await _runner.GetAsync(taskId, ct);
+            try
+            {
+                await _runner.RemoveAsync(taskId, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                if (run.DatasetSha256 is { } failedSha)
+                {
+                    await _cleanup.RecordAsync(taskId, CleanupRecords.Item(FederatedCleanupItem.DatasetCopy, FederatedCleanupItem.Failed,
+                        failedSha, _clock.GetUtcNow().UtcDateTime, CleanupRecords.RuntimeReason), ended: false, ct);
+                }
+                throw;
+            }
+
+            if (run.Status != CodeRunStatus.None && run.DatasetSha256 is { } sha)
+            {
+                await _cleanup.RecordAsync(taskId, CleanupRecords.Item(FederatedCleanupItem.DatasetCopy, FederatedCleanupItem.Deleted,
+                    sha, _clock.GetUtcNow().UtcDateTime), ended: false, ct);
+                return;
+            }
+
+            // No run left to read the hash from: the staged data an earlier, failed removal left behind. If the record
+            // says that removal failed, it is now done, with the hash recorded then.
+            try
+            {
+                var failed = (await _cleanup.GetAsync(taskId, ct))?.Items.FirstOrDefault(i =>
+                    i.Item == FederatedCleanupItem.DatasetCopy && i.Action == FederatedCleanupItem.Failed);
+                if (failed?.Sha256 is { } failedSha)
+                {
+                    await _cleanup.RecordAsync(taskId, CleanupRecords.Item(FederatedCleanupItem.DatasetCopy, FederatedCleanupItem.Deleted,
+                        failedSha, _clock.GetUtcNow().UtcDateTime), ended: false, ct);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Error(ex, "Federated tasks: could not read the clean-up record of task {TaskId}", taskId);
+            }
+        }
 
         /// <remarks>
         /// Runs at the start of the poll, under the job's lock, so no start is in progress: staged data with no run
@@ -95,7 +144,7 @@ namespace Agent.Api.FederatedTasks
         {
             try
             {
-                await _runner.RemoveAsync(taskId, ct);
+                await RemoveAndRecordAsync(taskId, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

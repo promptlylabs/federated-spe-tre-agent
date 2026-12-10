@@ -90,20 +90,21 @@ Error codes and messages come from the fixed list in `docs/federated-tasks.md` (
 ### Cancellation and clean-up
 
 12. For a part to cancel, the node must stop the run, withdraw the review, delete the result, and then report `canceled`.
-13. The node must delete the staged dataset copy and the run's files when a part ends, released, rejected, failed or cancelled.
+13. The node must delete the staged dataset copy and the run's files when a part ends, released, rejected, failed or cancelled. It must delete a result that never left (rejected, failed or cancelled), and keep a released result as its record of what left. It does this only after the final report about the part is settled.
+14. The node must report its clean-up with `POST /api/FederatedTask/ReportCleanup`, until the orchestrator accepts it: each item deleted or kept, with its SHA-256 and time, or a failed deletion with a fixed reason (never an error text). A later success is reported again. A part with nothing to clean is reported with an empty list. The body is in `docs/federated-tasks.md` ("Reporting the clean-up").
 
 ### Evidence
 
-14. The node must keep, for at least one year, a record of each part it processed: the task ID, the code's SHA-256, the dataset's SHA-256, the scan rules version, the times of each phase, the reviewer's decision and the result's SHA-256, and the deletion of staged data. Each entry names who or what acted.
+15. The node must keep, for at least one year, a record of each part it processed: the task ID, the code's SHA-256, the dataset's SHA-256, the scan rules version, the times of each phase, the reviewer's decision and the result's SHA-256, and the deletion of staged data. Each entry names who or what acted.
 
 ### Where the run happens
 
-15. A node may run the code with any technology (Docker, Kubernetes, SPMS's SPE operator, or its own TES server such as Funnel or TESK) **if** obligations 6 to 8 and 13 hold. With a TES server, the hospital must configure it for isolation and must turn off the keeping of executor logs: TES servers keep them by default.
-16. The hospital is responsible for these obligations on its own infrastructure. The hospital's agreement with SPMS states them.
+16. A node may run the code with any technology (Docker, Kubernetes, SPMS's SPE operator, or its own TES server such as Funnel or TESK) **if** obligations 6 to 8 and 13 hold. With a TES server, the hospital must configure it for isolation and must turn off the keeping of executor logs: TES servers keep them by default.
+17. The hospital is responsible for these obligations on its own infrastructure. The hospital's agreement with SPMS states them.
 
 ## 7. The reference implementation: our Agent
 
-Our Agent (`Agent/Agent.Api`) does all of the above, except that its record of deleting staged data (obligation 14) is only in its own log for now; sending it to the orchestrator's audit trail is planned (section 8):
+Our Agent (`Agent/Agent.Api`) does all of the above:
 
 | Obligation | Where |
 |---|---|
@@ -113,7 +114,8 @@ Our Agent (`Agent/Agent.Api`) does all of the above, except that its record of d
 | Isolated run (6), no logs kept (7), result format (8) | `DockerCodeRunner` and the runner image `<registry>/spms-datalake/federated-runner:<version>` (`runner/README.md`); in production, SPMS's SPE operator starts the same image with the same rules |
 | Review (9, 10) | Registration with the hospital's Egress app; the reviewer's decision bound to the result's SHA-256 |
 | Cancellation and clean-up (12, 13) | `DoFederatedTaskWork`, `CodeExecution` |
-| Evidence (14) | The phase history and result document at the orchestrator; the Agent's log |
+| Clean-up report (14) | The clean-up record `federated-outputs/<taskId>.cleanup.json` (`CleanupRecords`), sent by `DoFederatedTaskWork` |
+| Evidence (15) | The phase history, the result document and each hospital's clean-up at the orchestrator; the review and clean-up records in the TRE bucket; the Agent's log |
 
 The Agent runs the code itself (Docker) or through the SPE operator. It cannot yet hand the run to a hospital's own TES server; that would be an adapter added when a node that runs one joins.
 
@@ -121,4 +123,3 @@ The Agent runs the code itself (Docker) or through the SPE operator. It cannot y
 
 - The node proves its identity with a key pair, and signs its result.
 - The node encrypts its result with crypt4GH to the aggregator's key, so only the aggregator can read it.
-- A record of the deletion of staged data, with hashes and times, is sent to the orchestrator's audit trail.

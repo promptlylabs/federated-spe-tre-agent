@@ -18,7 +18,8 @@ namespace Submission.Api.Services
             [LogType.FederatedStudyCanceled] = "study_canceled",
             [LogType.FederatedStudyHalted] = "study_halted",
             [LogType.FederatedAggregationRetried] = "aggregation_retried",
-            [LogType.FederatedPooledResultStored] = "pooled_result_stored"
+            [LogType.FederatedPooledResultStored] = "pooled_result_stored",
+            [LogType.FederatedCleanupReported] = "cleanup_reported"
         };
 
         public static void Add(ApplicationDbContext db, LogType type, ClaimsPrincipal user, HttpContext? http, object details)

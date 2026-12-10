@@ -66,6 +66,20 @@ public class DoFederatedTaskWorkTests
         public Task<FederatedReportOutcome> ReportAggregationAsync(FederatedAggregationReport report, byte[]? pooledFile) =>
             throw new NotSupportedException();
 
+        public Dictionary<string, TesState> States { get; } = new();
+
+        public Task<TesState?> GetStateAsync(string taskId) =>
+            Task.FromResult(States.TryGetValue(taskId, out var s) ? s : (TesState?)null);
+
+        public List<(string TaskId, List<FederatedCleanupItem> Items)> CleanupCalls { get; } = new();
+        public Queue<FederatedReportOutcome> CleanupOutcomes { get; } = new();
+
+        public Task<FederatedReportOutcome> ReportCleanupAsync(string taskId, IReadOnlyList<FederatedCleanupItem> items)
+        {
+            CleanupCalls.Add((taskId, items.ToList()));
+            return Task.FromResult(CleanupOutcomes.Count > 0 ? CleanupOutcomes.Dequeue() : new FederatedReportOutcome(200, null, null, null, null));
+        }
+
         public Task<FederatedReportOutcome> ReportAsync(FederatedTaskResultReport report, byte[]? resultFile)
         {
             Order.Add("report:" + report.State);
@@ -271,7 +285,8 @@ public class DoFederatedTaskWorkTests
     private static DoFederatedTaskWork Work(FakeClient client, IDatasetReader reader, string? treName = "tre-a",
         FakeResultOutputStore? outputs = null, FederatedTaskSettings? settings = null, DateTimeOffset? startedAt = null,
         IFederatedTaskExecution? execution = null, FakeOutputApproval? approval = null, FakeEgressClient? egress = null,
-        FakeCodeScanner? scanner = null, DockerFaultTimes? dockerFaults = null, TrustedTaskKeys? keys = null)
+        FakeCodeScanner? scanner = null, DockerFaultTimes? dockerFaults = null, TrustedTaskKeys? keys = null,
+        FakeCleanupRecords? cleanup = null)
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["TreName"] = treName })
@@ -283,7 +298,8 @@ public class DoFederatedTaskWorkTests
             outputs ?? new FakeResultOutputStore(),
             approval ?? new FakeOutputApproval(), egress ?? new FakeEgressClient(), config, clock,
             settings ?? Approving(RunnerImage), new AgentStartTime(startedAt ?? Now.AddDays(-1)),
-            scanner ?? new FakeCodeScanner(), keys ?? new TrustedTaskKeys(TestTaskSigning.Trusted), dockerFaults);
+            scanner ?? new FakeCodeScanner(), keys ?? new TrustedTaskKeys(TestTaskSigning.Trusted), cleanup ?? new FakeCleanupRecords(),
+            dockerFaults);
     }
 
     private static DoFederatedTaskWork Work(FakeClient client, FakeExecution execution, IDatasetReader? reader = null,
@@ -1356,6 +1372,224 @@ public class DoFederatedTaskWorkTests
         Assert.Equal("small cells", call.Report.ErrorMessage);
         Assert.Null(call.Bytes);
         Assert.Empty(outputs.Released);
+    }
+
+    // After a part ends, what never left the hospital is deleted and what left is kept, each recorded for the clean-up report.
+    [Fact]
+    public async Task A_rejected_result_is_deleted_after_its_report()
+    {
+        var client = OneTask();
+        Waiting(client.Pending[0]);
+        var outputs = Saved();
+        var sha = ShaOf(outputs.Files[T1]);
+        var approval = new FakeOutputApproval { AutoApprove = false }.Preset(T1, Rejected(sha, "small cells"));
+        var cleanup = new FakeCleanupRecords();
+
+        await Work(client, new FindingReader(), outputs: outputs, approval: approval, cleanup: cleanup).Execute();
+
+        Assert.Single(client.Calls);
+        Assert.False(outputs.Files.ContainsKey(T1));
+        var record = cleanup.Records[T1];
+        Assert.True(record.Ended);
+        var item = Assert.Single(record.Items);
+        Assert.Equal(("result", "deleted", sha), (item.Item, item.Action, item.Sha256));
+    }
+
+    [Fact]
+    public async Task A_failed_result_deletion_is_recorded_with_its_reason()
+    {
+        var client = OneTask();
+        Waiting(client.Pending[0]);
+        var outputs = Saved();
+        outputs.FailDelete = true;
+        var sha = ShaOf(outputs.Files[T1]);
+        var approval = new FakeOutputApproval { AutoApprove = false }.Preset(T1, Rejected(sha, "small cells"));
+        var cleanup = new FakeCleanupRecords();
+
+        await Work(client, new FindingReader(), outputs: outputs, approval: approval, cleanup: cleanup).Execute();
+
+        var item = Assert.Single(cleanup.Records[T1].Items);
+        Assert.Equal(("result", "failed", sha, "the TRE storage did not answer"), (item.Item, item.Action, item.Sha256, item.Reason));
+        Assert.True(cleanup.Records[T1].Ended);
+    }
+
+    [Fact]
+    public async Task A_part_refused_before_any_run_ends_with_nothing_to_clean()
+    {
+        var client = OneTask();
+        var cleanup = new FakeCleanupRecords();
+        var scanner = new FakeCodeScanner
+        {
+            Result = new CodeScanResult(CodeScanKind.Findings,
+                [new CodeScanFinding("import-not-allowed", 1, "'socket' is not allowed")], "v1", FakeCodeScanner.Sha, null)
+        };
+
+        await Work(client, Reader(), scanner: scanner, cleanup: cleanup).Execute();
+
+        Assert.True(cleanup.Records[T1].Ended);
+        Assert.Empty(cleanup.Records[T1].Items);
+    }
+
+    // A released result is kept, as the hospital's record of what left. The dataset copy was recorded days earlier, maybe
+    // before a restart: the record lives in the bucket, so a new Agent finds it and adds the result.
+    [Fact]
+    public async Task A_released_result_is_kept_and_the_earlier_record_survives_a_restart()
+    {
+        var client = OneTask();
+        var outputs = new FakeResultOutputStore();
+        var approval = new FakeOutputApproval { AutoApprove = false };
+        var cleanup = new FakeCleanupRecords();
+        await Work(client, Reader(), outputs: outputs, approval: approval, cleanup: cleanup).Execute();
+        cleanup.Records[T1] = new CleanupRecord
+        {
+            Items = [new FederatedCleanupItem { Item = "dataset_copy", Action = "deleted", Sha256 = new string('d', 64), At = Now.UtcDateTime }]
+        };
+
+        Waiting(client.Pending[0]);
+        approval.Records[T1] = Approved(approval.Records[T1].ResultSha256);
+        await Work(client, Reader(), outputs: outputs, approval: approval, cleanup: cleanup).Execute();
+
+        var record = cleanup.Records[T1];
+        Assert.True(record.Ended);
+        Assert.Equal(new[] { ("dataset_copy", "deleted"), ("result", "kept") }, record.Items.Select(i => (i.Item!, i.Action!)));
+        Assert.Equal(approval.Records[T1].ResultSha256, record.Items.Single(i => i.Item == "result").Sha256);
+        Assert.True(outputs.Files.ContainsKey(T1));
+    }
+
+    [Fact]
+    public async Task A_cancel_records_the_result_deletion()
+    {
+        var client = OneTask();
+        Canceling(client.Pending[0]);
+        var outputs = Saved();
+        var sha = ShaOf(outputs.Files[T1]);
+        var approval = new FakeOutputApproval { AutoApprove = false }.Preset(T1, PendingReview(sha), registered: true);
+        var cleanup = new FakeCleanupRecords();
+
+        await Work(client, new FindingReader(), outputs: outputs, approval: approval, cleanup: cleanup).Execute();
+
+        var item = Assert.Single(cleanup.Records[T1].Items);
+        Assert.Equal(("result", "deleted", sha), (item.Item, item.Action, item.Sha256));
+        Assert.True(cleanup.Records[T1].Ended);
+    }
+
+    // The record goes to Submission in the poll its part ends, and once accepted it isn't sent again.
+    [Fact]
+    public async Task An_ended_record_is_reported_once_accepted()
+    {
+        var client = OneTask();
+        Waiting(client.Pending[0]);
+        var outputs = Saved();
+        var sha = ShaOf(outputs.Files[T1]);
+        var approval = new FakeOutputApproval { AutoApprove = false }.Preset(T1, Rejected(sha, "small cells"));
+        var cleanup = new FakeCleanupRecords();
+        var work = Work(client, new FindingReader(), outputs: outputs, approval: approval, cleanup: cleanup);
+
+        await work.Execute();
+        client.Pending.Clear();
+        await work.Execute();
+
+        var call = Assert.Single(client.CleanupCalls);
+        Assert.Equal(T1, call.TaskId);
+        var item = Assert.Single(call.Items);
+        Assert.Equal(("result", "deleted", sha), (item.Item, item.Action, item.Sha256));
+        Assert.True(cleanup.Records[T1].Reported);
+    }
+
+    [Fact]
+    public async Task A_refused_cleanup_report_is_sent_again_at_the_next_poll()
+    {
+        var client = OneTask();
+        Waiting(client.Pending[0]);
+        var outputs = Saved();
+        var approval = new FakeOutputApproval { AutoApprove = false }.Preset(T1, Rejected(ShaOf(outputs.Files[T1]), "small cells"));
+        var cleanup = new FakeCleanupRecords();
+        var work = Work(client, new FindingReader(), outputs: outputs, approval: approval, cleanup: cleanup);
+        client.CleanupOutcomes.Enqueue(new FederatedReportOutcome(503, null, null, null, null));
+
+        await work.Execute();
+        Assert.False(cleanup.Records[T1].Reported);
+        client.Pending.Clear();
+        await work.Execute();
+
+        Assert.Equal(2, client.CleanupCalls.Count);
+        Assert.True(cleanup.Records[T1].Reported);
+    }
+
+    [Fact]
+    public async Task A_failed_deletion_is_retried_and_reported_again()
+    {
+        var client = OneTask();
+        Waiting(client.Pending[0]);
+        var outputs = Saved();
+        outputs.FailDelete = true;
+        var sha = ShaOf(outputs.Files[T1]);
+        var approval = new FakeOutputApproval { AutoApprove = false }.Preset(T1, Rejected(sha, "small cells"));
+        var cleanup = new FakeCleanupRecords();
+        var work = Work(client, new FindingReader(), outputs: outputs, approval: approval, cleanup: cleanup);
+
+        await work.Execute();
+        outputs.FailDelete = false;
+        client.Pending.Clear();
+        await work.Execute();
+
+        Assert.False(outputs.Files.ContainsKey(T1));
+        Assert.Equal(new[] { "failed", "deleted" }, client.CleanupCalls.Select(c => Assert.Single(c.Items).Action));
+        Assert.Equal(sha, client.CleanupCalls[1].Items[0].Sha256);
+        Assert.True(cleanup.Records[T1].Reported);
+    }
+
+    // T1 waits for its review (its part hasn't ended); T2 was released. Neither result is deleted, and only an ended
+    // record is sent.
+    [Fact]
+    public async Task The_retry_never_deletes_a_result_waiting_for_review_or_released()
+    {
+        var client = new FakeClient();
+        var outputs = Saved();
+        outputs.Files[T2] = Encoding.UTF8.GetBytes("{\"schemaVersion\":1}");
+        var cleanup = new FakeCleanupRecords();
+        cleanup.Records[T1] = new CleanupRecord
+        {
+            Items = [new FederatedCleanupItem { Item = "dataset_copy", Action = "deleted", Sha256 = new string('d', 64), At = Now.UtcDateTime }]
+        };
+        cleanup.Records[T2] = new CleanupRecord
+        {
+            Items = [new FederatedCleanupItem { Item = "result", Action = "kept", Sha256 = ShaOf(outputs.Files[T2]), At = Now.UtcDateTime }],
+            Ended = true
+        };
+
+        await Work(client, new FindingReader(), outputs: outputs, cleanup: cleanup).Execute();
+
+        Assert.True(outputs.Files.ContainsKey(T1));
+        Assert.True(outputs.Files.ContainsKey(T2));
+        Assert.Equal(T2, Assert.Single(client.CleanupCalls).TaskId);
+        Assert.False(cleanup.Records[T1].Reported);
+    }
+
+    // Submission recorded the part's final report but its answer was lost: the task is final there, so it is no longer
+    // pending and its end never ran here. The record is ended from the part's state: a released result kept, any other
+    // deleted.
+    [Theory]
+    [InlineData(TesState.CANCELEDEnum, "deleted", false)]
+    [InlineData(TesState.COMPLETEEnum, "kept", true)]
+    public async Task A_part_whose_final_answer_was_lost_is_ended_from_its_state(TesState state, string action, bool fileKept)
+    {
+        var client = new FakeClient();
+        var outputs = Saved();
+        var sha = ShaOf(outputs.Files[T1]);
+        var cleanup = new FakeCleanupRecords();
+        cleanup.Records[T1] = new CleanupRecord
+        {
+            Items = [new FederatedCleanupItem { Item = "dataset_copy", Action = "deleted", Sha256 = new string('d', 64), At = Now.UtcDateTime }]
+        };
+        client.States[T1] = state;
+
+        await Work(client, new FindingReader(), outputs: outputs, cleanup: cleanup).Execute();
+
+        Assert.True(cleanup.Records[T1].Ended);
+        Assert.Equal(("result", action, sha), cleanup.Records[T1].Items.Where(i => i.Item == "result").Select(i => (i.Item!, i.Action!, i.Sha256!)).Single());
+        Assert.Equal(fileKept, outputs.Files.ContainsKey(T1));
+        Assert.Equal(T1, Assert.Single(client.CleanupCalls).TaskId);
     }
 
     [Fact]

@@ -197,7 +197,8 @@ namespace Submission.Api.Services
                                 ErrorCode = c.ErrorCode
                             })
                             .ToList(),
-                        ResultSha256 = p.Phase == FederatedTaskPhase.Released ? p.ResultSha256 : null
+                        ResultSha256 = p.Phase == FederatedTaskPhase.Released ? p.ResultSha256 : null,
+                        Cleanup = p.CleanupJson is null ? null : JsonConvert.DeserializeObject<List<FederatedCleanupItem>>(p.CleanupJson)
                     })
                     .ToList()
             };

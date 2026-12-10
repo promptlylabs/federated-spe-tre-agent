@@ -64,7 +64,7 @@ If the Agent cannot save the file, or the registration with the Egress app fails
 
 The hospital's list (`GET /v1/tasks`, or `GetPendingTasksForTre`) holds the tasks that are not finished: `canceling` first, then `running`, then `queued`, then `waiting_for_output_approval`, oldest first inside each group. For a `waiting_for_output_approval` task the Agent reads the review record and acts on the decision, if there is one (see "Output approval"). A `running` task was marked by an earlier poll that did not finish. The Agent resumes it, and does not report `running` again. If the result file from the earlier poll is in the TRE bucket, the Agent reuses it. Otherwise it runs the task again from the start, so every step the Agent does before it reports must be safe to do twice. The Agent skips, and logs, a pending task in any state other than `QUEUED` or `RUNNING`. A `RUNNING` task is either `running` or `waiting_for_output_approval`; the Agent reads the phase to tell which.
 
-`GetPendingTasksForTre`, `ReportProgress` and `ReportResult` accept only the TRE Agent's service account (role `dare-tre-admin`); `GET /v1/tasks` and `GET /v1/tasks/{id}` accept it too, for its own parts only. What a hospital node must do is in `docs/node-contract.md`. See "Reporting a result". `Enqueue`, `GetStudy`, `GetStudyVersion`, `Cancel`, `GetTask` and `GetTaskResult` need `dare-control-admin`.
+`GetPendingTasksForTre`, `ReportProgress`, `ReportResult` and `ReportCleanup` accept only the TRE Agent's service account (role `dare-tre-admin`); `GET /v1/tasks` and `GET /v1/tasks/{id}` accept it too, for its own parts only. What a hospital node must do is in `docs/node-contract.md`. See "Reporting a result". `Enqueue`, `GetStudy`, `GetStudyVersion`, `Cancel`, `GetTask` and `GetTaskResult` need `dare-control-admin`.
 
 ```mermaid
 sequenceDiagram
@@ -162,7 +162,7 @@ Every 4xx from these endpoints has the same JSON body. Its keys are the same as 
 | 404 | `study_not_found` | `GetStudy`, `GetStudyVersion`, `GetStudyResult`, `Cancel` or `Halt`: no such study, version or version ID, or one of another submitter. `Enqueue` and `POST /v1/tasks`: a new version of another submitter's study. |
 | 404 | `result_not_found` | `GetTaskResult`: the task is not `released`. |
 | 409 | `task_already_reported` | `ReportResult` or `ReportProgress` for a task that is already final. When the task is `released`, the body also has `result_sha256` and `result_key`. |
-| 409 | `invalid_transition` | `ReportProgress` asks to go back to an earlier phase. |
+| 409 | `invalid_transition` | `ReportProgress` asks to go back to an earlier phase, or `ReportCleanup` is for a task that has not ended. |
 | 409 | `study_version_open` | `Enqueue` for a study whose latest version is still open. The body also has `version_id`, the open version. Cancel it or wait for it to end. |
 | 409 | `task_busy` | `ReportProgress`, `ReportResult` or `Cancel` lost a race with other reports for the same task or version three times in a row; or `Enqueue` lost the version number to other submissions of the same study three times. Nothing was recorded. Send it again. |
 | 409 | `task_canceling` | `ReportResult` or `ReportProgress` for a task the orchestrator is cancelling. Only the cancel confirmation (`ReportProgress` with `canceled`) is accepted. See "Cancelling a study version". |
@@ -196,6 +196,49 @@ A `ReportResult` with state `EXECUTOR_ERROR`, `SYSTEM_ERROR` or `CANCELED` must 
 - The task belongs to another TRE, or does not exist: 404 `task_not_found`.
 
 The Agent sends `running` when it picks a `queued` task up, `waiting_for_output_approval` after it has registered the result with the Egress app, and `canceled` once it has cleaned up a cancelled task.
+
+### Reporting the clean-up
+
+When a hospital's part ends, the Agent deletes what never left the hospital and keeps what did:
+
+| End of the part | Dataset copy (the run's container) | Result file |
+|---|---|---|
+| `released` | deleted | kept, as the hospital's record of what left (next to its review record) |
+| `rejected_at_output_approval` | deleted | deleted (the review record keeps its SHA-256) |
+| `rejected_by_input_checks`, `failed` | deleted, if a run existed | deleted, if one was saved |
+| `canceled` | deleted | deleted |
+
+The final report comes first. A run, or a saved result, is removed only after the report about it is settled, so a lost report never runs the researcher's code again. The dataset copy is removed with the run's container, on success right after the result is saved, often days before the reviewer decides.
+
+Clean-up record. Each deletion, kept result or failed deletion is written to `federated-outputs/<taskId>.cleanup.json` in the TRE bucket, next to the result and its review record. The record survives a restart, and the hospital keeps it after it is reported:
+
+```json
+{ "Items": [ { "item": "dataset_copy", "action": "deleted", "sha256": "<hex>", "at": "…" },
+             { "item": "result", "action": "failed", "sha256": "<hex>", "at": "…", "reason": "the TRE storage did not answer" } ],
+  "Ended": true, "Reported": false }
+```
+
+- `dataset_copy` has the staged dataset's SHA-256, computed when the run started. `result` has the result's SHA-256.
+- `action` is `deleted`, `kept` (only a released result) or `failed`. A failed item has a fixed `reason`: `the TRE storage did not answer` or `the container runtime did not answer`, never an error text.
+- `Ended` is set once the part's final report is settled. `Reported` is set once Submission accepted the record as it is now. Any change clears it.
+
+At each poll, the Agent goes through the records of the parts that have ended. It deletes again a result whose deletion failed, and sends each record that Submission has not accepted. A later success replaces the `failed` item with `deleted`, and the record is sent again. A result that waits for its review, or that was released, has no `failed` item, so it is never deleted. The sweep of finished runs retries a dataset copy whose removal failed, and a later success replaces its `failed` item with `deleted`. A record that has not ended, for a task that is no longer pending, is a final report whose answer was lost: the Agent reads the part's state (`GET /v1/tasks/<taskId>`) and, if it is final, ends the record as above (a `COMPLETE` part's result kept, any other deleted).
+
+`POST /api/FederatedTask/ReportCleanup` takes a JSON body with the record's items:
+
+```json
+{ "task_id": "0b9a3c4e-6f1d-4c1e-9a52-3d7b8e2f1a10",
+  "items": [ { "item": "dataset_copy", "action": "deleted", "sha256": "<hex>", "at": "…" },
+             { "item": "result", "action": "kept", "sha256": "<hex>", "at": "…" } ] }
+```
+
+- 200: recorded. Submission keeps the latest list on the part, with the time it was received, and writes one audit-log entry (`FederatedCleanupReported`) per report.
+- `items` is empty when the part had nothing to clean (it was refused before any run).
+- 400 `invalid_task`: `task_id` is not a GUID, or an item is not readable (an unknown item or action, `kept` for a dataset copy, a SHA-256 that is not 64 lowercase hex characters, no `at`, or a `reason` missing on a failed item or present on another).
+- 404 `task_not_found`: the task belongs to another TRE, or does not exist.
+- 409 `invalid_transition`: the task has not ended.
+
+The orchestrator records what the hospital declares. It can't check a deletion.
 
 ### Reading a study
 
@@ -332,7 +375,9 @@ The permit's end. A version still `ready_for_aggregation` when its data permit e
   "hospitals": [
     { "tre": "hosp-a", "task_id": "…", "result_sha256": "<hex>",
       "phases": [ { "phase": "queued", "at": "…" }, { "phase": "running", "at": "…" },
-                  { "phase": "waiting_for_output_approval", "at": "…" }, { "phase": "released", "at": "…" } ] },
+                  { "phase": "waiting_for_output_approval", "at": "…" }, { "phase": "released", "at": "…" } ],
+      "cleanup": [ { "item": "dataset_copy", "action": "deleted", "sha256": "<hex>", "at": "…" },
+                   { "item": "result", "action": "kept", "sha256": "<hex>", "at": "…" } ] },
     { "tre": "hosp-b", "task_id": "…", "result_sha256": null,
       "phases": [ …, { "phase": "rejected_at_output_approval", "at": "…", "error_code": "rejected_by_reviewer" } ] }
   ],
@@ -344,11 +389,13 @@ The permit's end. A version still `ready_for_aggregation` when its data permit e
 }
 ```
 
+`cleanup` is the latest clean-up list the hospital reported (see "Reporting the clean-up"): `[]` when it had nothing to clean, and absent when it has not reported yet (a report still pending, or an Agent from before this change).
+
 `audit_log` is the version's entries from the audit log below, oldest first. It keeps a retried aggregation visible (which failure it followed, and who retried) after the version's own fields have moved on, and shows who cancelled.
 
 Without a stored result, `result_sha256` is null and `outcome`, `outcome_reason` and `aggregation_error_code` say why. Reviewer names are not included: they stay in each hospital's review record (`federated-outputs/<taskId>.review.json`); the orchestrator records the decision and its time. `submitted_by` is the submitter's `preferred_username`, recorded from versions submitted after this change.
 
-Audit log. Submission also writes an entry to its audit log (`AuditLogs`) in the same save as each change: `FederatedStudySubmitted` (Enqueue and TES submit), `FederatedStudyCanceled` (Cancel and TES cancel), `FederatedStudyHalted` (Halt), `FederatedPooledResultStored` (with the pooled hash) and `FederatedAggregationRetried`. Each has the user from the token (the aggregator's service account for a stored pooled result), the caller's IP, and the version ID, study and version number as JSON in `HistoricFormData`; a stop also holds its `reason`, `stoppedBy` and `stopReason`.
+Audit log. Submission also writes an entry to its audit log (`AuditLogs`) in the same save as each change: `FederatedStudySubmitted` (Enqueue and TES submit), `FederatedStudyCanceled` (Cancel and TES cancel), `FederatedStudyHalted` (Halt), `FederatedPooledResultStored` (with the pooled hash), `FederatedAggregationRetried` and `FederatedCleanupReported` (`cleanup_reported` in `audit_log`, with the hospital, the task and the items; the user is the hospital's service account). Each has the user from the token (the aggregator's service account for a stored pooled result), the caller's IP, and the version ID, study and version number as JSON in `HistoricFormData`; a stop also holds its `reason`, `stoppedBy` and `stopReason`.
 
 ### Reporting a result
 
