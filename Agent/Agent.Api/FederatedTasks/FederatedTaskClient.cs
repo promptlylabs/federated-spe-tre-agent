@@ -169,6 +169,8 @@ namespace Agent.Api.FederatedTasks
                 form.Add(new StringContent(report.ErrorCode), FederatedAggregationPhases.ErrorCodeField);
             if (report.ErrorLine is { } line)
                 form.Add(new StringContent(line.ToString(System.Globalization.CultureInfo.InvariantCulture)), FederatedAggregationPhases.ErrorLineField);
+            if (report.Hospitals != null)
+                form.Add(new StringContent(JsonConvert.SerializeObject(report.Hospitals)), FederatedAggregationPhases.HospitalsField);
             if (pooledFile != null)
             {
                 var file = new ByteArrayContent(pooledFile);

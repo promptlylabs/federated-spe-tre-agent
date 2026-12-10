@@ -33,7 +33,35 @@ public class DoFederatedAggregationWorkTests
         public override DateTimeOffset GetUtcNow() => At;
     }
 
-    private DoFederatedAggregationWork Work() => new(_client, _runner, _scanner, _settings, _clock);
+    private readonly TestCipher _cipher = new();
+
+    private DoFederatedAggregationWork Work() => new(_client, _runner, _scanner, _settings, _clock, _cipher);
+
+    /// <summary>
+    /// "Encrypts" by prefixing a marker and decrypts by removing it; anything without the marker can't be decrypted, as a
+    /// result encrypted to another key can't.
+    /// </summary>
+    private sealed class TestCipher : IResultCipher
+    {
+        private static readonly byte[] Marker = "c4gh:"u8.ToArray();
+        public int Decrypted { get; private set; }
+        public static byte[] Encrypt(byte[] plain) => Marker.Concat(plain).ToArray();
+        public Task<byte[]> EncryptAsync(byte[] plaintext, CancellationToken ct) => Task.FromResult(Encrypt(plaintext));
+        public Task<byte[]?> DecryptAsync(byte[] ciphertext, CancellationToken ct)
+        {
+            Decrypted++;
+            return Task.FromResult(ciphertext.Take(Marker.Length).SequenceEqual(Marker) ? ciphertext.Skip(Marker.Length).ToArray() : null);
+        }
+    }
+
+    /// <summary>A hospital's result document holding this value and ACRO evidence, as the hospital's Agent would release it.</summary>
+    private static byte[] Document(Guid taskId, string tre, JsonElement value, JsonElement? acro) =>
+        FederatedResultDocumentJson.SerializeAnalysis(new FederatedAnalysisResultDocument
+        {
+            TaskId = taskId.ToString(), Tre = tre, StudyId = "study-1", Operation = "run-analysis", Dataset = "cohort_2024",
+            DatasetSha256 = new string('d', 64), CompletedAt = Now,
+            Result = new FederatedAnalysisResult { N = value.TryGetProperty("n", out var n) ? n.GetInt64() : 0, Value = value, Acro = acro }
+        });
 
     private sealed class FakeClient : IFederatedTaskClient
     {
@@ -69,10 +97,26 @@ public class DoFederatedAggregationWorkTests
         var task = FederatedTesProfile.BuildCodeTask("cohort_2024", code, "study-1", sites);
         task.Executors![0].Image = image;
         task.Tags![FederatedTesProfile.CodeSha256Tag] = tagSha ?? Sha(code);
+        // Each hospital's value and evidence released as Submission holds them: encrypted documents with their approved hashes.
+        using var values = JsonDocument.Parse(results);
+        using var acros = JsonDocument.Parse(evidence);
+        var hospitals = sites.Split('|');
         var job = new FederatedAggregationJob
         {
             VersionId = Guid.NewGuid(), StudyId = "study-1", Version = 1, TesTaskJson = JsonConvert.SerializeObject(task),
-            CodeSha256 = codeSha ?? Sha(code), ResultsJson = results, EvidenceJson = evidence
+            CodeSha256 = codeSha ?? Sha(code),
+            Results = values.RootElement.EnumerateArray().Select((value, i) =>
+            {
+                var taskId = Guid.NewGuid();
+                var tre = hospitals[Math.Min(i, hospitals.Length - 1)];
+                var acro = acros.RootElement[i];
+                var plain = Document(taskId, tre, value.Clone(), acro.ValueKind == JsonValueKind.Null ? null : acro.Clone());
+                return new FederatedEncryptedResult
+                {
+                    TaskId = taskId, Tre = tre, Operation = "run-analysis", Dataset = "cohort_2024",
+                    CiphertextBase64 = Convert.ToBase64String(TestCipher.Encrypt(plain)), ResultSha256 = Convert.ToHexStringLower(SHA256.HashData(plain))
+                };
+            }).ToList()
         };
         _client.Jobs.Add(job);
         return job;
@@ -138,7 +182,56 @@ public class DoFederatedAggregationWorkTests
         Assert.Equal(new[] { "run-analysis", "--aggregate", "/code/analysis.py", "/data/results.json", "/outputs/result.json" }, request.Command);
         Assert.Equal(new[] { "code/analysis.py", "data/results.json" }, _runner.StagedBytes.Keys.Order());
         Assert.Equal(Code, Encoding.UTF8.GetString(_runner.StagedBytes["code/analysis.py"]));
-        Assert.Equal(job.ResultsJson, Encoding.UTF8.GetString(_runner.StagedBytes["data/results.json"]));
+        // The values, decrypted here, staged as Submission used to send them.
+        Assert.Equal("[{\"n\":30,\"mean_age\":40.0},{\"n\":10,\"mean_age\":20.0}]", Encoding.UTF8.GetString(_runner.StagedBytes["data/results.json"]));
+        Assert.Equal(2, _cipher.Decrypted);
+    }
+
+    // Nothing is run or pooled from a result the aggregator can't read as its hospital's reviewer approved it.
+    [Theory]
+    [InlineData("another key", "result_unreadable")]
+    [InlineData("hash differs", "result_unreadable")]
+    [InlineData("not a result document", "invalid_result")]
+    public async Task A_result_that_cannot_be_read_fails_the_version(string what, string code)
+    {
+        var job = Job();
+        var second = job.Results[1];
+        switch (what)
+        {
+            case "another key":
+                second.CiphertextBase64 = Convert.ToBase64String("encrypted to someone else"u8.ToArray());
+                break;
+            case "hash differs":
+                second.ResultSha256 = new string('0', 64);
+                break;
+            default:
+                var plain = "{\"schemaVersion\":1}"u8.ToArray();
+                second.CiphertextBase64 = Convert.ToBase64String(TestCipher.Encrypt(plain));
+                second.ResultSha256 = Convert.ToHexStringLower(SHA256.HashData(plain));
+                break;
+        }
+
+        await Work().Execute();
+
+        Assert.Equal((FederatedAggregationPhases.Failed, code), Last());
+        Assert.Empty(_runner.Started);
+    }
+
+    // Submission can't read the results, so every report after decrypting carries each hospital's n and dataset hash:
+    // also a failure, so the SPMS reviewer's per-hospital n shows on a failed version.
+    [Theory]
+    [InlineData("[{\"n\":30,\"mean_age\":40.0},{\"n\":10,\"mean_age\":20.0}]", "running", 30L, 10L)]
+    [InlineData("[{\"n\":3,\"mean_age\":40.0},{\"n\":2,\"mean_age\":20.0}]", "failed", 3L, 2L)]
+    public async Task Every_report_carries_each_hospitals_figures(string results, string phase, long firstN, long secondN)
+    {
+        var job = Job(results: results);
+
+        await Work().Execute();
+
+        var report = _client.Reports.Last().Report;
+        Assert.Equal(phase, report.Phase);
+        Assert.Equal(new[] { (job.Results[0].TaskId, firstN), (job.Results[1].TaskId, secondN) }, report.Hospitals!.Select(h => (h.TaskId, h.N)));
+        Assert.All(report.Hospitals!, h => Assert.Equal(new string('d', 64), h.DatasetSha256));
     }
 
     [Fact]

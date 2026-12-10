@@ -887,6 +887,7 @@ TODO: researcher access scoped by study once study_id → project mapping exists
 | `timeout` | A code run was still going after `MaxRunMinutes`, and the Agent killed it. The message is "the code ran longer than the TRE's limit of N minutes". |
 | `out_of_memory` | A code run ended without `result.json` and Docker says it was killed for memory. The message is "the code ran out of memory". |
 | `run_failed` | A code run ended without `result.json` for any other reason. The message is "the run ended without a result". |
+| `result_unreadable` | Aggregation only (`SYSTEM_ERROR`). A hospital's released result could not be decrypted with the aggregator's key, or its decrypted content does not match the hash its reviewer approved. Nothing is pooled. An admin can retry once the aggregator's key is fixed; if the hospital encrypted to the wrong key, submit a new version. |
 | `dataset_too_large` | Runner code, like `invalid_dataset` above. The message is "the dataset is larger than the runner's 256 MiB limit". |
 | `invalid_schema` | Runner code. The message is "the dataset's schema.json is not valid". |
 | `schema_mismatch` | Runner code. The message is "the dataset does not match its schema.json". |

@@ -70,7 +70,8 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// </summary>
         public static readonly IReadOnlySet<string> RetryableAggregationCodes = new HashSet<string>
         {
-            FederatedTaskErrorCodes.AggregationTimeout, FederatedTaskErrorCodes.RunFailed, FederatedTaskErrorCodes.InternalError
+            FederatedTaskErrorCodes.AggregationTimeout, FederatedTaskErrorCodes.RunFailed, FederatedTaskErrorCodes.InternalError,
+            FederatedTaskErrorCodes.ResultUnreadable
         };
 
         public static string ToWire(this FederatedStudyOutcome outcome) => outcome switch
