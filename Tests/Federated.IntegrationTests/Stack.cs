@@ -116,7 +116,11 @@ public sealed class OtherTreAgent
     }
 
     /// <summary>Moves other-tre's part through running and waiting for review, then reports it COMPLETE with <paramref name="value"/>.</summary>
-    public async Task ReleaseAsync(string taskId, string studyId, JsonObject value, JsonObject? acro = null)
+    /// <summary>
+    /// Releases other-tre's result as its Agent would: encrypted with crypt4gh to the aggregator's public key (the stack
+    /// copies it to dev/federated/.keys), or to <paramref name="publicKey"/>, with the hash of the plaintext.
+    /// </summary>
+    public async Task ReleaseAsync(string taskId, string studyId, JsonObject value, JsonObject? acro = null, string? publicKey = null)
     {
         foreach (var phase in new[] { "running", "waiting_for_output_approval" })
         {
@@ -136,11 +140,13 @@ public sealed class OtherTreAgent
         {
             document["result"]!["acro"] = acro.DeepClone();
         }
+        var plain = Encoding.UTF8.GetBytes(document.ToJsonString());
         using var form = new MultipartFormDataContent
         {
             { new StringContent(taskId), "TaskId" },
             { new StringContent("COMPLETE"), "State" },
-            { new ByteArrayContent(Encoding.UTF8.GetBytes(document.ToJsonString())), "result", "result.json" }
+            { new StringContent(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(plain))), "ResultSha256" },
+            { new ByteArrayContent(await Crypt4gh.EncryptAsync(plain, publicKey ?? Crypt4gh.AggregatorPublicKey)), "result", "result.c4gh" }
         };
         using var report = await SendAsync(HttpMethod.Post, "/api/FederatedTask/ReportResult", form);
         report.EnsureSuccessStatusCode();
@@ -151,6 +157,62 @@ public sealed class OtherTreAgent
         using var request = new HttpRequestMessage(method, new Uri(settings.Submission, path)) { Content = content };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await token.GetAsync());
         return await http.SendAsync(request);
+    }
+}
+
+/// <summary>
+/// The crypt4gh CLI, for the tests that stand in for a hospital. Installed in the test container (see the ANZE-6226 plan);
+/// the stack copies the aggregator's public key to dev/federated/.keys.
+/// </summary>
+public static class Crypt4gh
+{
+    public static string AggregatorPublicKey => RepoFile("dev/federated/.keys/aggregator.pub");
+
+    private static string RepoFile(string relative)
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+        {
+            var path = Path.Combine(dir.FullName, relative);
+            if (File.Exists(path)) return path;
+        }
+
+        throw new FileNotFoundException($"{relative} not found: start the stack (it writes the aggregator's public key there)");
+    }
+
+    public static async Task<byte[]> EncryptAsync(byte[] plain, string publicKey)
+    {
+        var (code, output) = await RunAsync(["encrypt", "--recipient_pk", publicKey], plain);
+        if (code != 0) throw new InvalidOperationException("crypt4gh encrypt failed: is the crypt4gh CLI installed in the test container?");
+        return output;
+    }
+
+    /// <summary>A throwaway key pair, without a passphrase; returns the public key's path.</summary>
+    public static async Task<string> OtherPublicKeyAsync()
+    {
+        var dir = Directory.CreateTempSubdirectory("c4gh-other").FullName;
+        var start = new System.Diagnostics.ProcessStartInfo("crypt4gh-keygen") { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var a in new[] { "-f", "--nocrypt", "--sk", Path.Combine(dir, "other.sec"), "--pk", Path.Combine(dir, "other.pub") }) start.ArgumentList.Add(a);
+        using var p = System.Diagnostics.Process.Start(start)!;
+        await p.WaitForExitAsync();
+        return Path.Combine(dir, "other.pub");
+    }
+
+    private static async Task<(int, byte[])> RunAsync(string[] args, byte[] input)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("crypt4gh")
+        {
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false
+        };
+        foreach (var a in args) start.ArgumentList.Add(a);
+        using var p = System.Diagnostics.Process.Start(start)!;
+        using var output = new MemoryStream();
+        var copy = p.StandardOutput.BaseStream.CopyToAsync(output);
+        var error = p.StandardError.ReadToEndAsync();
+        await p.StandardInput.BaseStream.WriteAsync(input);
+        p.StandardInput.Close();
+        await Task.WhenAll(copy, error);
+        await p.WaitForExitAsync();
+        return (p.ExitCode, output.ToArray());
     }
 }
 

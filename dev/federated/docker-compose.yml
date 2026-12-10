@@ -34,10 +34,12 @@ x-hospital-agent: &hospital-agent
   volumes:
     - /var/run/docker.sock:/var/run/docker.sock
     - signing-public:/signing:ro
+    - aggregator-public:/aggregator:ro
 
 x-hospital-agent-env: &hospital-agent-env
   <<: *kc-dare-control
   TaskSigning__TrustedKeysPath: /signing/trusted-keys.json
+  FederatedTaskSettings__AggregatorPublicKeyPath: /aggregator/aggregator.pub
   ASPNETCORE_ENVIRONMENT: Development
   ASPNETCORE_URLS: http://+:8080
   KeycloakDemoMode: "true"
@@ -328,6 +330,28 @@ services:
       vault:
         condition: service_started
 
+  # The aggregator's crypt4gh key pair, made once and kept: every hospital encrypts its released result to the public key,
+  # and only the aggregator holds the private one. The public key is also copied to ./.keys (git-ignored) for the
+  # integration tests, which release other-tre's result themselves.
+  aggregator-keys:
+    build:
+      context: ../..
+      dockerfile: Agent/Agent.Api/Dockerfile
+    user: root
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if [ ! -f /private/aggregator.sec ]; then
+          printf '%s\n%s\n' "$$C4GH_PASSPHRASE" "$$C4GH_PASSPHRASE" | /opt/crypt4gh/bin/crypt4gh-keygen -f --sk /private/aggregator.sec --pk /public/aggregator.pub
+        fi
+        cp /public/aggregator.pub /host-keys/aggregator.pub
+    environment:
+      C4GH_PASSPHRASE: dev-aggregator-passphrase
+    volumes:
+      - aggregator-key:/private
+      - aggregator-public:/public
+      - ./.keys:/host-keys
+
   # Stands in for DAAMS's permit read API: PERMIT-DEV-ACTIVE, PERMIT-DEV-ENDS-TOMORROW, PERMIT-DEV-NOT-STARTED, PERMIT-DEV-EXPIRED and PERMIT-DEV-REVOKED (fake-daams/permits.json).
   fake-daams:
     image: python:3.12.7-alpine3.20
@@ -350,10 +374,13 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       # Only the public key: the orchestrator's AppRole is in another volume the Agent never sees.
       - signing-public:/signing:ro
+      - aggregator-public:/aggregator:ro
     environment:
       <<: *kc-dare-control
       # The orchestrator's public signing keys this hospital trusts; it refuses any task without a valid signature.
       TaskSigning__TrustedKeysPath: /signing/trusted-keys.json
+      # Released results are encrypted to the aggregator's key: only the aggregator can read them.
+      FederatedTaskSettings__AggregatorPublicKeyPath: /aggregator/aggregator.pub
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:8080
       ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DARE-TRE;User Id=postgres;Password=postgres;Include Error Detail=true
@@ -426,10 +453,14 @@ services:
     user: root
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      # The private key only the aggregator holds; it decrypts the hospitals' results to pool them.
+      - aggregator-key:/aggregator-key:ro
     environment:
       <<: *kc-dare-control
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:8080
+      FederatedTaskSettings__AggregatorPrivateKeyPath: /aggregator-key/aggregator.sec
+      FederatedTaskSettings__AggregatorKeyPassphrase: dev-aggregator-passphrase
       # Its own databases: Hangfire must not share agent-api's jobs.
       ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=DARE-Aggregator;User Id=postgres;Password=postgres;Include Error Detail=true
       ConnectionStrings__CredentialsConnection: Server=postgres;Port=5432;Database=Aggregator_Credentials;User Id=postgres;Password=postgres;Include Error Detail=true
@@ -873,6 +904,8 @@ networks:
           ip_range: 172.31.250.128/25
 
 volumes:
+  aggregator-key:
+  aggregator-public:
   signing-orchestrator:
   rustfs-hospital-a:
   rustfs-hospital-b:

@@ -49,6 +49,8 @@ Keycloak keeps no data: recreating its container (for example after a realm file
 | Fake DAAMS permit API (stands in for DAAMS) | http://localhost:5040/api/permits/PERMIT-DEV-ACTIVE/ | header `X-API-Key: dev-daams-key` |
 | Vault (signs every hospital's task; dev mode) | http://localhost:8200 | root token `dev-root` |
 
+Hospital results are encrypted to the aggregator (crypt4gh). The one-shot `aggregator-keys` makes the aggregator's key pair once (volumes `aggregator-key`, the aggregator's only, and `aggregator-public`, every Agent's; dev passphrase `dev-aggregator-passphrase`) and copies the public key to `dev/federated/.keys/aggregator.pub` (git-ignored) for the integration tests, which release `other-tre`'s result themselves and so need the `crypt4gh` CLI in their container (`pip install --require-hashes -r Agent/Agent.Api/Crypt4gh/requirements.txt`).
+
 Keycloak users (the `Dare-Control` realm also keeps login and admin events, as `docs/orchestrator-access.md` asks of a deployment):
 
 | Realm | User | Password | Role or group |

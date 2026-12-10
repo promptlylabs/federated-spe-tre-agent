@@ -45,9 +45,10 @@ These give more than any application role. Hold each only for the operators who 
 |---|---|---|
 | The host or cluster running Submission and the aggregator | Everything below; read or change any data; run code as the aggregator | Host or cluster access logs (logins, `exec`, configuration changes) |
 | Postgres (`DARE-Control` database) | Change any row: phases, stored hashes, the audit trail itself | Postgres connection and statement logs for anyone but Submission's own account |
-| The result bucket (`federated-results`) | Read every hospital's and pooled result; replace a file (the next read then fails its hash check) | The bucket's access log |
+| The result bucket (`federated-results`) | Read every pooled result (each hospital's is encrypted to the aggregator's key); replace a file (the next read then fails its hash check) | The bucket's access log |
 | The Keycloak admin console | Grant any role, create clients and secrets, so any access above | Keycloak admin events (on in the dev realm: `adminEventsEnabled`, `adminEventsDetailsEnabled`) |
 | Vault (the task-signing key) | Sign a task that every hospital's Agent accepts | Vault's audit device |
+| The aggregator's private key and passphrase | Decrypt every hospital's result | Hold it with the aggregator only, as a secret; the host or cluster access logs |
 
 Known limits, until results are signed by the hospitals (planned):
 

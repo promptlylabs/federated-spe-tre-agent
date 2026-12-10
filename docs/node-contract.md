@@ -86,7 +86,7 @@ Error codes and messages come from the fixed list in `docs/federated-tasks.md` (
 ### Review and release
 
 9. A person at the hospital must approve every result before it leaves the node. The reviewer must see the researcher's code (including `aggregate()`, which combines the result with the other hospitals' results) and the exact result. The reviewer should also see the researcher and the data permit (`fed.requested_by`, `fed.permit_id`) when the task carries them. When `fed.hospitals` is 1, the reviewer must be told that the result is released on its own, without other hospitals' results (after the small-number checks at the orchestrator and the DAAMS review).
-10. The node must release only the exact bytes the reviewer approved, and must report a rejection, with the reviewer's reason, as `CANCELED` at `output_approval`.
+10. The node must release only the exact bytes the reviewer approved, encrypted with crypt4gh (GA4GH) to the aggregator's public key, with the SHA-256 of the approved bytes (`ResultSha256`); it must never release a result unencrypted. It must report a rejection, with the reviewer's reason, as `CANCELED` at `output_approval`. The aggregator's public key is configured by the hospital, like the orchestrator's signing key.
 11. Nothing is withheld automatically at the node: small numbers are checked after pooling, at the orchestrator (`docs/proposals/small-numbers-at-aggregation.md`). The reviewer is the node's protection against patient-level data in a result.
 
 ### Cancellation and clean-up
@@ -124,4 +124,3 @@ The Agent runs the code itself (Docker) or through the SPE operator. It cannot y
 ## 8. Planned changes to this contract
 
 - The node proves its identity with a key pair, and signs its result.
-- The node encrypts its result with crypt4GH to the aggregator's key, so only the aggregator can read it.
