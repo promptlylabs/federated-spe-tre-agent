@@ -200,16 +200,18 @@ public class FederatedTaskSettingsTests
     }
 
     [Theory]
-    [InlineData(null, null, null)]
-    [InlineData("Hospital", null, null)]
-    [InlineData("Aggregator", "federated.local/spms-datalake/federated-runner:2.0.0", null)]
-    [InlineData("Aggregator", null, "FederatedTaskSettings:ApprovedImages must list the image aggregate() runs in when Role is Aggregator")]
-    [InlineData("aggregator", "federated.local/spms-datalake/federated-runner:2.0.0", "FederatedTaskSettings:Role must be Hospital or Aggregator")]
-    public void Role_problems(string? role, string? image, string? problem)
+    [InlineData(null, null, "egress-app", null)]
+    [InlineData("Hospital", null, "egress-app", null)]
+    [InlineData("Hospital", null, null, "FederatedTaskSettings:EgressAccount must name the Egress app's account in this TRE's realm when Role is Hospital")]
+    [InlineData("Aggregator", "federated.local/spms-datalake/federated-runner:2.0.0", null, null)]
+    [InlineData("Aggregator", null, null, "FederatedTaskSettings:ApprovedImages must list the image aggregate() runs in when Role is Aggregator")]
+    [InlineData("aggregator", "federated.local/spms-datalake/federated-runner:2.0.0", null, "FederatedTaskSettings:Role must be Hospital or Aggregator")]
+    public void Role_problems(string? role, string? image, string? egressAccount, string? problem)
     {
         var values = new Dictionary<string, string?>();
         if (role != null) values["FederatedTaskSettings:Role"] = role;
         if (image != null) values["FederatedTaskSettings:ApprovedImages:0"] = image;
+        if (egressAccount != null) values["FederatedTaskSettings:EgressAccount"] = egressAccount;
 
         Assert.Equal(problem, Bind(values).RoleProblem());
     }

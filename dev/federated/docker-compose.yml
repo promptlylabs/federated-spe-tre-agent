@@ -57,6 +57,7 @@ x-hospital-agent-env: &hospital-agent-env
   MinioTRESettings__SecretKey: rustfsadmin123
   FederatedTaskSettings__ApprovedImages: "federated.local/spms-datalake/federated-runner:${RUNNER_VERSION}"
   FederatedTaskSettings__MaxRunMinutes: "5"
+  FederatedTaskSettings__EgressAccount: egress-app
   JobSettings__federatedTaskSchedule: "1"
   JobSettings__syncSchedule: "0"
   JobSettings__scanSchedule: "0"
@@ -449,6 +450,8 @@ services:
       FederatedTaskSettings__ApprovedImages: "federated.local/spms-datalake/federated-runner:${RUNNER_VERSION}"
       # Short, so the timeout path can be tried by hand in a few minutes.
       FederatedTaskSettings__MaxRunMinutes: "5"
+      # Only the Egress app's account (user egress-app of realm tre-test) may record review decisions.
+      FederatedTaskSettings__EgressAccount: egress-app
       JobSettings__federatedTaskSchedule: "1"
       # The Agent's other jobs need services this stack doesn't run; switch them off to keep logs readable.
       JobSettings__syncSchedule: "0"

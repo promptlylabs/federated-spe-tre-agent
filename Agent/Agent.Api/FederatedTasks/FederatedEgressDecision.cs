@@ -12,16 +12,22 @@ namespace Agent.Api.FederatedTasks
     {
         public const string EgressAdminRole = "data-egress-admin";
 
-        /// <summary>Null when the review is not federated (the native path then runs); otherwise an HTTP status.</summary>
+        /// <summary>
+        /// Null when the review is not federated (the native path then runs); otherwise an HTTP status. Only
+        /// <paramref name="egressAccount"/> (FederatedTaskSettings:EgressAccount, the Egress app's account in this TRE's
+        /// realm) may decide: the reviewer's name comes from the Egress app, so any other account with the role could
+        /// otherwise approve a result in any reviewer's name. With no account configured, no decision is accepted.
+        /// </summary>
         public static async Task<int?> TryHandleAsync(
-            EgressReview review, ClaimsPrincipal user, IOutputApproval approval, Action<string> actOnDecision,
+            EgressReview review, ClaimsPrincipal user, string? egressAccount, IOutputApproval approval, Action<string> actOnDecision,
             CancellationToken ct)
         {
             if (!Guid.TryParse(review.SubId, out var guid))
                 return null;
 
-            // The role comes first, so a caller who may not decide cannot learn whether a task has a review.
-            if (!user.IsInRole(EgressAdminRole))
+            // The caller comes first, so a caller who may not decide cannot learn whether a task has a review.
+            if (!user.IsInRole(EgressAdminRole) || string.IsNullOrEmpty(egressAccount)
+                || user.FindFirst("preferred_username")?.Value != egressAccount)
                 return 403;
 
             // Records are keyed by the canonical form, as the poll does.

@@ -61,8 +61,28 @@ public class FederatedEgressDecisionTests
         return a;
     }
 
-    private static ClaimsPrincipal User(params string[] roles) =>
-        new(new ClaimsIdentity(roles.Select(r => new Claim(ClaimTypes.Role, r)), "test"));
+    // The Egress app's account in the TRE realm (FederatedTaskSettings:EgressAccount).
+    private const string Account = "egress-app";
+
+    private static ClaimsPrincipal User(params string[] roles) => UserNamed(Account, roles);
+
+    private static ClaimsPrincipal UserNamed(string username, params string[] roles) =>
+        new(new ClaimsIdentity(roles.Select(r => new Claim(ClaimTypes.Role, r)).Append(new Claim("preferred_username", username)), "test"));
+
+    // Only the Egress app's own account records a decision: another account given the role by mistake could otherwise
+    // approve a result in any reviewer's name. With no account configured, no decision is accepted.
+    [Theory]
+    [InlineData("another-account", "egress-app")]
+    [InlineData("egress-app", null)]
+    [InlineData("egress-app", "")]
+    public async Task Decision_from_an_account_other_than_the_egress_app_is_forbidden(string caller, string? configured)
+    {
+        var approval = Registered();
+        var status = await FederatedEgressDecision.TryHandleAsync(Review(), UserNamed(caller, "data-egress-admin"), configured, approval, a => Acted.Add(a), default);
+        Assert.Equal(403, status);
+        Assert.Empty(approval.Decisions);
+        Assert.Empty(Acted);
+    }
 
     private static EgressReview Review(string subId = T1, bool approved = true, string? reason = null, string sha = Sha) => new()
     {
@@ -77,7 +97,7 @@ public class FederatedEgressDecisionTests
     [Fact]
     public async Task Native_review_is_not_handled()
     {
-        var status = await FederatedEgressDecision.TryHandleAsync(Review("42"), User("data-egress-admin"), Registered(), a => Acted.Add(a), default);
+        var status = await FederatedEgressDecision.TryHandleAsync(Review("42"), User("data-egress-admin"), Account, Registered(), a => Acted.Add(a), default);
         Assert.Null(status);
     }
 
@@ -85,7 +105,7 @@ public class FederatedEgressDecisionTests
     public async Task Federated_review_from_tre_admin_is_forbidden()
     {
         var approval = Registered();
-        var status = await FederatedEgressDecision.TryHandleAsync(Review(), User("tre-admin"), approval, a => Acted.Add(a), default);
+        var status = await FederatedEgressDecision.TryHandleAsync(Review(), User("tre-admin"), Account, approval, a => Acted.Add(a), default);
         Assert.Equal(403, status);
         Assert.Empty(approval.Decisions);
         Assert.Empty(Acted);
@@ -95,7 +115,7 @@ public class FederatedEgressDecisionTests
     public async Task Federated_approval_from_egress_admin_is_recorded()
     {
         var approval = Registered();
-        var status = await FederatedEgressDecision.TryHandleAsync(Review(), User("data-egress-admin"), approval, a => Acted.Add(a), default);
+        var status = await FederatedEgressDecision.TryHandleAsync(Review(), User("data-egress-admin"), Account, approval, a => Acted.Add(a), default);
         Assert.Equal(200, status);
         Assert.True(approval.Decisions[T1].Approved);
         Assert.Equal(new[] { T1 }, Acted);
@@ -105,14 +125,14 @@ public class FederatedEgressDecisionTests
     [Fact]
     public async Task Federated_rejection_without_reason_is_400()
     {
-        var status = await FederatedEgressDecision.TryHandleAsync(Review(approved: false), User("data-egress-admin"), Registered(), a => Acted.Add(a), default);
+        var status = await FederatedEgressDecision.TryHandleAsync(Review(approved: false), User("data-egress-admin"), Account, Registered(), a => Acted.Add(a), default);
         Assert.Equal(400, status);
     }
 
     [Fact]
     public async Task Federated_review_with_other_sha_is_409()
     {
-        var status = await FederatedEgressDecision.TryHandleAsync(Review(sha: OtherSha), User("data-egress-admin"), Registered(), a => Acted.Add(a), default);
+        var status = await FederatedEgressDecision.TryHandleAsync(Review(sha: OtherSha), User("data-egress-admin"), Account, Registered(), a => Acted.Add(a), default);
         Assert.Equal(409, status);
         Assert.Empty(Acted);
     }
@@ -122,8 +142,8 @@ public class FederatedEgressDecisionTests
     {
         var approval = Registered();
         var unknown = await FederatedEgressDecision.TryHandleAsync(
-            Review("22222222-2222-2222-2222-222222222222"), User("tre-admin"), approval, a => Acted.Add(a), default);
-        var known = await FederatedEgressDecision.TryHandleAsync(Review(), User("tre-admin"), approval, a => Acted.Add(a), default);
+            Review("22222222-2222-2222-2222-222222222222"), User("tre-admin"), Account, approval, a => Acted.Add(a), default);
+        var known = await FederatedEgressDecision.TryHandleAsync(Review(), User("tre-admin"), Account, approval, a => Acted.Add(a), default);
         Assert.Equal(403, unknown);
         Assert.Equal(403, known);
         Assert.Equal(0, approval.GetCalls);
@@ -133,7 +153,7 @@ public class FederatedEgressDecisionTests
     public async Task Unknown_guid_is_404_not_native()
     {
         var status = await FederatedEgressDecision.TryHandleAsync(
-            Review("22222222-2222-2222-2222-222222222222"), User("data-egress-admin"), Registered(), a => Acted.Add(a), default);
+            Review("22222222-2222-2222-2222-222222222222"), User("data-egress-admin"), Account, Registered(), a => Acted.Add(a), default);
         Assert.Equal(404, status);
     }
 
@@ -141,8 +161,8 @@ public class FederatedEgressDecisionTests
     public async Task Repeated_decision_is_200()
     {
         var approval = Registered();
-        await FederatedEgressDecision.TryHandleAsync(Review(), User("data-egress-admin"), approval, a => Acted.Add(a), default);
-        var status = await FederatedEgressDecision.TryHandleAsync(Review(), User("data-egress-admin"), approval, a => Acted.Add(a), default);
+        await FederatedEgressDecision.TryHandleAsync(Review(), User("data-egress-admin"), Account, approval, a => Acted.Add(a), default);
+        var status = await FederatedEgressDecision.TryHandleAsync(Review(), User("data-egress-admin"), Account, approval, a => Acted.Add(a), default);
         Assert.Equal(200, status);
         Assert.Equal(new[] { T1, T1 }, Acted);
     }
@@ -151,7 +171,7 @@ public class FederatedEgressDecisionTests
     public async Task Uppercase_guid_is_normalised_before_lookup()
     {
         var status = await FederatedEgressDecision.TryHandleAsync(
-            Review(T1.ToUpperInvariant()), User("data-egress-admin"), Registered(), a => Acted.Add(a), default);
+            Review(T1.ToUpperInvariant()), User("data-egress-admin"), Account, Registered(), a => Acted.Add(a), default);
         Assert.Equal(200, status);
         Assert.Equal(new[] { T1 }, Acted);
     }
@@ -173,7 +193,7 @@ public class FederatedEgressDecisionTests
         }
         var approval = Registered();
 
-        var status = await FederatedEgressDecision.TryHandleAsync(review, User("data-egress-admin"), approval, a => Acted.Add(a), default);
+        var status = await FederatedEgressDecision.TryHandleAsync(review, User("data-egress-admin"), Account, approval, a => Acted.Add(a), default);
 
         Assert.Equal(400, status);
         Assert.Empty(approval.Decisions);
@@ -187,7 +207,7 @@ public class FederatedEgressDecisionTests
         review.DecidedAt = local;
         var approval = Registered();
 
-        await FederatedEgressDecision.TryHandleAsync(review, User("data-egress-admin"), approval, a => Acted.Add(a), default);
+        await FederatedEgressDecision.TryHandleAsync(review, User("data-egress-admin"), Account, approval, a => Acted.Add(a), default);
 
         var decidedAt = approval.Decisions[T1].DecidedAt;
         Assert.Equal(TimeSpan.Zero, decidedAt.Offset);
@@ -201,7 +221,7 @@ public class FederatedEgressDecisionTests
         review.DecidedAt = new DateTime(2026, 11, 11, 10, 0, 0, DateTimeKind.Unspecified);
         var approval = Registered();
 
-        await FederatedEgressDecision.TryHandleAsync(review, User("data-egress-admin"), approval, a => Acted.Add(a), default);
+        await FederatedEgressDecision.TryHandleAsync(review, User("data-egress-admin"), Account, approval, a => Acted.Add(a), default);
 
         Assert.Equal(new DateTimeOffset(2026, 11, 11, 10, 0, 0, TimeSpan.Zero), approval.Decisions[T1].DecidedAt);
     }
@@ -212,7 +232,7 @@ public class FederatedEgressDecisionTests
         var approval = Registered();
         approval.WithdrawnTask = true;
 
-        var status = await FederatedEgressDecision.TryHandleAsync(Review(), User("data-egress-admin"), approval, a => Acted.Add(a), default);
+        var status = await FederatedEgressDecision.TryHandleAsync(Review(), User("data-egress-admin"), Account, approval, a => Acted.Add(a), default);
 
         Assert.Equal(409, status);
         Assert.Empty(Acted);
