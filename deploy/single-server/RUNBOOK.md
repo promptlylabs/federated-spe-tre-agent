@@ -7,7 +7,7 @@ RustFS, a Postgres, and an Egress API and page. Caddy is the only container with
 From the internet, only two hostnames answer:
 
 - `orchestrator.…` answers the routes DAAMS uses: `/v1/tasks`, `/v1/service-info`, `GetStudyResult` and `Halt`.
-- `auth.…` answers Dare-Control's token, keys and discovery.
+- `auth.…` answers the Orchestrator realm's token, keys and discovery.
 
 Everything else (Keycloak's admin console, the hospital realms, the review pages, Submission's admin routes) is on the
 tailnet only, at `https://<tailnet-host>:<port>`:
@@ -51,6 +51,9 @@ In the commands below, `fed.sh` is `/opt/federated/src/federated-spe-tre-agent/d
 7. Initialise Vault (see "First start and Vault").
 8. Do the checks in "Check the deployment".
 
+`install.sh` also makes the keys (see "Node keys"): each node's login key, and the aggregator's crypt4gh key pair.
+Nothing about them is printed but each node's key name and fingerprint.
+
 ## Copy the code to the server
 
 The server has no access to GitHub. The code is copied to it from a checkout on your machine, with `.git`, so that
@@ -79,6 +82,27 @@ The server has no access to GitHub. The code is copied to it from a checkout on 
    again. `init-vault.sh` itself runs only once.
 4. Make sure that `fed.sh logs agent-hospital-a` shows the trusted key `task-signing:1`.
 
+## Node keys
+
+Each hospital's Agent and the aggregator log in to Keycloak with their own key, never a client secret, and each Agent
+signs its releases with the same key. Two one-shot services make the keys at every `install.sh`, and change nothing once
+they exist:
+
+- `node-keys` makes a P-256 key per node, in the node's own volume (`node-key-<hospital>`, `node-key-aggregator`), and
+  registers each public key in Submission's key registry as the operator `orchestrator-admin`. Its log shows each
+  node's key name (`<owner>:1`) and fingerprint. Keycloak reads the registry as each node's JWKS.
+- `aggregator-keys` makes the aggregator's crypt4gh key pair. The private key (`aggregator-key`) is mounted only into
+  the aggregator and protected by `AGGREGATOR_C4GH_PASSPHRASE`. Each hospital's Agent reads the public key
+  (`aggregator-public`) and encrypts every result to it before release.
+
+The Agents and the aggregator start only after both have finished. If `node-keys` fails with "the registry's keys don't
+match the key in its volume", a node's volume and the registry disagree (for example, a volume was deleted but not the
+database). Start from empty volumes (see "Upgrade from a deployment with the DARE names"), or remove the node's old key
+in the registry and register the new one (`docs/federated-tasks.md`, "Node keys").
+
+Never delete `aggregator-key` on its own: results released to the old key can't be read, and their studies fail with
+`result_unreadable`.
+
 ## Restart after a reboot
 
 Vault starts sealed after every reboot or restart.
@@ -92,33 +116,58 @@ Vault starts sealed after every reboot or restart.
 1. Copy the code to the server at the new commit (see "Copy the code to the server").
 2. On the server, run `install.sh`. It builds what changed and keeps volumes, secrets and Vault as they are.
 
+## Upgrade from a deployment with the DARE names
+
+A deployment installed before ANZE-6296 has the realm `Dare-Control`, the `dare-*` roles, client secrets instead of
+node keys, and the databases `DARE-*`. Keycloak imports a realm only when it doesn't exist, so an update keeps those and
+every call then gets 403. The trial server holds no data to keep, so start it again from empty volumes. Vault, its
+signing set-up and Caddy's certificates stay.
+
+1. Copy the code to the server at the new commit (see "Copy the code to the server").
+2. Stop the deployment and remove the data volumes. Keep `federated_vault-data`, `federated_signing-orchestrator` and
+   `federated_signing-public`:
+
+   ```sh
+   fed.sh down
+   docker volume ls -q | grep '^federated_\(pg\|rustfs\)-' | xargs docker volume rm
+   ```
+
+3. Run `install.sh`. It adds the new secrets (`ORCHESTRATOR_API_SECRET`, `ORCHESTRATOR_ADMIN_PASSWORD`,
+   `KEYCLOAK_REALM_ADMIN_PASSWORD`, `AGGREGATOR_C4GH_PASSPHRASE` and `TRE_API_<HOSPITAL>_SECRET`) and prints them once:
+   store them in 1Password. The old `DARE_*`, `TRE_<HOSPITAL>_SECRET` and `FEDERATED_AGGREGATOR_SECRET` lines are no
+   longer used; you can delete them from `secrets.env`. `DAAMS_CLIENT_SECRET` stays.
+4. Run `unseal.sh` (Vault restarted sealed).
+5. Do the checks in "Check the deployment".
+6. Tell DAAMS that the token URL is now `https://auth.spe-lab.promptlyhealth.ai/realms/Orchestrator/protocol/openid-connect/token`.
+   The client (`daams`) and its secret stay the same.
+
 ## Add a hospital
 
 1. Add a line to `deploy/single-server/hospitals.txt`: `<name> <dataset_id> <seed_folder>`.
 2. Run `install.sh`. It adds the new hospital's secrets and prints them once: store them in 1Password.
 
 Keycloak imports a realm only when the realm does not exist. So the new hospital's realms are added, and the existing
-realms do not change. But Dare-Control already exists, so the new hospital's client `tre-<name>` is not imported:
+realms do not change. But Orchestrator already exists, so the new hospital's client `tre-<name>` is not imported:
 
 3. In Keycloak's admin console (tailnet, port 8440), import the client `tre-<name>` from
-   `/opt/federated/run/realms/Dare-Control-realm.json` into realm Dare-Control (Clients > Import client). Then give its
-   service account the realm role `dare-tre-admin`.
-4. Run `fed.sh restart submission-api agent-<name>`.
+   `/opt/federated/run/realms/Orchestrator-realm.json` into realm Orchestrator (Clients > Import client). It logs in
+   with the hospital's key (its JWKS URL is in the file). Then give its service account the realm role `tre-admin`.
+4. Run `fed.sh up -d node-keys`, to register the new hospital's key, then `fed.sh restart agent-<name>`.
 
 ## Give someone the audit role
 
-The role `dare-control-auditor` reads every study's audit trail and views, never a result file, and changes nothing
-(`docs/orchestrator-access.md`). It needs a Submission with ANZE-6227: update to a commit that has it first.
+The role `orchestrator-auditor` reads every study's audit trail and views, never a result file, and changes nothing
+(`docs/orchestrator-access.md`).
 
 A new deployment gets the role, and Keycloak's login and admin events, from the dev realm. A deployment whose
-Dare-Control realm already exists does not, because Keycloak imports a realm only once. Add them once, by hand:
+Orchestrator realm existed before them does not, because Keycloak imports a realm only once. Add them once, by hand:
 
-1. In Keycloak's admin console (tailnet, port 8440), realm Dare-Control: Realm roles > Create role, name
-   `dare-control-auditor`.
+1. In Keycloak's admin console (tailnet, port 8440), realm Orchestrator: Realm roles > Create role, name
+   `orchestrator-auditor`.
 2. Realm settings > Events: under User events settings, turn on Save events; under Admin events settings, turn on Save
    events and Include representation. Set the expiration to at least `AuditRetentionDays` (one year).
 3. For each auditor: Users > Add user (a named person, never shared), set a password, then Role mapping > Assign role
-   `dare-control-auditor`. Give them no other role.
+   `orchestrator-auditor`. Give them no other role.
 
 To remove someone's access, delete the user or remove the role (the change shows in the admin events).
 
@@ -155,12 +204,17 @@ the same way. After that, use Tailscale SSH.
 1. From a machine outside the tailnet, run `deploy/single-server/check-public.sh 46.224.121.88 <tailnet-host>`. Set
    `ALLOW_SSH=1` while the port-22 rule exists. Every line must say `ok`.
 2. From a machine on the tailnet, open `https://<tailnet-host>:8441`. Log in as `reviewer-hospital-a`.
-3. To run the demo, make an admin user for it:
-   1. In the admin console (port 8440, realm Dare-Control), add a user.
-   2. Give it a password and the realm role `dare-control-admin`.
-4. Copy `deploy/single-server/demo.env.example` outside the repo and fill it in. It needs a permit from DAAMS's lab.
-5. Run `FEDERATED_ENV=<file> dev/federated/demo.sh --unattended`. The main path must pool hospitals A and B to n 229,
-   mean age 64.5. R1 must be refused at every hospital.
+3. Run `fed.sh ps -a`. `node-keys`, `aggregator-keys`, `seed-tres` and the seeds must have exited 0. `fed.sh logs
+   node-keys` must list each hospital and the aggregator with `<owner>:1`. Every Agent's log must show the trusted key
+   `task-signing:1` and its polls; none may log "no key to sign" or a missing aggregator key.
+4. Until DAAMS gives its API key and a permit of its lab, every study is refused with 503 `permit_unavailable`: the
+   orchestrator can't check the permit, and runs nothing without it. That is the expected answer until then. Check it
+   with DAAMS's client from outside the tailnet: get a token as `daams`, then `POST https://<orchestrator>/v1/tasks`
+   with any study must give `permit_unavailable`, not 401 or 403.
+5. With a permit: copy `deploy/single-server/demo.env.example` outside the repo and fill it in (the operator is
+   `orchestrator-admin`, with `ORCHESTRATOR_ADMIN_PASSWORD`). Run `FEDERATED_ENV=<file> dev/federated/demo.sh
+   --unattended`. The main path must pool hospitals A and B (2,399 people, admitted 2.9 times as often at HbA1c 9% or
+   more, amputations withheld) and record hospital C's rejection. R1 must be refused at every hospital.
 6. Do the reboot check. Submit a study, reboot, run `unseal.sh`, and submit a second study. Both must release, and the
    Agents' logs must show the same `task-signing` version for both.
 
@@ -169,7 +223,7 @@ the same way. After that, use Tailscale SSH.
 Send these privately (1Password share, not email or chat):
 
 - The orchestrator: `https://orchestrator.spe-lab.promptlyhealth.ai`. The TES API is `/v1/tasks`.
-- The token endpoint: `https://auth.spe-lab.promptlyhealth.ai/realms/Dare-Control/protocol/openid-connect/token`
+- The token endpoint: `https://auth.spe-lab.promptlyhealth.ai/realms/Orchestrator/protocol/openid-connect/token`
   (client credentials).
 - The client: `daams`, and its secret `DAAMS_CLIENT_SECRET`.
 - The hospital names and dataset ids from `hospitals.txt`.

@@ -15,8 +15,8 @@ from fixtures import HOSPITALS, SITE  # noqa: E402
 
 TS = SITE["TAILNET_HOST"]
 DAAMS_ROUTES = ["/v1/tasks", "/v1/tasks/*", "/v1/service-info", "/api/FederatedTask/GetStudyResult", "/api/FederatedTask/Halt"]
-TOKEN_ROUTES = ["/realms/Dare-Control/protocol/openid-connect/token", "/realms/Dare-Control/protocol/openid-connect/certs",
-                "/realms/Dare-Control/.well-known/openid-configuration"]
+TOKEN_ROUTES = ["/realms/Orchestrator/protocol/openid-connect/token", "/realms/Orchestrator/protocol/openid-connect/certs",
+                "/realms/Orchestrator/.well-known/openid-configuration"]
 
 
 def blocks(caddyfile):
@@ -37,7 +37,7 @@ class CaddyTests(unittest.TestCase):
     def test_public_orchestrator_site_allows_only_daams_routes(self):
         self.assert_allow_list(self.blocks[SITE["PUBLIC_ORCHESTRATOR_HOST"]], DAAMS_ROUTES, "submission-api:8080")
 
-    def test_public_auth_site_allows_only_dare_control_token_routes(self):
+    def test_public_auth_site_allows_only_the_orchestrator_token_routes(self):
         self.assert_allow_list(self.blocks[SITE["PUBLIC_AUTH_HOST"]], TOKEN_ROUTES, "keycloak:8080")
 
     def test_tailnet_sites_listen_only_on_tailnet_ports(self):
@@ -60,7 +60,7 @@ class CaddyTests(unittest.TestCase):
 
         for value in secrets:
             self.assertNotIn(value, run.stdout + run.stderr)
-        for name in ("compose.json", "Caddyfile", "vault/vault.hcl", "realms/Dare-Control-realm.json"):
+        for name in ("compose.json", "Caddyfile", "vault/vault.hcl", "realms/Orchestrator-realm.json"):
             self.assertTrue((work / "run" / name).exists(), name)
         self.assertEqual(0o600, os.stat(work / "run" / "realms" / "hospital-a-egress-realm.json").st_mode & 0o777)
 

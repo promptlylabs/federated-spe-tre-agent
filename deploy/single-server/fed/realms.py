@@ -1,21 +1,25 @@
 """Renders the deployment's Keycloak realms from the dev realms (dev/federated/keycloak), so roles, mappers and audiences
 stay as the dev stack tests them. Only the deployed clients and users are kept; every secret comes from secrets.env.
 
-Dare-Control: Dare-Control-API, federated-aggregator, daams, and tre-<name> per hospital (DAAMS and the Agents log in here).
+Orchestrator: Orchestrator-API, federated-aggregator, daams, and tre-<name> per hospital (DAAMS and the nodes log in here).
+  The nodes (each hospital's Agent and the aggregator) log in with their own key (private_key_jwt): their clients have no
+  secret, and Keycloak reads each node's public keys from Submission's key registry (jwks.url). Users: the operator
+  orchestrator-admin (node-key registration, the demo) and keycloak-admin, the account Submission uses to clear Keycloak's
+  key cache when a node key is removed (realm-management manage-realm).
 <name>-egress: from Data-Egress, the hospital's reviewer reviewer-<name> and the Agent's client tre-agent.
-<name>-tre: from tre-test, the Egress app's login egress-app back to the Agent (client Dare-TRE-API).
+<name>-tre: from tre-test, the Egress app's login egress-app back to the Agent (client TRE-API).
 Keycloak's own URL (KC_HOSTNAME) is the tailnet one: the admin console and the hospital realms, where reviewers log in.
-Dare-Control's frontend URL is the public auth hostname, so the tokens DAAMS and the Agents get carry that issuer.
+Orchestrator's frontend URL is the public auth hostname, so the tokens DAAMS and the nodes get carry that issuer.
 """
 import copy
 import json
 from pathlib import Path
 
-from .compose import KEYCLOAK_PORT, egress_ui_port
+from .compose import KEYCLOAK_PORT, JWKS_BASE_URL, egress_ui_port
 from .hospitals import env_key
 
 BUILT_IN = {"account", "account-console", "admin-cli", "broker", "realm-management", "security-admin-console"}
-DEV_HOSPITAL = "hospital-a"  # the dev realm's hospital the per-hospital Dare-Control client is copied from
+DEV_HOSPITAL = "hospital-a"  # the dev realm's hospital the per-hospital Orchestrator client is copied from
 
 
 def _load(dev_dir, name):
@@ -47,29 +51,42 @@ def _rename(realm, name, frontend_url=None):
         realm.setdefault("attributes", {})["frontendUrl"] = frontend_url
 
 
-def _dare_control(hospitals, site, secrets, dev_dir):
-    realm = _load(dev_dir, "Dare-Control")
+def _key_login(client, owner):
+    """A node's client: private_key_jwt against the owner's keys in Submission's registry, and no secret."""
+    client.pop("secret", None)
+    client["clientAuthenticatorType"] = "client-jwt"
+    attributes = client.setdefault("attributes", {})
+    attributes["use.jwks.url"] = "true"
+    attributes["jwks.url"] = f"{JWKS_BASE_URL}/api/FederatedKeys/{owner}/jwks"
+
+
+def _orchestrator(hospitals, site, secrets, dev_dir):
+    realm = _load(dev_dir, "Orchestrator")
     template_client = copy.deepcopy(_client(realm, f"tre-{DEV_HOSPITAL}"))
     template_user = copy.deepcopy(_user(realm, f"service-account-tre-{DEV_HOSPITAL}"))
-    _keep(realm, {"Dare-Control-API", "federated-aggregator", "daams"},
-          {"service-account-federated-aggregator", "service-account-daams"})
-    _client(realm, "Dare-Control-API")["secret"] = secrets["DARE_CONTROL_API_SECRET"]
-    _client(realm, "federated-aggregator")["secret"] = secrets["FEDERATED_AGGREGATOR_SECRET"]
+    _keep(realm, {"Orchestrator-API", "federated-aggregator", "daams"},
+          {"service-account-federated-aggregator", "service-account-daams", "orchestrator-admin", "keycloak-admin"})
+    _client(realm, "Orchestrator-API")["secret"] = secrets["ORCHESTRATOR_API_SECRET"]
     _client(realm, "daams")["secret"] = secrets["DAAMS_CLIENT_SECRET"]
+    _key_login(_client(realm, "federated-aggregator"), "aggregator")
+    _password(_user(realm, "orchestrator-admin"), secrets["ORCHESTRATOR_ADMIN_PASSWORD"])
+    _password(_user(realm, "keycloak-admin"), secrets["KEYCLOAK_REALM_ADMIN_PASSWORD"])
+    for u in ("orchestrator-admin", "keycloak-admin"):
+        _user(realm, u)["email"] = f"{u}@{site['TAILNET_HOST']}"
     for h in hospitals:
         client = copy.deepcopy(template_client)
         client.pop("id", None)
         client["clientId"] = f"tre-{h.name}"
         if "name" in client:
             client["name"] = f"tre-{h.name}"
-        client["secret"] = secrets[f"TRE_{env_key(h.name)}_SECRET"]
+        _key_login(client, h.name)
         realm["clients"].append(client)
         user = copy.deepcopy(template_user)
         user.pop("id", None)
         user["username"] = f"service-account-tre-{h.name}"
         user["serviceAccountClientId"] = f"tre-{h.name}"
         realm["users"].append(user)
-    _rename(realm, "Dare-Control", f"https://{site['PUBLIC_AUTH_HOST']}")  # KC_HOSTNAME is the tailnet URL
+    _rename(realm, "Orchestrator", f"https://{site['PUBLIC_AUTH_HOST']}")  # KC_HOSTNAME is the tailnet URL
     return realm
 
 
@@ -96,8 +113,8 @@ def _egress(h, site, secrets, dev_dir, frontend):
 def _tre(h, secrets, dev_dir, frontend):
     k = env_key(h.name)
     realm = _load(dev_dir, "tre-test")
-    _keep(realm, {"Dare-TRE-API"}, {"egress-app"})
-    _client(realm, "Dare-TRE-API")["secret"] = secrets[f"DARE_TRE_API_{k}_SECRET"]
+    _keep(realm, {"TRE-API"}, {"egress-app"})
+    _client(realm, "TRE-API")["secret"] = secrets[f"TRE_API_{k}_SECRET"]
     _password(_user(realm, "egress-app"), secrets[f"EGRESS_APP_{k}_PASSWORD"])
     _user(realm, "egress-app")["email"] = f"egress-app@{h.name}.invalid"
     _rename(realm, f"{h.name}-tre", frontend)
@@ -106,7 +123,7 @@ def _tre(h, secrets, dev_dir, frontend):
 
 def render_realms(hospitals, site, secrets, dev_realm_dir) -> dict[str, dict]:
     frontend = f"https://{site['TAILNET_HOST']}:{KEYCLOAK_PORT}"
-    realms = {"Dare-Control-realm.json": _dare_control(hospitals, site, secrets, dev_realm_dir)}
+    realms = {"Orchestrator-realm.json": _orchestrator(hospitals, site, secrets, dev_realm_dir)}
     for h in hospitals:
         realms[f"{h.name}-egress-realm.json"] = _egress(h, site, secrets, dev_realm_dir, frontend)
         realms[f"{h.name}-tre-realm.json"] = _tre(h, secrets, dev_realm_dir, frontend)

@@ -5,8 +5,8 @@ certificates from Tailscale (*.ts.net) through the tailscaled socket. Caddy sets
 from .compose import KEYCLOAK_PORT, SUBMISSION_PORT, egress_api_port, egress_ui_port
 
 DAAMS_ROUTES = ["/v1/tasks", "/v1/tasks/*", "/v1/service-info", "/api/FederatedTask/GetStudyResult", "/api/FederatedTask/Halt"]
-TOKEN_ROUTES = ["/realms/Dare-Control/protocol/openid-connect/token", "/realms/Dare-Control/protocol/openid-connect/certs",
-                "/realms/Dare-Control/.well-known/openid-configuration"]
+TOKEN_ROUTES = ["/realms/Orchestrator/protocol/openid-connect/token", "/realms/Orchestrator/protocol/openid-connect/certs",
+                "/realms/Orchestrator/.well-known/openid-configuration"]
 
 
 def _allow_list(address, routes, upstream):
@@ -26,7 +26,7 @@ def render_caddyfile(hospitals, site) -> str:
     sites = [
         "# Rendered by deploy/single-server/render.py. Do not edit: change the renderer and render again.\n",
         "# Public: only the routes DAAMS uses.\n" + _allow_list(site["PUBLIC_ORCHESTRATOR_HOST"], DAAMS_ROUTES, "submission-api:8080"),
-        "# Public: only Dare-Control's token, keys and discovery.\n" + _allow_list(site["PUBLIC_AUTH_HOST"], TOKEN_ROUTES, "keycloak:8080"),
+        "# Public: only the Orchestrator realm's token, keys and discovery.\n" + _allow_list(site["PUBLIC_AUTH_HOST"], TOKEN_ROUTES, "keycloak:8080"),
         "# Tailnet only: Keycloak (every realm, the admin console) and Submission's full API.\n"
         + _proxy(f"{ts}:{KEYCLOAK_PORT}", "keycloak:8080") + "\n" + _proxy(f"{ts}:{SUBMISSION_PORT}", "submission-api:8080"),
     ]

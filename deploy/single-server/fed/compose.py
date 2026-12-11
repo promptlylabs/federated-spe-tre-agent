@@ -9,6 +9,7 @@ from .hospitals import env_key
 SUBMISSION_IP = "172.31.240.10"  # Vault accepts the orchestrator's AppRole only from this address
 KEYCLOAK_PORT = 8440
 SUBMISSION_PORT = 8450
+JWKS_BASE_URL = "http://submission-api:8080"  # Keycloak reads each node's public keys from Submission's key registry
 DEV_RUNNER = "federated.local/spms-datalake/federated-runner:${RUNNER_VERSION}"  # built on the server from the submodule
 NO_JOBS = {"JobSettings__syncSchedule": "0", "JobSettings__scanSchedule": "0", "JobSettings__healthCheckSchedule": "0",
            "JobSettings__bucketCleanupSchedule": "0", "HasuraSettings__IsEnabled": "false",
@@ -52,18 +53,49 @@ def _rustfs(key_prefix, volume, network):
             "volumes": [f"{volume}:/data"], "networks": {network: {}}}
 
 
-def _dare_control(client_id, secret_var):
-    base = "http://keycloak:8080/realms/Dare-Control"
+def _orchestrator_realm(client_id, secret_var=None):
+    base = "http://keycloak:8080/realms/Orchestrator"
     return {"SubmissionKeyCloakSettings__Authority": base, "SubmissionKeyCloakSettings__MetadataAddress": f"{base}/.well-known/openid-configuration",
             "SubmissionKeyCloakSettings__BaseUrl": base, "SubmissionKeyCloakSettings__ClientId": client_id,
-            "SubmissionKeyCloakSettings__ClientSecret": f"${{{secret_var}}}", "SubmissionKeyCloakSettings__Server": "keycloak:8080",
+            "SubmissionKeyCloakSettings__ClientSecret": f"${{{secret_var}}}" if secret_var else "",
+            "SubmissionKeyCloakSettings__Server": "keycloak:8080",
             "SubmissionKeyCloakSettings__Protocol": "http", "SubmissionKeyCloakSettings__RequireHttpsMetadata": "false"}
 
 
-def _agent_login(client_id, secret_var):
-    """An Agent's login to Submission: the client's service account."""
-    return {**_dare_control(client_id, secret_var), "SubmissionKeyCloakSettings__ConfigInputMethod": "Upload",
-            "SubmissionKeyCloakSettings__Username": client_id, "SubmissionKeyCloakSettings__PasswordEnc": f"${{{secret_var}}}"}
+def _node_login(client_id, owner):
+    """A node's login to Submission (a hospital's Agent or the aggregator): its client's service account, with the node's
+    own key (private_key_jwt, the first key registered for the owner), never a client secret."""
+    return {**_orchestrator_realm(client_id), "SubmissionKeyCloakSettings__ConfigInputMethod": "Upload",
+            "SubmissionKeyCloakSettings__Username": client_id, "SubmissionKeyCloakSettings__PrivateKeyPath": "/node-key/node.pem",
+            "SubmissionKeyCloakSettings__KeyId": f"{owner}:1"}
+
+
+def _node_keys(hospitals, site):
+    """One-shot: each node's login key, made once in the node's own volume and registered in Submission's key registry as
+    the operator orchestrator-admin. The Agents and the aggregator start after it."""
+    owners = [h.name for h in hospitals] + ["aggregator"]
+    return {"build": _build(site, "Agent/Agent.Api/Dockerfile"), "restart": "no", "user": "root",
+            "entrypoint": ["/opt/crypt4gh/bin/python", "/node_keys.py"] + [f"{o}=/keys/{o}/node.pem" for o in owners],
+            "environment": {"ADMIN_CLIENT_SECRET": "${ORCHESTRATOR_API_SECRET}", "ADMIN_PASSWORD": "${ORCHESTRATOR_ADMIN_PASSWORD}"},
+            "volumes": [f"{site['REPO_DIR']}/deploy/single-server/node_keys.py:/node_keys.py:ro"]
+                       + [f"node-key-{o}:/keys/{o}" for o in owners],
+            "networks": {"orchestrator": {}},
+            "depends_on": {"keycloak": {"condition": "service_healthy"}, "submission-api": {"condition": "service_started"},
+                           "seed-tres": {"condition": "service_completed_successfully"}}}
+
+
+def _aggregator_keys(site):
+    """One-shot: the aggregator's crypt4gh key pair, made once. Hospitals encrypt each result to the public key; only the
+    aggregator holds the private key, protected by AGGREGATOR_C4GH_PASSPHRASE."""
+    return {"build": _build(site, "Agent/Agent.Api/Dockerfile"), "restart": "no", "user": "root",
+            "entrypoint": ["/bin/sh", "-c"],
+            "command": ["if [ ! -f /private/aggregator.sec ]; then\n"
+                        "  printf '%s\\n%s\\n' \"$$C4GH_PASSPHRASE\" \"$$C4GH_PASSPHRASE\" | "
+                        "/opt/crypt4gh/bin/crypt4gh-keygen -f --sk /private/aggregator.sec --pk /public/aggregator.pub\n"
+                        "fi"],
+            "environment": {"C4GH_PASSPHRASE": "${AGGREGATOR_C4GH_PASSPHRASE}"},
+            "volumes": ["aggregator-key:/private", "aggregator-public:/public"],
+            "network_mode": "none"}
 
 
 def _realm(site, realm, prefix, audiences=None):
@@ -96,7 +128,7 @@ def _orchestrator(hospitals, site):
                 "KC_DB": "postgres", "KC_DB_URL": "jdbc:postgresql://postgres-orchestrator:5432/keycloak", "KC_DB_USERNAME": "postgres",
                 "KC_DB_PASSWORD": "${PG_ORCHESTRATOR_PASSWORD}", "KC_BOOTSTRAP_ADMIN_USERNAME": "admin",
                 "KC_BOOTSTRAP_ADMIN_PASSWORD": "${KEYCLOAK_ADMIN_PASSWORD}",
-                # The tailnet URL (admin console, hospital realms); Dare-Control's realm sets the public auth host.
+                # The tailnet URL (admin console, hospital realms); Orchestrator's realm sets the public auth host.
                 "KC_HOSTNAME": _kc(site),
                 "KC_HOSTNAME_BACKCHANNEL_DYNAMIC": "true", "KC_HTTP_ENABLED": "true", "KC_PROXY_HEADERS": "xforwarded",
                 "KC_HEALTH_ENABLED": "true"},
@@ -112,8 +144,11 @@ def _orchestrator(hospitals, site):
         "submission-api": {
             "build": _build(site, "Submission/Submission.Api/Dockerfile"), "restart": "unless-stopped",
             "environment": {
-                **APP, **_dare_control("Dare-Control-API", "DARE_CONTROL_API_SECRET"),
-                "ConnectionStrings__DefaultConnection": _pg("postgres-orchestrator", "DARE-Control", "PG_ORCHESTRATOR_PASSWORD"),
+                **APP, **_orchestrator_realm("Orchestrator-API", "ORCHESTRATOR_API_SECRET"),
+                "ConnectionStrings__DefaultConnection": _pg("postgres-orchestrator", "Orchestrator", "PG_ORCHESTRATOR_PASSWORD"),
+                # Clears Keycloak's key cache when a node key is removed, so a removed key stops logging in at once.
+                "KeycloakAdmin__Username": "keycloak-admin", "KeycloakAdmin__Password": "${KEYCLOAK_REALM_ADMIN_PASSWORD}",
+                "FederatedKeys__JwksBaseUrl": JWKS_BASE_URL,
                 "FederatedResultsStorageSettings__Url": "http://rustfs-orchestrator:9000",
                 "FederatedResultsStorageSettings__AccessKey": "${RUSTFS_ORCHESTRATOR_ACCESS_KEY}",
                 "FederatedResultsStorageSettings__SecretKey": "${RUSTFS_ORCHESTRATOR_SECRET_KEY}",
@@ -130,21 +165,29 @@ def _orchestrator(hospitals, site):
                            "rustfs-orchestrator": {"condition": "service_started"}, "vault": {"condition": "service_started"}}},
         "aggregator": {
             "build": _build(site, "Agent/Agent.Api/Dockerfile"), "restart": "unless-stopped", "user": "root",
-            "volumes": ["/var/run/docker.sock:/var/run/docker.sock"],
+            # The private key only the aggregator holds: it decrypts the hospitals' results to pool them.
+            "volumes": ["/var/run/docker.sock:/var/run/docker.sock", "aggregator-key:/aggregator-key:ro",
+                        "node-key-aggregator:/node-key:ro"],
             "environment": {
-                **APP, **NO_JOBS, **_agent_login("federated-aggregator", "FEDERATED_AGGREGATOR_SECRET"),
-                "ConnectionStrings__DefaultConnection": _pg("postgres-orchestrator", "DARE-Aggregator", "PG_ORCHESTRATOR_PASSWORD"),
+                **APP, **NO_JOBS, **_node_login("federated-aggregator", "aggregator"),
+                "FederatedTaskSettings__AggregatorPrivateKeyPath": "/aggregator-key/aggregator.sec",
+                "FederatedTaskSettings__AggregatorKeyPassphrase": "${AGGREGATOR_C4GH_PASSPHRASE}",
+                "ConnectionStrings__DefaultConnection": _pg("postgres-orchestrator", "Aggregator", "PG_ORCHESTRATOR_PASSWORD"),
                 "ConnectionStrings__CredentialsConnection": _pg("postgres-orchestrator", "Aggregator_Credentials", "PG_ORCHESTRATOR_PASSWORD"),
                 "ApiEndpoints__SubmissionApiUrl": "http://submission-api:8080",
-                "TreKeyCloakSettings__Authority": f"https://{site['PUBLIC_AUTH_HOST']}/realms/Dare-Control",
-                "TreKeyCloakSettings__MetadataAddress": "http://keycloak:8080/realms/Dare-Control/.well-known/openid-configuration",
+                "TreKeyCloakSettings__Authority": f"https://{site['PUBLIC_AUTH_HOST']}/realms/Orchestrator",
+                "TreKeyCloakSettings__MetadataAddress": "http://keycloak:8080/realms/Orchestrator/.well-known/openid-configuration",
                 "EncryptionSettings__Key": "${AGGREGATOR_ENCRYPTION_KEY}",
                 "FederatedTaskSettings__Role": "Aggregator", "FederatedTaskSettings__ApprovedImages": runner,
                 "JobSettings__federatedTaskSchedule": "1"},
             "networks": {"orchestrator": {}},
             "depends_on": {"postgres-orchestrator": {"condition": "service_healthy"}, "keycloak": {"condition": "service_healthy"},
-                           "submission-api": {"condition": "service_started"}}},
+                           "submission-api": {"condition": "service_started"},
+                           "node-keys": {"condition": "service_completed_successfully"},
+                           "aggregator-keys": {"condition": "service_completed_successfully"}}},
         "seed-tres": _seed_tres(hospitals),
+        "node-keys": _node_keys(hospitals, site),
+        "aggregator-keys": _aggregator_keys(site),
         "caddy": {
             "image": "caddy:2.8.4", "restart": "unless-stopped",
             "ports": ["80:80", "443:443"] + [f"${{TAILSCALE_IP}}:{p}:{p}" for p in _tailnet_ports(hospitals)],
@@ -180,11 +223,11 @@ def _tailnet_ports(hospitals):
 def _seed_tres(hospitals):
     inserts = "\n".join(
         f"""psql -c "INSERT INTO \\"Tres\\" (\\"Name\\",\\"AdminUsername\\",\\"About\\",\\"FormData\\",\\"LastHeartBeatReceived\\",\\"KeycloakClientId\\")
-         SELECT '{h.name}','tre-agent-{h.name}','{h.name}','{{}}',now(),'tre-{h.name}'
+         SELECT '{h.name}','tre-admin-{h.name}','{h.name}','{{}}',now(),'tre-{h.name}'
          WHERE NOT EXISTS (SELECT 1 FROM \\"Tres\\" WHERE lower(\\"Name\\")='{h.name}');\"""" for h in hospitals)
     return {"image": "postgres:16.4", "restart": "no", "networks": {"orchestrator": {}},
             "environment": {"PGHOST": "postgres-orchestrator", "PGUSER": "postgres", "PGPASSWORD": "${PG_ORCHESTRATOR_PASSWORD}",
-                            "PGDATABASE": "DARE-Control"},
+                            "PGDATABASE": "Orchestrator"},
             "command": ["sh", "-c", "until psql -tAc 'SELECT \"KeycloakClientId\" FROM \"Tres\" LIMIT 1' >/dev/null 2>&1; "
                                     "do echo 'waiting for Submission migrations'; sleep 3; done\n" + inserts.replace("$", "$$")],
             "depends_on": {"submission-api": {"condition": "service_started"}}}
@@ -202,14 +245,19 @@ def _hospital(h, site):
         f"rustfs-{n}": _rustfs(f"RUSTFS_{k}", f"rustfs-{n}", net),
         f"agent-{n}": {
             "build": _build(site, "Agent/Agent.Api/Dockerfile"), "restart": "unless-stopped", "user": "root",
-            "volumes": ["/var/run/docker.sock:/var/run/docker.sock", "signing-public:/signing:ro"],
+            "volumes": ["/var/run/docker.sock:/var/run/docker.sock", "signing-public:/signing:ro",
+                        "aggregator-public:/aggregator:ro", f"node-key-{n}:/node-key:ro"],
             "environment": {
-                **APP, **NO_JOBS, **_agent_login(f"tre-{n}", f"TRE_{k}_SECRET"), "TreName": n,
+                **APP, **NO_JOBS, **_node_login(f"tre-{n}", n), "TreName": n,
+                # Every result is encrypted to the aggregator's public key before it leaves.
+                "FederatedTaskSettings__AggregatorPublicKeyPath": "/aggregator/aggregator.pub",
+                # Only the Egress app's account (egress-app in the hospital's TRE realm) records review decisions.
+                "FederatedTaskSettings__EgressAccount": "egress-app",
                 "TaskSigning__TrustedKeysPath": "/signing/trusted-keys.json", "EncryptionSettings__Key": f"${{AGENT_{k}_ENCRYPTION_KEY}}",
-                "ConnectionStrings__DefaultConnection": _pg(pg, "DARE-TRE", f"PG_{k}_PASSWORD"),
+                "ConnectionStrings__DefaultConnection": _pg(pg, "TRE", f"PG_{k}_PASSWORD"),
                 "ConnectionStrings__CredentialsConnection": _pg(pg, "TRE_Credentials", f"PG_{k}_PASSWORD"),
                 "ApiEndpoints__SubmissionApiUrl": "http://submission-api:8080",
-                **_realm(site, f"{n}-tre", "TreKeyCloakSettings", "Dare-TRE-API,Dare-TRE-UI"),
+                **_realm(site, f"{n}-tre", "TreKeyCloakSettings", "TRE-API,TRE-UI"),
                 **_realm(site, f"{n}-egress", "DataEgressKeyCloakSettings"),
                 "ApiEndpoints__EgressApiUrl": f"http://egress-api-{n}:8080",
                 "FederatedEgressSettings__BaseUrl": f"http://keycloak:8080/realms/{n}-egress",
@@ -218,7 +266,9 @@ def _hospital(h, site):
                 "MinioTRESettings__SecretKey": f"${{RUSTFS_{k}_SECRET_KEY}}", "FederatedTaskSettings__ApprovedImages": runner,
                 "JobSettings__federatedTaskSchedule": "1"},
             "networks": {net: {}},
-            "depends_on": {pg: {"condition": "service_healthy"}, f"rustfs-{n}": {"condition": "service_started"}}},
+            "depends_on": {pg: {"condition": "service_healthy"}, f"rustfs-{n}": {"condition": "service_started"},
+                           "node-keys": {"condition": "service_completed_successfully"},
+                           "aggregator-keys": {"condition": "service_completed_successfully"}}},
         f"egress-api-{n}": {
             "build": _build(site, "Egress/Data-Egress-API/Dockerfile"), "restart": "unless-stopped",
             "environment": {
@@ -229,7 +279,7 @@ def _hospital(h, site):
                 "DataEgressKeyCloakSettings__ValidAudiences": "Data-Egress-API,Data-Egress-UI",
                 **_realm(site, f"{n}-tre", "TreKeyCloakSettings"),
                 "TreKeyCloakSettings__BaseUrl": f"http://keycloak:8080/realms/{n}-tre", "TreKeyCloakSettings__Realm": f"{n}-tre",
-                "TreKeyCloakSettings__ClientId": "Dare-TRE-API", "TreKeyCloakSettings__ClientSecret": f"${{DARE_TRE_API_{k}_SECRET}}",
+                "TreKeyCloakSettings__ClientId": "TRE-API", "TreKeyCloakSettings__ClientSecret": f"${{TRE_API_{k}_SECRET}}",
                 "TreAPISettings__Address": f"http://agent-{n}:8080",
                 "DataEgressAPISettings__Address": f"{tailnet}:{egress_api_port(h)}",
                 "MinioSettings__Url": f"http://rustfs-{n}:9000", "MinioSettings__AccessKey": f"${{RUSTFS_{k}_ACCESS_KEY}}",
@@ -239,7 +289,7 @@ def _hospital(h, site):
         f"egress-ui-{n}": {
             "build": _build(site, "Egress/Data-Egress-UI/Dockerfile"), "restart": "unless-stopped",
             "environment": {
-                **APP, **egress_kc,
+                **APP, **egress_kc, "HospitalName": n,
                 "DataEgressKeyCloakSettings__AccountManagementURL": f"{_kc(site)}/realms/{n}-egress/account",
                 "DataEgressKeyCloakSettings__ClientId": "Data-Egress-UI",
                 "DataEgressKeyCloakSettings__ClientSecret": f"${{EGRESS_UI_{k}_SECRET}}",
@@ -289,6 +339,7 @@ def render_compose(hospitals, site, versions) -> dict:
         services.update(_hospital(h, site))
     networks = {"orchestrator": {"ipam": {"config": [{"subnet": "172.31.240.0/24", "ip_range": "172.31.240.128/25"}]}}}
     networks.update({f"hosp-{h.name}": {} for h in hospitals})
-    volumes = ["pg-orchestrator", "rustfs-orchestrator", "vault-data", "signing-orchestrator", "signing-public"]
-    volumes += [v for h in hospitals for v in (f"pg-{h.name}", f"rustfs-{h.name}")]
+    volumes = ["pg-orchestrator", "rustfs-orchestrator", "vault-data", "signing-orchestrator", "signing-public",
+               "aggregator-key", "aggregator-public", "node-key-aggregator"]
+    volumes += [v for h in hospitals for v in (f"pg-{h.name}", f"rustfs-{h.name}", f"node-key-{h.name}")]
     return {"name": "federated", "services": services, "networks": networks, "volumes": {v: {} for v in volumes}}

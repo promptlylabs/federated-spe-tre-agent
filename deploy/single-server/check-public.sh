@@ -1,7 +1,7 @@
 #!/bin/sh
 # Usage: deploy/single-server/check-public.sh <public-ip> <tailnet-host>, from a machine OUTSIDE the tailnet.
 # Checks what the internet sees: only ports 80 and 443 open (22 too while ALLOW_SSH=1), only DAAMS's routes and
-# Dare-Control's token routes answer, and the tailnet sites give nothing. Asks for the daams client secret (not shown).
+# Orchestrator's token routes answer, and the tailnet sites give nothing. Asks for the daams client secret (not shown).
 # Needs python3 and curl. Prints one line per check and exits 1 if any fails.
 set -u
 ip=$1 tailnet=$2
@@ -35,11 +35,11 @@ done
 for path in /admin/ /realms/master/ /realms/hospital-a-egress/.well-known/openid-configuration; do
   check "$auth$path is closed" "$(status "$auth$path")" 404
 done
-check "Dare-Control discovery answers" "$(status "$auth/realms/Dare-Control/.well-known/openid-configuration")" 200
+check "Orchestrator discovery answers" "$(status "$auth/realms/Orchestrator/.well-known/openid-configuration")" 200
 
 printf 'daams client secret (not shown): '
 stty -echo; read -r secret; stty echo; echo
-check "daams gets a token" "$(printf 'client_secret=%s' "$secret" | status -X POST "$auth/realms/Dare-Control/protocol/openid-connect/token" \
+check "daams gets a token" "$(printf 'client_secret=%s' "$secret" | status -X POST "$auth/realms/Orchestrator/protocol/openid-connect/token" \
   -d grant_type=client_credentials -d client_id=daams --data @-)" 200
 
 # With the tailnet name on the public IP, no tailnet site may answer: Caddy matches no site and replies with an empty

@@ -47,7 +47,7 @@ class SecretsTests(unittest.TestCase):
 
         second = lines(os.path.join(self.secrets_dir, "secrets.env"))
         self.assertEqual(first, second[:len(first)])
-        self.assertTrue(any(l.startswith("TRE_HOSPITAL_B_SECRET=") for l in second))
+        self.assertTrue(any(l.startswith("TRE_API_HOSPITAL_B_SECRET=") for l in second))
         self.assertNotIn("HOSPITAL_A", second_run.stdout)
 
     def test_secrets_file_is_private_and_values_are_strong(self):

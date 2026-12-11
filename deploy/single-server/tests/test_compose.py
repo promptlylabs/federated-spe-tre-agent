@@ -78,17 +78,46 @@ class ComposeTests(unittest.TestCase):
 
     def test_every_agent_and_egress_api_has_its_own_encryption_key(self):
         keys = {name: s["environment"].get("EncryptionSettings__Key") for name, s in self.services.items()
-                if isinstance(s.get("build"), dict) and s["build"].get("dockerfile") in ("Agent/Agent.Api/Dockerfile", "Egress/Data-Egress-API/Dockerfile")}
+                if s.get("restart") == "unless-stopped" and isinstance(s.get("build"), dict)
+                and s["build"].get("dockerfile") in ("Agent/Agent.Api/Dockerfile", "Egress/Data-Egress-API/Dockerfile")}
         self.assertEqual({"aggregator", "agent-hospital-a", "agent-hospital-b", "egress-api-hospital-a", "egress-api-hospital-b"},
                          set(keys))
         self.assertEqual("${AGGREGATOR_ENCRYPTION_KEY}", keys["aggregator"])
         self.assertEqual("${AGENT_HOSPITAL_A_ENCRYPTION_KEY}", keys["agent-hospital-a"])
         self.assertEqual("${EGRESS_HOSPITAL_B_ENCRYPTION_KEY}", keys["egress-api-hospital-b"])
 
-    def test_keycloak_lives_on_the_tailnet_and_dare_control_on_the_public_host(self):
-        # The admin console and the hospital realms are on the tailnet; only Dare-Control has the public frontend URL
+    def test_keycloak_lives_on_the_tailnet_and_the_orchestrator_realm_on_the_public_host(self):
+        # The admin console and the hospital realms are on the tailnet; only Orchestrator has the public frontend URL
         # (set in its realm), so the console never redirects to the public host, which answers it with 404.
         self.assertEqual(f"https://{TS}:8440", self.services["keycloak"]["environment"]["KC_HOSTNAME"])
+
+    def test_nodes_log_in_with_their_own_keys_and_have_no_client_secret(self):
+        for name, owner in (("agent-hospital-a", "hospital-a"), ("aggregator", "aggregator")):
+            env, service = self.services[name]["environment"], self.services[name]
+            self.assertEqual(("/node-key/node.pem", f"{owner}:1", ""), (env["SubmissionKeyCloakSettings__PrivateKeyPath"],
+                             env["SubmissionKeyCloakSettings__KeyId"], env["SubmissionKeyCloakSettings__ClientSecret"]), name)
+            self.assertIn(f"node-key-{owner}:/node-key:ro", service["volumes"], name)
+            self.assertEqual("service_completed_successfully", service["depends_on"]["node-keys"]["condition"], name)
+        self.assertEqual(["/opt/crypt4gh/bin/python", "/node_keys.py", "hospital-a=/keys/hospital-a/node.pem",
+                          "hospital-b=/keys/hospital-b/node.pem", "aggregator=/keys/aggregator/node.pem"],
+                         self.services["node-keys"]["entrypoint"])
+
+    def test_results_are_encrypted_to_the_aggregator_and_only_it_holds_the_private_key(self):
+        agent, aggregator = self.services["agent-hospital-a"], self.services["aggregator"]
+        self.assertEqual("/aggregator/aggregator.pub", agent["environment"]["FederatedTaskSettings__AggregatorPublicKeyPath"])
+        self.assertIn("aggregator-public:/aggregator:ro", agent["volumes"])
+        self.assertEqual("${AGGREGATOR_C4GH_PASSPHRASE}", aggregator["environment"]["FederatedTaskSettings__AggregatorKeyPassphrase"])
+        self.assertIn("aggregator-key:/aggregator-key:ro", aggregator["volumes"])
+        holders = {name for name, s in self.services.items() if any(v.startswith("aggregator-key:") for v in s.get("volumes", []))}
+        self.assertEqual({"aggregator", "aggregator-keys"}, holders)
+
+    def test_submission_can_clear_keycloak_s_key_cache_and_agents_take_decisions_only_from_egress(self):
+        submission = self.services["submission-api"]["environment"]
+        self.assertEqual(("keycloak-admin", "${KEYCLOAK_REALM_ADMIN_PASSWORD}", "http://submission-api:8080"),
+                         (submission["KeycloakAdmin__Username"], submission["KeycloakAdmin__Password"],
+                          submission["FederatedKeys__JwksBaseUrl"]))
+        self.assertEqual("egress-app", self.services["agent-hospital-a"]["environment"]["FederatedTaskSettings__EgressAccount"])
+        self.assertEqual("hospital-a", self.services["egress-ui-hospital-a"]["environment"]["HospitalName"])
 
     def test_caddy_mounts_the_tailscale_socket_folder(self):
         # A file mount keeps tailscaled's old socket after it restarts; the folder follows the new one.
