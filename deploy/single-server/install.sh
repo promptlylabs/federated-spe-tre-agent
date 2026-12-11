@@ -26,12 +26,15 @@ echo 'net.ipv4.ip_nonlocal_bind = 1' > /etc/sysctl.d/90-federated.conf
 sysctl -q -p /etc/sysctl.d/90-federated.conf
 systemctl daemon-reload
 
-python3 "$here/make_secrets.py" --hospitals "$here/hospitals.txt" --secrets-dir /opt/federated/secrets
-python3 "$here/render.py" --site /opt/federated/site.env --hospitals "$here/hospitals.txt" \
-  --secrets /opt/federated/secrets/secrets.env --out /opt/federated/run >/dev/null
-
 # A value from an env file, without the quotes Compose also strips (a robot name has a $, so it is written in '…').
 value() { sed -n "s/^$1=//p" "$2" | sed "s/^'\(.*\)'\$/\1/; s/^\"\(.*\)\"\$/\1/"; }
+hospitals="$here/$(value HOSPITALS_FILE /opt/federated/site.env)"
+[ "$hospitals" != "$here/" ] || hospitals="$here/hospitals.txt"
+mode=$(value ORCHESTRATOR /opt/federated/site.env)
+
+python3 "$here/make_secrets.py" --hospitals "$hospitals" --site /opt/federated/site.env --secrets-dir /opt/federated/secrets
+python3 "$here/render.py" --site /opt/federated/site.env --hospitals "$hospitals" \
+  --secrets /opt/federated/secrets/secrets.env --out /opt/federated/run >/dev/null
 runner_image=$(value RUNNER_IMAGE /opt/federated/site.env)
 if [ -n "$runner_image" ]; then
   registry=${runner_image%%/*}
@@ -55,4 +58,8 @@ done
 
 "$here/fed.sh" up -d --remove-orphans
 git -C "$repo" rev-parse HEAD > /opt/federated/DEPLOYED_COMMIT
-echo "Deployed $(cat /opt/federated/DEPLOYED_COMMIT). If Vault is new, run $here/init-vault.sh; after a reboot, $here/unseal.sh."
+if [ "$mode" = external ]; then
+  echo "Deployed $(cat /opt/federated/DEPLOYED_COMMIT) (external orchestrator). Send /opt/federated/run/node-keys/node-keys.json to the orchestrator's operator to register (RUNBOOK.md, \"External orchestrator\")."
+else
+  echo "Deployed $(cat /opt/federated/DEPLOYED_COMMIT). If Vault is new, run $here/init-vault.sh; after a reboot, $here/unseal.sh."
+fi

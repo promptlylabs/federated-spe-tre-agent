@@ -2,6 +2,8 @@
 # Usage: deploy/single-server/check-public.sh <public-ip> <tailnet-host>, from a machine OUTSIDE the tailnet.
 # Checks what the internet sees: only ports 80 and 443 open (22 too while ALLOW_SSH=1), only DAAMS's routes and
 # Orchestrator's token routes answer, and the tailnet sites give nothing. Asks for the daams client secret (not shown).
+# With MODE=external (site ORCHESTRATOR=external: the orchestrator runs elsewhere), no port may be open (22 only while
+# ALLOW_SSH=1) and there are no public routes to check.
 # Needs python3 and curl. Prints one line per check and exits 1 if any fails.
 set -u
 ip=$1 tailnet=$2
@@ -26,7 +28,14 @@ with ThreadPoolExecutor(500) as pool:
     print(" ".join(str(p) for p in pool.map(is_open, range(1, 65536)) if p) + " ")
 PY
 )
-check "open ports" "$open_ports" "$([ "${ALLOW_SSH:-0}" = 1 ] && echo '22 80 443 ' || echo '80 443 ')"
+mode=${MODE:-local}
+if [ "$mode" = external ]; then
+  check "open ports" "$open_ports" "$([ "${ALLOW_SSH:-0}" = 1 ] && echo '22 ' || echo ' ')"
+else
+  check "open ports" "$open_ports" "$([ "${ALLOW_SSH:-0}" = 1 ] && echo '22 80 443 ' || echo '80 443 ')"
+fi
+
+if [ "$mode" != external ]; then
 
 check "service-info answers" "$(status "$orch/v1/service-info")" 200
 for path in /swagger /api/FederatedTask/Enqueue /api/FederatedTask/GetStudyAudit /hangfire; do
@@ -41,6 +50,7 @@ printf 'daams client secret (not shown): '
 stty -echo; read -r secret; stty echo; echo
 check "daams gets a token" "$(printf 'client_secret=%s' "$secret" | status -X POST "$auth/realms/Orchestrator/protocol/openid-connect/token" \
   -d grant_type=client_credentials -d client_id=daams --data @-)" 200
+fi
 
 # With the tailnet name on the public IP, no tailnet site may answer: Caddy matches no site and replies with an empty
 # 200, or the TLS handshake fails. Any content (Keycloak's console, a login page) would mean a tailnet site leaks.

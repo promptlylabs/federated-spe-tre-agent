@@ -2,6 +2,9 @@
 
 Usage (the node-keys service in compose.json): node_keys.py <owner>=<key file> ...
 Environment: ADMIN_PASSWORD (the operator orchestrator-admin) and ADMIN_CLIENT_SECRET (client Orchestrator-API).
+With NODE_KEYS_MODE=export (an external orchestrator, ORCHESTRATOR=external) it registers nothing: it makes the keys and
+writes each node's public key to NODE_KEYS_EXPORT, as JSON records {owner, kid, jwk, fingerprint}, for the orchestrator's
+operator to register (POST /api/FederatedKeys/Register with owner, jwk and fingerprint). It needs no network.
 
 Each private key is a PEM file in the node's own volume, made once and kept. The public key goes to Submission's key
 registry (POST /api/FederatedKeys/Register) as orchestrator-admin, with its RFC 7638 fingerprint. Keycloak reads the
@@ -67,11 +70,28 @@ def call(method: str, path: str, token: str, body: dict | None = None):
         return json.load(r)
 
 
+def export(nodes: dict[str, str], path: str) -> int:
+    """Makes (or reads) each node's key and writes the public halves to path. The kid is the one each node's settings name:
+    the first key registered for its owner."""
+    records = []
+    for owner, key_path in nodes.items():
+        jwk, fingerprint = public_jwk(load_or_make(key_path))
+        records.append({"owner": owner, "kid": f"{owner}:1", "jwk": json.dumps(jwk), "fingerprint": fingerprint})
+        print(f"{owner}: {fingerprint}", flush=True)
+    with open(path, "w") as f:
+        json.dump(records, f, indent=2)
+        f.write("\n")
+    print(f"public keys written to {path}: send it to the orchestrator's operator to register", flush=True)
+    return 0
+
+
 def main(args: list[str]) -> int:
     nodes = dict(arg.split("=", 1) for arg in args)
     if not nodes:
         print("usage: node_keys.py <owner>=<key file> ...", file=sys.stderr)
         return 2
+    if os.environ.get("NODE_KEYS_MODE") == "export":
+        return export(nodes, os.environ["NODE_KEYS_EXPORT"])
     for attempt in range(100):
         try:
             token = admin_token()

@@ -16,7 +16,7 @@ import json
 from pathlib import Path
 
 from .compose import KEYCLOAK_PORT, JWKS_BASE_URL, egress_ui_port
-from .hospitals import env_key
+from .hospitals import env_key, is_external
 
 BUILT_IN = {"account", "account-console", "admin-cli", "broker", "realm-management", "security-admin-console"}
 DEV_HOSPITAL = "hospital-a"  # the dev realm's hospital the per-hospital Orchestrator client is copied from
@@ -97,7 +97,7 @@ def _egress(h, site, secrets, dev_dir, frontend):
     _keep(realm, {"Data-Egress-API", "Data-Egress-UI", "tre-agent"}, {"service-account-tre-agent"})
     reviewer.pop("id", None)
     reviewer.update(username=f"reviewer-{h.name}", email=f"reviewer-{h.name}@{site['TAILNET_HOST']}",
-                    lastName=f"Reviewer, {h.name}")
+                    lastName=f"Reviewer, {h.label}")
     _password(reviewer, secrets[f"REVIEWER_{k}_PASSWORD"])
     realm["users"].append(reviewer)
     _client(realm, "Data-Egress-API")["secret"] = secrets[f"EGRESS_API_{k}_SECRET"]
@@ -123,7 +123,8 @@ def _tre(h, secrets, dev_dir, frontend):
 
 def render_realms(hospitals, site, secrets, dev_realm_dir) -> dict[str, dict]:
     frontend = f"https://{site['TAILNET_HOST']}:{KEYCLOAK_PORT}"
-    realms = {"Orchestrator-realm.json": _orchestrator(hospitals, site, secrets, dev_realm_dir)}
+    # With an external orchestrator its realm lives there: this Keycloak holds only the hospitals' realms.
+    realms = {} if is_external(site) else {"Orchestrator-realm.json": _orchestrator(hospitals, site, secrets, dev_realm_dir)}
     for h in hospitals:
         realms[f"{h.name}-egress-realm.json"] = _egress(h, site, secrets, dev_realm_dir, frontend)
         realms[f"{h.name}-tre-realm.json"] = _tre(h, secrets, dev_realm_dir, frontend)
