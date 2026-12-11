@@ -39,5 +39,38 @@ public class NodeKeyTests
         await stack.Submission.RemoveKeyAsync(kid, "rotated");
         using var after = await stack.OtherTre.LoginAsync(spare, kid);
         Assert.False(after.IsSuccessStatusCode);
+
+        // Spec TC-01 and TC-02: Keycloak records each login and each refused one, with the client and the reason.
+        var settings = new StackSettings();
+        Assert.NotEmpty(await KeycloakEvents.ForClientAsync(settings, "tre-other-tre", "CLIENT_LOGIN"));
+        var refused = await KeycloakEvents.ForClientAsync(settings, "tre-other-tre", "CLIENT_LOGIN_ERROR");
+        Assert.Contains(refused, e => !string.IsNullOrEmpty(e!["error"]?.GetValue<string>()));
+    }
+
+    // Spec TC-06: a key past its expiry date stops logging in, even one Keycloak already knew: the sweep removes it and
+    // clears Keycloak's key cache (every 15 seconds on the dev stack).
+    [SkippableFact]
+    public async Task A_key_past_its_expiry_date_no_longer_logs_in()
+    {
+        stack.EnsureReady();
+
+        using var spare = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var kid = await stack.Submission.RegisterKeyAsync(StackSettings.OtherTre, spare, DateTime.UtcNow.AddSeconds(5));
+        using (var before = await stack.OtherTre.LoginAsync(spare, kid))
+        {
+            Assert.True(before.IsSuccessStatusCode, await before.Content.ReadAsStringAsync());
+        }
+
+        var deadline = DateTime.UtcNow.AddSeconds(60);
+        while (true)
+        {
+            using var attempt = await stack.OtherTre.LoginAsync(spare, kid);
+            if (!attempt.IsSuccessStatusCode) break;
+            Assert.True(DateTime.UtcNow < deadline, "the expired key still logs in after 60 seconds");
+            await Task.Delay(TimeSpan.FromSeconds(3));
+        }
+
+        // The stack's own key (other-tre:1) still logs in.
+        Assert.Equal(200, await stack.OtherTre.PollStatusAsync());
     }
 }
