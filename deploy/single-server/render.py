@@ -19,7 +19,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 from fed.caddy import render_caddyfile  # noqa: E402
 from fed.compose import render_compose  # noqa: E402
-from fed.hospitals import is_external, read_env_file, read_hospitals, read_site  # noqa: E402
+from fed.hospitals import is_external, read_env_file, read_hospitals, read_site, signing_keys  # noqa: E402
 from fed.realms import render_realms  # noqa: E402
 
 KEYCLOAK_UID = 1000
@@ -37,17 +37,29 @@ def write(path, text, mode=0o644, owner=None):
 
 
 def trusted_keys(site) -> str:
-    """The Agents' TaskSigning:TrustedKeysPath file for an external orchestrator: its task-signing public key (a PEM file on
-    this server, from the orchestrator's operator) under its key ID."""
-    pem = Path(site["TASK_SIGNING_KEY_FILE"]).read_text()
-    if not pem.lstrip().startswith("-----BEGIN PUBLIC KEY-----"):
-        raise ValueError(f"{site['TASK_SIGNING_KEY_FILE']}: expected a PEM public key (-----BEGIN PUBLIC KEY-----)")
-    return json.dumps({site["TASK_SIGNING_KEY_ID"]: pem}, indent=2) + "\n"
+    """The Agents' TaskSigning:TrustedKeysPath file for an external orchestrator: its task-signing public keys (PEM files on
+    this server, from the orchestrator's operator) under their key IDs. After a rotation, keep the previous version listed
+    so the tasks it signed stay valid."""
+    trusted = {}
+    for key_id, file in signing_keys(site):
+        pem = Path(file).read_text()
+        if not pem.lstrip().startswith("-----BEGIN PUBLIC KEY-----"):
+            raise ValueError(f"{file}: expected a PEM public key (-----BEGIN PUBLIC KEY-----)")
+        trusted[key_id] = pem
+    return json.dumps(trusted, indent=2) + "\n"
 
 
 def hospitals_file(site) -> Path:
     """site HOSPITALS_FILE (relative to this folder, or absolute), else hospitals.txt."""
-    return HERE / site.get("HOSPITALS_FILE", "hospitals.txt")
+    return HERE / (site.get("HOSPITALS_FILE") or "hospitals.txt")
+
+
+def remove_stale_realms(realms: Path, rendered) -> None:
+    """Removes realm files this render no longer writes (the other mode, a hospital taken out): Keycloak imports every file."""
+    for path in realms.glob("*-realm.json"):
+        if path.name not in rendered:
+            path.unlink()
+            print(f"removed {path}")
 
 
 def main():
@@ -69,6 +81,7 @@ def main():
     if is_external(site):
         write(out / "trusted-keys.json", trusted_keys(site))
         (out / "node-keys").mkdir(exist_ok=True)
+        shutil.rmtree(out / "vault", ignore_errors=True)  # left from local mode: no Vault here
     else:
         (out / "vault").mkdir(parents=True, exist_ok=True)
         shutil.copyfile(HERE / "vault" / "vault.hcl", out / "vault" / "vault.hcl")
@@ -78,7 +91,9 @@ def main():
     realms.mkdir(mode=0o700, exist_ok=True)
     if owner is not None:
         os.chown(realms, owner, 0)
-    for name, realm in render_realms(hospitals, site, secrets, REPO / "dev" / "federated" / "keycloak").items():
+    rendered = render_realms(hospitals, site, secrets, REPO / "dev" / "federated" / "keycloak")
+    remove_stale_realms(realms, set(rendered))
+    for name, realm in rendered.items():
         write(realms / name, json.dumps(realm, indent=2) + "\n", mode=0o600, owner=owner)
 
 

@@ -3,6 +3,7 @@ site file (site.env). The site's ORCHESTRATOR picks the mode: `local` (the defau
 too; `external` runs only the hospitals and the aggregator, against an orchestrator elsewhere (SPMS)."""
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 NAME = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
 
@@ -49,8 +50,10 @@ COMMON_KEYS = ("TAILNET_HOST", "TAILSCALE_IP", "REPO_DIR")
 # The orchestrator on this server: its public hostnames and DAAMS's permit API.
 LOCAL_KEYS = ("PUBLIC_ORCHESTRATOR_HOST", "PUBLIC_AUTH_HOST", "DAAMS_BASE_URL")
 # The orchestrator elsewhere: Submission's and its Keycloak realm's https addresses, and its task-signing public key (a PEM
-# file on this server) with the key's ID, as its operator gives them.
-EXTERNAL_KEYS = ("ORCHESTRATOR_URL", "AUTH_URL", "TASK_SIGNING_KEY_FILE", "TASK_SIGNING_KEY_ID")
+# file on this server) with the key's ID, as its operator gives them, and the published runner, which the orchestrator
+# approves by the same name and digest. Several signing keys (after a rotation): comma-separated files and IDs, in order.
+EXTERNAL_KEYS = ("ORCHESTRATOR_URL", "AUTH_URL", "TASK_SIGNING_KEY_FILE", "TASK_SIGNING_KEY_ID", "RUNNER_IMAGE")
+KEY_ID = re.compile(r"^[^:,\s]+:\d+$")
 MODES = ("local", "external")
 
 
@@ -81,7 +84,29 @@ def read_site(path) -> dict[str, str]:
     missing = [k for k in needed if not site.get(k)]
     if missing:
         raise ValueError(f"{path}: set {', '.join(missing)}")
-    plain = [k for k in ("ORCHESTRATOR_URL", "AUTH_URL") if is_external(site) and not site[k].startswith("https://")]
-    if plain:
-        raise ValueError(f"{path}: {', '.join(plain)} must start with https://")
+    if is_external(site):
+        _check_external(path, site)
     return site
+
+
+def signing_keys(site) -> list[tuple[str, str]]:
+    """The trusted task-signing keys, as (key ID, PEM file) pairs; empty when the two lists differ in length."""
+    ids = [i.strip() for i in site["TASK_SIGNING_KEY_ID"].split(",")]
+    files = [f.strip() for f in site["TASK_SIGNING_KEY_FILE"].split(",")]
+    return list(zip(ids, files)) if len(ids) == len(files) else []
+
+
+def _check_external(path, site):
+    problems = [f"{k} must start with https://" for k in ("ORCHESTRATOR_URL", "AUTH_URL") if not site[k].startswith("https://")]
+    if "/realms/" not in site["AUTH_URL"]:
+        problems.append("AUTH_URL must be the realm's address, https://<host>/realms/<realm>")
+    keys = signing_keys(site)
+    if not keys:
+        problems.append("TASK_SIGNING_KEY_ID and TASK_SIGNING_KEY_FILE must list as many keys as files")
+    for key_id, file in keys:
+        if not KEY_ID.match(key_id):
+            problems.append(f"TASK_SIGNING_KEY_ID '{key_id}' must look like task-signing:<version>")
+        if not Path(file).is_file():
+            problems.append(f"TASK_SIGNING_KEY_FILE '{file}' is not a file")
+    if problems:
+        raise ValueError(f"{path}: " + "; ".join(problems))

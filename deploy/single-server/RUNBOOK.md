@@ -256,8 +256,8 @@ Ask SPMS's SRE for:
 - **Network:** incoming https from this server's address (and its IPv6 address, if their hostnames have AAAA records) to
   two hostnames, nothing else, and nothing toward us.
   - Keycloak: only `POST /realms/Orchestrator/protocol/openid-connect/token`, and the realm's discovery
-    (`/.well-known/openid-configuration`) and keys (`/protocol/openid-connect/certs`): the aggregator checks Orchestrator
-    tokens with them.
+    (`/.well-known/openid-configuration`) and keys (`/protocol/openid-connect/certs`). Every node reads the discovery
+    document and the keys before it asks for a token, and the aggregator also checks Orchestrator tokens with them.
   - Submission: `GET /v1/tasks` and `GET /v1/tasks/{id}`, `POST /api/FederatedTask/ReportResult`, `ReportProgress` and
     `ReportCleanup` (the hospitals), and `GET /api/FederatedAggregation/GetPendingAggregations` and `POST
     /api/FederatedAggregation/ReportAggregation` (the aggregator).
@@ -283,10 +283,13 @@ DAAMS talks to SPMS's orchestrator directly, inside SPMS: SRE sends DAAMS Submis
 1. Install the server as in "Install from a clean server", steps 1 and 3, but open no port but 22 (from your address,
    for the setup).
 2. Write `/opt/federated/site.env` with `ORCHESTRATOR=external`, `ORCHESTRATOR_URL`, `AUTH_URL`,
-   `TASK_SIGNING_KEY_ID`, and the PEM at `TASK_SIGNING_KEY_FILE`. For the DAAMS lab set `HOSPITALS_FILE=hospitals.lab.txt`
+   `TASK_SIGNING_KEY_ID`, the PEM at `TASK_SIGNING_KEY_FILE`, and `RUNNER_IMAGE` (required here: the orchestrator approves
+   the same name and digest). For the DAAMS lab set `HOSPITALS_FILE=hospitals.lab.txt`
    (the hospitals by NIF, with the Data Holder Portal's dataset UUIDs). The `local`-only keys are not needed.
 3. Run `install.sh`. It generates only this server's secrets: no Submission, Vault or DAAMS ones. Store the printed
-   ones in 1Password. There is no Vault to initialise.
+   ones in 1Password. It then stops and asks for the image registry's pull-only robot account: fill in
+   `HARBOR_ROBOT_NAME` and `HARBOR_ROBOT_SECRET` in `/opt/federated/secrets/secrets.env` and run `install.sh` again.
+   There is no Vault to initialise.
 4. Send `/opt/federated/run/node-keys/node-keys.json` to SPMS's operator. It holds each node's public key and
    fingerprint only (`owner`, `kid`, `jwk`, `fingerprint`): the private keys never leave their volumes. The operator
    registers each with `POST /api/FederatedKeys/Register` (owner, jwk, fingerprint) after the TREs exist. Each must
@@ -301,6 +304,16 @@ DAAMS talks to SPMS's orchestrator directly, inside SPMS: SRE sends DAAMS Submis
    `TASK_SIGNING_KEY_ID` and its polls; the aggregator's shows its polls.
 3. A study submitted at SPMS for the hospitals in the list reaches each hospital, runs on its own dataset and is
    pooled. Until DAAMS's API key is set at SPMS, studies get 503 `permit_unavailable`.
+
+### Rotate the orchestrator's task-signing key
+
+The orchestrator's operator sends the new version's public key and ID. Keep the old version trusted until every task it
+signed has ended: list both, in the same order, comma-separated, for example
+`TASK_SIGNING_KEY_ID=task-signing:1,task-signing:2` and
+`TASK_SIGNING_KEY_FILE=/opt/federated/task-signing-1.pem,/opt/federated/task-signing-2.pem`. Run `install.sh`, then
+restart the Agents, which read the trusted keys only when they start:
+`fed.sh restart $(fed.sh config --services | grep '^agent-')`. Each Agent's log lists the key IDs it trusts. Remove the
+old version the same way once its tasks have ended.
 
 ### Known limit: the aggregator runs here
 
