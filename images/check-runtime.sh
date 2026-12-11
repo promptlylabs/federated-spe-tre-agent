@@ -1,6 +1,7 @@
 #!/bin/sh
 # Usage: images/check-runtime.sh <image>
-# Checks that <image> is a runtime image: SPMS's Python, data-science libraries and ACRO with SPMS's thresholds, and none
+# Checks that <image> is a runtime image: the research environment's Python, data-science libraries and ACRO with its
+# thresholds, and none
 # of the researcher-facing parts (Jupyter server, JupyterLab, notebook, kernels).
 set -eu
 image=${1:?usage: $0 <image>}

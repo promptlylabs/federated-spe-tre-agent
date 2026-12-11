@@ -2,8 +2,8 @@
 """Writes every secret the deployment needs to <secrets-dir>/secrets.env (mode 600), for docker compose --env-file.
 
 Run it again after adding a hospital: it adds only the missing secrets and never changes an existing line. It prints the
-new names and values once, for your password manager; nothing else is printed or logged. DAAMS_API_KEY (from DAAMS) and the Harbor
-robot account (from SRE) get empty lines to fill in by hand.
+new names and values once, for your password manager; nothing else is printed or logged. DAAMS_API_KEY (from DAAMS) and the image
+registry's robot account (from SRE) get empty lines to fill in by hand.
 """
 import argparse
 import base64

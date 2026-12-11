@@ -1,11 +1,11 @@
 #!/bin/sh
 # Usage: images/publish-runner.sh [--check] [<registry>/<repository>]
 # Publishes the runner image built on this machine (federated.local/spms-datalake/federated-runner:<RUNNER_VERSION>, from
-# images/build.sh or the dev stack) to Promptly's Harbor, and prints its name with its digest: the value for a site's
+# images/build.sh or the dev stack) to the project's image registry, and prints its name with its digest: the value for a site's
 # approved image (the trial server's RUNNER_IMAGE). A published version is never replaced: the script refuses to push a
 # version that is already there. Log in first, with the robot account from your password manager (the single quotes keep the $):
-#   docker login registry.promptly.health -u 'robot$<name>'
-# Harbor accepts pushes only from GitHub's runners, so the push runs in .github/workflows/release-runner.yml.
+#   docker login <registry> -u 'robot$<name>'
+# The registry accepts pushes only from GitHub's runners, so the push runs in .github/workflows/release-runner.yml.
 # --check only checks that the version is not published yet (the workflow runs it before the long build).
 set -eu
 check_only=0
@@ -16,7 +16,7 @@ cd "$(dirname "$0")/.."
 target=${1:-registry.promptly.health/promptly/federated-runner}:$RUNNER_VERSION
 local_image=federated.local/spms-datalake/federated-runner:$RUNNER_VERSION
 
-# Logged in to the registry? Without a login Harbor answers "no such manifest" for everything in a private project, so the
+# Logged in to the registry? Without a login the registry answers "no such manifest" for everything in a private project, so the
 # check below could not tell a new version from one it may not see.
 registry=${target%%/*}
 python3 - "$registry" <<'PY' || { echo "Log in to $registry first: docker login $registry -u 'robot\$<name>'" >&2; exit 1; }

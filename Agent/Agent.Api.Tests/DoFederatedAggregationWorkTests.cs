@@ -263,7 +263,7 @@ public class DoFederatedAggregationWorkTests
     }
 
     // Submission can't read the results, so every report after decrypting carries each hospital's n, dataset hash and ACRO
-    // evidence hash: also a failure, so the SPMS reviewer's per-hospital n shows on a failed version. The evidence hash is
+    // evidence hash: also a failure, so the research environment's reviewer's per-hospital n shows on a failed version. The evidence hash is
     // over result.acro exactly as the hospital wrote it, so anyone can recompute it from the decrypted result.
     [Theory]
     [InlineData("[{\"n\":30,\"mean_age\":40.0},{\"n\":10,\"mean_age\":20.0}]", "running", 30L, 10L)]

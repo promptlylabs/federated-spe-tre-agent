@@ -33,7 +33,7 @@ The usual protection in a Trusted Research Environment (TRE) is statistical disc
 
 ## 3. ACRO
 
-ACRO (Automatic Checking of Research Outputs) is a Python library from the SACRO project, funded by DARE UK. Dev 09 adds ACRO to the SPE image in a fixed version (RF-SAI-02). The hospital runner image uses the same version. Under Dev 09, ACRO is optional for the researcher, and an output without ACRO follows the manual review. SPMS's `jupyter-acro` sets ACRO 1.1.0's thresholds in its `thresholds.yaml` (`safe_threshold` 10); the hospital runner is built on it, and the aggregator's minimum (`SmallNumberMinimum`, default 10) matches.
+ACRO (Automatic Checking of Research Outputs) is a Python library from the SACRO project, funded by DARE UK. Dev 09 adds ACRO to the SPE image in a fixed version (RF-SAI-02). The hospital runner image uses the same version. Under Dev 09, ACRO is optional for the researcher, and an output without ACRO follows the manual review. The research environment's `jupyter-acro` sets ACRO 1.1.0's thresholds in its `thresholds.yaml` (`safe_threshold` 10); the hospital runner is built on it, and the aggregator's minimum (`SmallNumberMinimum`, default 10) matches.
 
 The researcher builds tables through ACRO, not directly through pandas. The functions have the same arguments as the pandas functions:
 
@@ -121,7 +121,7 @@ The orchestrator must meet these conditions before production use:
 1. **Only the aggregator reads hospital results.** Administrators of the orchestrator cannot read a single hospital's result. Enforced by encryption (10 Dec 2026): each hospital encrypts its released result with crypt4gh to the aggregator's public key, the orchestrator stores and passes on ciphertext only, and the aggregator decrypts it to pool it. (Before, an administrator could read it through `GetTaskResult`.)
 2. **Hospital results are deleted after pooling.** The orchestrator keeps the pooled result and the audit trail, not the hospital results.
 3. **Every read is audited.** The study's audit trail records each time a hospital result is read.
-4. **The data-sharing agreement states the trust.** Each hospital's agreement with SPMS says that approved results can contain small counts and that only the aggregator processes them.
+4. **The data-sharing agreement states the trust.** Each hospital's agreement with the research environment's operator says that approved results can contain small counts and that only the aggregator processes them.
 
 ### What each hospital still controls
 
@@ -133,7 +133,7 @@ At the hospital, the main risk is not a small count. The main risk is patient-le
 
 ## 7. What is withheld
 
-The orchestrator applies the minimum threshold and the zero rule to each pooled table. The minimum is a setting of the orchestrator. The default is 10, the ACRO default, until SPMS sets its thresholds.
+The orchestrator applies the minimum threshold and the zero rule to each pooled table. The minimum is a setting of the orchestrator. The default is 10, the ACRO default, until the research environment sets its thresholds.
 
 | Case | Result |
 |---|---|
@@ -213,9 +213,9 @@ The proposal does not protect against all disclosure. These risks stay with the 
 
 ## 12. Open decisions
 
-For SPMS and the hospitals:
+For the research environment's operator and the hospitals:
 
 1. **The trust model.** Do the hospitals accept that their approved results can contain small counts that go to the orchestrator, under the conditions in section 6? This replaces the gate at the node in Dev 15 RF-OUT-01 (section 8).
-2. **The thresholds.** SPMS has not set its thresholds yet (Dev 09, PA-11, and Dev 15 open point 13). Until SPMS sets them, the aggregator uses ACRO's defaults (minimum 10 people in each cell).
+2. **The thresholds.** The research environment has not set its thresholds yet (Dev 09, PA-11, and Dev 15 open point 13). Until it sets them, the aggregator uses ACRO's defaults (minimum 10 people in each cell).
 3. **Retention.** When does the orchestrator delete hospital results: immediately after pooling, or after a fixed period for audit?
 4. **The aggregator of ACRO.** We will ask the SACRO team if they have code that pools the federated evidence of several sites. If they do, a later delivery can use it.

@@ -7,7 +7,7 @@ SITE = {"PUBLIC_ORCHESTRATOR_HOST": "orchestrator.example.org", "PUBLIC_AUTH_HOS
         "TAILNET_HOST": "fed-server.tail1234.ts.net", "TAILSCALE_IP": "100.101.102.103",
         "DAAMS_BASE_URL": "https://lake-admin.apps.lab.dl.min-saude.pt/api", "REPO_DIR": "/opt/federated/src/federated-spe-tre-agent"}
 VERSIONS = {"SPMS_TAG": "1.2.1", "RUNNER_VERSION": "2.0.1"}
-# The orchestrator runs elsewhere (SPMS); this server runs only the hospitals and the aggregator.
+# The orchestrator runs elsewhere (in the research environment); this server runs only the hospitals and the aggregator.
 EXTERNAL_SITE = {"ORCHESTRATOR": "external", "TAILNET_HOST": "fed-server.tail1234.ts.net", "TAILSCALE_IP": "100.101.102.103",
                  "REPO_DIR": "/opt/federated/src/federated-spe-tre-agent",
                  "ORCHESTRATOR_URL": "https://orchestrator.example.min-saude.pt",

@@ -403,7 +403,6 @@ void AddServices(WebApplicationBuilder builder)
     builder.Services.AddHttpClient();
     // Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
     builder.Services.AddEndpointsApiExplorer();
-    //TODO
     builder.Services.AddEndpointsApiExplorer();
     builder.Services.AddSwaggerGen(c =>
       {

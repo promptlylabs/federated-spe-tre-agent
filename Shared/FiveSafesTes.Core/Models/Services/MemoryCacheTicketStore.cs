@@ -30,7 +30,7 @@ namespace FiveSafesTes.Core.Models.Services
             {
                 options.SetAbsoluteExpiration(expiresUtc.Value);
             }
-            options.SetSlidingExpiration(TimeSpan.FromHours(1)); // TODO: configurable.
+            options.SetSlidingExpiration(TimeSpan.FromHours(1)); // Fixed, not configurable.
 
             _cache.Set(key, ticket, options);
 

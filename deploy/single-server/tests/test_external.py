@@ -1,5 +1,5 @@
 """ORCHESTRATOR=external: this server runs only the hospitals and the aggregator; the orchestrator (Submission, its Keycloak
-realm, Vault, its bucket) runs elsewhere, at SPMS. The local mode stays as it is (the other test files)."""
+realm, Vault, its bucket) runs elsewhere, in the research environment. The local mode stays as it is (the other test files)."""
 import json
 import sys
 import tempfile

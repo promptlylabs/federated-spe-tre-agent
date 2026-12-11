@@ -341,7 +341,7 @@ namespace Submission.Api.Services
         public const string MaskedN = "masked";
 
         /// <summary>
-        /// For the SPMS reviewer: how many people each released hospital's result is based on. Never the hospital's values, and
+        /// For the research environment's reviewer: how many people each released hospital's result is based on. Never the hospital's values, and
         /// never to reach the researcher. A count below the minimum is shown as "&lt;minimum". The pooled result's n is the sum
         /// of the released ones, so when exactly one is below the minimum the next-smallest is hidden too ("masked"):
         /// subtraction then gives only the sum of two (secondary suppression). Parts in fed.sites order; ties go to the first.

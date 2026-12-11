@@ -8,7 +8,7 @@ For local development only. All passwords below are throwaway dev values.
 
 ## Start and stop
 
-Clone with the submodule (SPMS's image repo, which the runner's base is built from): `git clone --recurse-submodules`, or in an existing checkout `git submodule update --init`. From the repo root:
+Clone with the submodule (the research environment's image repo, which the runner's base is built from): `git clone --recurse-submodules`, or in an existing checkout `git submodule update --init`. From the repo root:
 
 ```bash
 docker compose -f dev/federated/docker-compose.yml up -d --build   # first run builds the APIs and the Egress app (a few minutes)

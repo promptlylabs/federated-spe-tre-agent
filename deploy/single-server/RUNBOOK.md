@@ -8,7 +8,7 @@ only differs.
 | Mode | This server runs | Public ports | Use it when |
 |---|---|---|---|
 | `local` (default) | The orchestrator (Submission, its Keycloak realm, Vault, its bucket, Postgres) and the hospitals and aggregator | 80, 443 | Everything is ours: a trial or a demo on one server |
-| `external` | Only the hospitals and the aggregator, which call an orchestrator elsewhere (SPMS's) | none | SPMS runs the orchestrator |
+| `external` | Only the hospitals and the aggregator, which call an orchestrator elsewhere (the research environment's) | none | The research environment runs the orchestrator |
 
 Everything below describes `local` unless it says otherwise. For `external`, read "External orchestrator" first; the
 sections it names apply to both modes.
@@ -55,12 +55,12 @@ In the commands below, `fed.sh` is `/opt/federated/src/federated-spe-tre-agent/d
 3. Copy the code to the server (next section).
 4. Copy `deploy/single-server/site.env.example` to `/opt/federated/site.env` and fill it in. Get `TAILNET_HOST` from
    `tailscale status --self` and `TAILSCALE_IP` from `tailscale ip -4`.
-   If the runner is published in Harbor, set `RUNNER_IMAGE` to its name with its digest. If it is empty, the server
+   If the runner is published in the image registry, set `RUNNER_IMAGE` to its name with its digest. If it is empty, the server
    builds the runner from the submodule, which takes about 30 minutes.
 5. Run `deploy/single-server/install.sh`. The first run prints every new secret once. Store them in your password manager.
 6. In `/opt/federated/secrets/secrets.env`, fill in the values that others give:
    - `DAAMS_API_KEY`: the key DAAMS sends.
-   - `HARBOR_ROBOT_NAME` and `HARBOR_ROBOT_SECRET`: the pull-only robot account from SRE (only with `RUNNER_IMAGE`).
+   - `HARBOR_ROBOT_NAME` and `HARBOR_ROBOT_SECRET`: the image registry's pull-only robot account, from SRE (only with `RUNNER_IMAGE`).
 
    Then run `install.sh` again.
 7. Initialise Vault (see "First start and Vault").
@@ -198,9 +198,9 @@ To remove someone's access, delete the user or remove the role (the change shows
 2. Run `deploy/single-server/setup-signing.sh` and give the root token. It writes the public keys of every key version
    for the Agents, so studies signed before the rotation still verify, and restarts Submission and the Agents.
 
-## Narrow 443 to SPMS's range
+## Narrow 443 to the research environment's range
 
-When SPMS gives their outbound IP range, change the firewall rule for 443 from "any" to that range, in the server's
+Once the outbound IP range of the research environment's network is known, change the firewall rule for 443 from "any" to that range, in the server's
 firewall (the cloud provider's, or the host's). Keep 80 open for the certificate renewals (HTTP-01), and 22 only from
 the operators' addresses while it is needed. Then run the check below from an address in the range and from one
 outside it: only the first may reach 443.
@@ -236,13 +236,13 @@ Send these privately (a password-manager share, not email or chat):
 
 ## External orchestrator
 
-With `ORCHESTRATOR=external` the orchestrator runs at SPMS: Submission, its Keycloak (realm `Orchestrator`), Vault Transit
+With `ORCHESTRATOR=external` the orchestrator runs in the research environment: Submission, its Keycloak (realm `Orchestrator`), Vault Transit
 for task signing, Postgres and its results bucket. This server runs the hospitals (Agent, Egress, RustFS, Postgres, their
 Keycloak realms) and the aggregator. It only calls out, to two https addresses: nothing on the internet needs to reach it.
 
-### What SPMS opens and sets up
+### What the research environment opens and sets up
 
-Ask SPMS's SRE for:
+Ask the research environment's SRE for:
 
 - **Network:** incoming https from this server's address (and its IPv6 address, if their hostnames have AAAA records) to
   two hostnames, nothing else, and nothing toward us.
@@ -264,9 +264,9 @@ Ask SPMS's SRE for:
 - **Submission's settings:** `FederatedTaskSettings:ApprovedRunnerImages` = this server's `RUNNER_IMAGE` (with its
   digest), `SmallNumberMinimum` = 10, `DaamsSettings:BaseUrl` and DAAMS's API key; the pod must reach Lake Admin and trust
   its CA.
-- **Registering our node keys** (below), as SPMS's operator.
+- **Registering our node keys** (below), as the orchestrator's operator.
 
-DAAMS talks to SPMS's orchestrator directly, inside SPMS: SRE sends DAAMS Submission's address, the token URL and the
+DAAMS talks to the orchestrator directly, inside the research environment: SRE sends DAAMS Submission's address, the token URL and the
 `daams` client's secret, and checks once that a `daams` token works on `GET /v1/tasks`.
 
 ### Install
@@ -278,7 +278,7 @@ DAAMS talks to SPMS's orchestrator directly, inside SPMS: SRE sends DAAMS Submis
    (the hospitals by NIF, with the Data Holder Portal's dataset UUIDs). The `local`-only keys are not needed.
 3. Run `install.sh`. It generates only this server's secrets: no Submission, Vault or DAAMS ones. Store the printed
    ones in your password manager. There is no Vault to initialise.
-4. Send `/opt/federated/run/node-keys/node-keys.json` to SPMS's operator. It holds each node's public key and
+4. Send `/opt/federated/run/node-keys/node-keys.json` to the orchestrator's operator. It holds each node's public key and
    fingerprint only (`owner`, `kid`, `jwk`, `fingerprint`): the private keys never leave their volumes. The operator
    registers each with `POST /api/FederatedKeys/Register` (owner, jwk, fingerprint) after the TREs exist. Each must
    become `<owner>:1`, the key ID the nodes' settings name; if a different number comes back, tell us before going on.
@@ -290,15 +290,15 @@ DAAMS talks to SPMS's orchestrator directly, inside SPMS: SRE sends DAAMS Submis
    (`ALLOW_SSH=1` while the port-22 rule exists). No port may be open.
 2. `fed.sh ps -a`: `node-keys`, `aggregator-keys` and the seeds exited 0. Every Agent's log shows the trusted key
    `TASK_SIGNING_KEY_ID` and its polls; the aggregator's shows its polls.
-3. A study submitted at SPMS for the hospitals in the list reaches each hospital, runs on its own dataset and is
-   pooled. Until DAAMS's API key is set at SPMS, studies get 503 `permit_unavailable`.
+3. A study submitted in the research environment for the hospitals in the list reaches each hospital, runs on its own dataset and is
+   pooled. Until DAAMS's API key is set in the orchestrator, studies get 503 `permit_unavailable`.
 
 ### Known limit: the aggregator runs here
 
-In this mode the aggregator, which decrypts each hospital's result to pool them, runs on a Promptly server, so Promptly
-could read the hospitals' results. That is acceptable with synthetic data. Before real data the aggregator moves to SPMS:
-on Kubernetes, as one Job per run behind the Agent's code runner (not built yet), or on a VM with Docker that SPMS
-controls.
+In this mode the aggregator, which decrypts each hospital's result to pool them, runs on this server, so whoever
+operates this server could read the hospitals' results. That is acceptable with synthetic data. Before real data the
+aggregator moves to the research environment: on Kubernetes, as one Job per run behind the Agent's code runner (not
+built yet), or on a VM with Docker that the research environment's operator controls.
 
 ## Limits
 

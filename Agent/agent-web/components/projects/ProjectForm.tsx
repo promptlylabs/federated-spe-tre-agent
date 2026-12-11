@@ -70,7 +70,6 @@ export default function ProjectApprovalForm({
             Update Project Details
           </FieldLabel>
           <div className="flex items-center gap-2">
-            {/* TODO: add tooltip here */}
             <span className="text-sm font-semibold">Local name:</span>{" "}
             <span>
               <Controller

@@ -248,7 +248,7 @@ namespace Submission.Api.Tests
         }
 
         // Submission can't read the results: the aggregator sends each hospital's figures with its reports, also a failure,
-        // and the SPMS reviewer's per-hospital n comes from them.
+        // and the research environment's reviewer's per-hospital n comes from them.
         [Theory]
         [InlineData("running", null)]
         [InlineData("failed", "small_numbers")]

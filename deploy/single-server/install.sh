@@ -1,7 +1,7 @@
 #!/bin/sh
 # Usage: deploy/single-server/install.sh, as root on the server, from the checkout in REPO_DIR.
 # Installs or updates the deployment: adds missing secrets, renders the files into /opt/federated/run, gets the runner
-# (pulled from Harbor when site.env sets RUNNER_IMAGE, built from the submodule otherwise), builds the other images and
+# (pulled from the image registry when site.env sets RUNNER_IMAGE, built from the submodule otherwise), builds the other images and
 # starts everything. Safe to run again: existing secrets, volumes and realms stay as they are. The first run prints the
 # new secrets once: store them in your password manager before you go on.
 set -eu

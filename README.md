@@ -1,6 +1,6 @@
-# SPMS Federated SPE
+# Federated SPE
 
-A federated secure processing environment for SPMS, by Promptly Health. A researcher's analysis runs inside each
+A federated secure processing environment. A researcher's analysis runs inside each
 hospital on that hospital's own data. Only a result that the hospital's reviewer approves leaves the hospital, and the
 researcher gets one pooled answer, never one hospital's data.
 
@@ -20,7 +20,7 @@ researcher gets one pooled answer, never one hospital's data.
 
 - `docs/federated-tasks.md`: how the federated SPE works, its API and its settings.
 - `docs/node-contract.md`: what a hospital's node must do.
-- `docs/orchestrator-access.md`: who can access the orchestrator, and how SPMS audits it.
+- `docs/orchestrator-access.md`: who can access the orchestrator, and how it is audited.
 - `docs/5s-tes-fork.md`: what this repository takes from 5S-TES and DARE-Control, and what changed.
 - `dev/federated/README.md`: the local dev stack and the demo.
 - `runner/README.md`: the runner image and the researcher's code contract.
@@ -30,7 +30,7 @@ researcher gets one pooled answer, never one hospital's data.
 
 ## Origin and licence
 
-This repository is built on open-source work from Swansea University, and we credit it here.
+This repository is built on open-source work, and we credit it here.
 
 - It is a modified copy of [Five Safes TES (5S-TES)](https://github.com/SwanseaUniversityMedical/5s-Tes), copyright
   Swansea University Medical School and contributors, under the Apache License 2.0.
@@ -39,9 +39,9 @@ This repository is built on open-source work from Swansea University, and we cre
   licence (see `Egress/NOTICE`).
 - Some GA4GH TES model classes come from Microsoft, under the MIT License.
 
-Promptly Health's own work is proprietary (`LICENSE`). The parts that come from these projects stay under their own
+This project's own work is proprietary (`LICENSE`). The parts that come from these projects stay under their own
 licences: the texts are in `licenses/`, and `NOTICE` lists every source. `docs/5s-tes-fork.md` says which parts the
-federated SPE uses, which it doesn't, and what Promptly Health changed. 5S-TES and DARE-Control are not affiliated with
+federated SPE uses, which it doesn't, and what this project changed. 5S-TES and DARE-Control are not affiliated with
 this product and do not endorse it.
 
 Parts of 5S-TES that the federated SPE doesn't use are still in the repository (the native task pipeline, the credentials
