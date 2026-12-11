@@ -1,6 +1,6 @@
 # Contributing
 
-This is Promptly Health's private repository for the SPMS Federated SPE.
+This is the private repository for the Federated SPE.
 
 ## Code from elsewhere
 

@@ -534,7 +534,6 @@ namespace Submission.Api.Controllers
         {
             try
             {
-                //TODO - use User.Identity.IsAuthenticated to alter list returned : embargoed etc
 
                 if (string.Equals(responseType, "summary", StringComparison.OrdinalIgnoreCase))
                 {

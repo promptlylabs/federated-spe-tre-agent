@@ -194,7 +194,7 @@ namespace Submission.Api.Tests
             Assert.Contains("TesTaskJson", error.Message);
         }
 
-        // Each released hospital's n is shown to DAAMS for the SPMS reviewer, as "<minimum" when below the minimum; nothing for a
+        // Each released hospital's n is shown to DAAMS for the research environment's reviewer, as "<minimum" when below the minimum; nothing for a
         // hospital that hasn't released, or whose n wasn't kept. The pooled n is the sum of the released ones, so when exactly one
         // is below the minimum, the next-smallest is also hidden ("masked"): subtraction then only gives the sum of two.
         [Theory]

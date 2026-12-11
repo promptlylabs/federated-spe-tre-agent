@@ -1,6 +1,6 @@
 #!/bin/sh
 # Usage: deploy/single-server/unseal.sh, as root on the server, after every start of Vault (a reboot, a restart).
-# Asks for two of the three unseal keys (from 1Password; not shown, not stored) and unseals Vault.
+# Asks for two of the three unseal keys (from your password manager; not shown, not stored) and unseals Vault.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 for i in 1 2; do

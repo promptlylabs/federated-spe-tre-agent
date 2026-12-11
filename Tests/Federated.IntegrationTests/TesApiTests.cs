@@ -142,7 +142,7 @@ public class TesApiTests
             var (_, ended) = await stack.Daams.TesAsync(HttpMethod.Get, $"/v1/tasks/{versionId}?view=BASIC");
             var metadata = ended!["logs"]![0]!["metadata"]!;
             Assert.Equal("result_ready", metadata["outcome"]!.GetValue<string>());
-            Assert.Equal("12", metadata[$"hospital.{StackSettings.Tre}.n"]!.GetValue<string>()); // for the SPMS reviewer: 12 people, at or above the minimum
+            Assert.Equal("12", metadata[$"hospital.{StackSettings.Tre}.n"]!.GetValue<string>()); // for the research environment's reviewer: 12 people, at or above the minimum
             var (status, bytes) = await stack.Daams.GetStudyResultAsync(versionId);
             Assert.Equal(200, status);
             Assert.Equal(metadata["result_sha256"]!.GetValue<string>(), SubmissionClient.CodeSha256Bytes(bytes!));

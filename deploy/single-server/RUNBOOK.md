@@ -8,7 +8,7 @@ only differs.
 | Mode | This server runs | Public ports | Use it when |
 |---|---|---|---|
 | `local` (default) | The orchestrator (Submission, its Keycloak realm, Vault, its bucket, Postgres) and the hospitals and aggregator | 80, 443 | Everything is ours: a trial or a demo on one server |
-| `external` | Only the hospitals and the aggregator, which call an orchestrator elsewhere (SPMS's) | none | SPMS runs the orchestrator |
+| `external` | Only the hospitals and the aggregator, which call an orchestrator elsewhere (the research environment's) | none | The research environment runs the orchestrator |
 
 Everything below describes `local` unless it says otherwise. For `external`, read "External orchestrator" first; the
 sections it names apply to both modes.
@@ -51,16 +51,16 @@ In the commands below, `fed.sh` is `/opt/federated/src/federated-spe-tre-agent/d
 ## Install from a clean server
 
 1. Install Docker (with the Compose plugin), git, python3, rsync and Tailscale. Connect the server to the tailnet.
-2. In the Hetzner firewall, open 80 and 443. Open 22 only from your address, and only for the setup.
+2. In the server's firewall, open 80 and 443. Open 22 only from your address, and only for the setup.
 3. Copy the code to the server (next section).
 4. Copy `deploy/single-server/site.env.example` to `/opt/federated/site.env` and fill it in. Get `TAILNET_HOST` from
    `tailscale status --self` and `TAILSCALE_IP` from `tailscale ip -4`.
-   If the runner is published in Harbor, set `RUNNER_IMAGE` to its name with its digest. If it is empty, the server
+   If the runner is published in the image registry, set `RUNNER_IMAGE` to its name with its digest. If it is empty, the server
    builds the runner from the submodule, which takes about 30 minutes.
-5. Run `deploy/single-server/install.sh`. The first run prints every new secret once. Store them in 1Password.
+5. Run `deploy/single-server/install.sh`. The first run prints every new secret once. Store them in your password manager.
 6. In `/opt/federated/secrets/secrets.env`, fill in the values that others give:
    - `DAAMS_API_KEY`: the key DAAMS sends.
-   - `HARBOR_ROBOT_NAME` and `HARBOR_ROBOT_SECRET`: the pull-only robot account from SRE (only with `RUNNER_IMAGE`).
+   - `HARBOR_ROBOT_NAME` and `HARBOR_ROBOT_SECRET`: the image registry's pull-only robot account, from SRE (only with `RUNNER_IMAGE`).
 
    Then run `install.sh` again.
 7. Initialise Vault (see "First start and Vault").
@@ -91,7 +91,7 @@ The server has no access to GitHub. The code is copied to it from a checkout on 
 `signing_unavailable`.
 
 1. Run `deploy/single-server/init-vault.sh`. It shows three unseal keys and a root token, once.
-2. Store all four in 1Password. They are never written on the server.
+2. Store all four in your password manager. They are never written on the server.
 3. Give two of the unseal keys when it asks. Then give the root token (it starts with `hvs.`).
    If the signing step fails, fix the cause and run `deploy/single-server/setup-signing.sh`: it asks for the root token
    again. `init-vault.sh` itself runs only once.
@@ -133,7 +133,7 @@ Vault starts sealed after every reboot or restart.
 
 ## Upgrade from a deployment with the DARE names
 
-A deployment installed before ANZE-6296 has the realm `Dare-Control`, the `dare-*` roles, client secrets instead of
+A deployment installed before the DARE names were dropped has the realm `Dare-Control`, the `dare-*` roles, client secrets instead of
 node keys, and the databases `DARE-*`. Keycloak imports a realm only when it doesn't exist, so an update keeps those and
 every call then gets 403. The trial server holds no data to keep, so start it again from empty volumes. Vault, its
 signing set-up and Caddy's certificates stay.
@@ -149,17 +149,17 @@ signing set-up and Caddy's certificates stay.
 
 3. Run `install.sh`. It adds the new secrets (`ORCHESTRATOR_API_SECRET`, `ORCHESTRATOR_ADMIN_PASSWORD`,
    `KEYCLOAK_REALM_ADMIN_PASSWORD`, `AGGREGATOR_C4GH_PASSPHRASE` and `TRE_API_<HOSPITAL>_SECRET`) and prints them once:
-   store them in 1Password. The old `DARE_*`, `TRE_<HOSPITAL>_SECRET` and `FEDERATED_AGGREGATOR_SECRET` lines are no
+   store them in your password manager. The old `DARE_*`, `TRE_<HOSPITAL>_SECRET` and `FEDERATED_AGGREGATOR_SECRET` lines are no
    longer used; you can delete them from `secrets.env`. `DAAMS_CLIENT_SECRET` stays.
 4. Run `unseal.sh` (Vault restarted sealed).
 5. Do the checks in "Check the deployment".
-6. Tell DAAMS that the token URL is now `https://auth.spe-lab.promptlyhealth.ai/realms/Orchestrator/protocol/openid-connect/token`.
+6. Tell DAAMS that the token URL is now `https://auth.example.org/realms/Orchestrator/protocol/openid-connect/token`.
    The client (`daams`) and its secret stay the same.
 
 ## Add a hospital
 
 1. Add a line to `deploy/single-server/hospitals.txt`: `<name> <dataset_id> <seed_folder>`.
-2. Run `install.sh`. It adds the new hospital's secrets and prints them once: store them in 1Password.
+2. Run `install.sh`. It adds the new hospital's secrets and prints them once: store them in your password manager.
 
 Keycloak imports a realm only when the realm does not exist. So the new hospital's realms are added, and the existing
 realms do not change. But Orchestrator already exists, so the new hospital's client `tre-<name>` is not imported:
@@ -188,7 +188,7 @@ To remove someone's access, delete the user or remove the role (the change shows
 
 ## Rotate the signing key
 
-1. Get the root token from 1Password. Then rotate the key:
+1. Get the root token from your password manager. Then rotate the key:
 
    ```sh
    fed.sh exec vault sh -c 'VAULT_TOKEN=$(cat) vault write -address=http://127.0.0.1:8200 -f federated-transit/keys/task-signing/rotate'
@@ -198,25 +198,16 @@ To remove someone's access, delete the user or remove the role (the change shows
 2. Run `deploy/single-server/setup-signing.sh` and give the root token. It writes the public keys of every key version
    for the Agents, so studies signed before the rotation still verify, and restarts Submission and the Agents.
 
-## Narrow 443 to SPMS's range
+## Narrow 443 to the research environment's range
 
-When SPMS gives their outbound IP range, change the firewall rule for 443 from "any" to that range. Run hcloud with
-the token in the environment, never on the command line:
-
-```sh
-export HCLOUD_TOKEN="$(cat ~/.hcloud-trusted-token)"
-hc() { docker run --rm -e HCLOUD_TOKEN hetznercloud/cli:v1.71.0 "$@"; }
-hc firewall describe fed-trial-1
-hc firewall delete-rule fed-trial-1 --direction in --protocol tcp --port 443 --source-ips 0.0.0.0/0 --source-ips ::/0
-hc firewall add-rule fed-trial-1 --direction in --protocol tcp --port 443 --source-ips <SPMS range>
-```
-
-Keep port 80 open: Let's Encrypt renews the certificates through it. When the setup is done, remove the rule for 22 in
-the same way. After that, use Tailscale SSH.
+Once the outbound IP range of the research environment's network is known, change the firewall rule for 443 from "any" to that range, in the server's
+firewall (the cloud provider's, or the host's). Keep 80 open for the certificate renewals (HTTP-01), and 22 only from
+the operators' addresses while it is needed. Then run the check below from an address in the range and from one
+outside it: only the first may reach 443.
 
 ## Check the deployment
 
-1. From a machine outside the tailnet, run `deploy/single-server/check-public.sh 46.224.121.88 <tailnet-host>`. Set
+1. From a machine outside the tailnet, run `ORCHESTRATOR_HOST=<public orchestrator host> AUTH_HOST=<public auth host> deploy/single-server/check-public.sh <public-ip> <tailnet-host>`. Set
    `ALLOW_SSH=1` while the port-22 rule exists. Every line must say `ok`.
 2. From a machine on the tailnet, open `https://<tailnet-host>:8441`. Log in as `reviewer-hospital-a`.
 3. Run `fed.sh ps -a`. `node-keys`, `aggregator-keys`, `seed-tres` and the seeds must have exited 0. `fed.sh logs
@@ -235,23 +226,23 @@ the same way. After that, use Tailscale SSH.
 
 ## What to send DAAMS
 
-Send these privately (1Password share, not email or chat):
+Send these privately (a password-manager share, not email or chat):
 
-- The orchestrator: `https://orchestrator.spe-lab.promptlyhealth.ai`. The TES API is `/v1/tasks`.
-- The token endpoint: `https://auth.spe-lab.promptlyhealth.ai/realms/Orchestrator/protocol/openid-connect/token`
+- The orchestrator: `https://orchestrator.example.org`. The TES API is `/v1/tasks`.
+- The token endpoint: `https://auth.example.org/realms/Orchestrator/protocol/openid-connect/token`
   (client credentials).
 - The client: `daams`, and its secret `DAAMS_CLIENT_SECRET`.
 - The hospital names and dataset ids from `hospitals.txt`.
 
 ## External orchestrator
 
-With `ORCHESTRATOR=external` the orchestrator runs at SPMS: Submission, its Keycloak (realm `Orchestrator`), Vault Transit
+With `ORCHESTRATOR=external` the orchestrator runs in the research environment: Submission, its Keycloak (realm `Orchestrator`), Vault Transit
 for task signing, Postgres and its results bucket. This server runs the hospitals (Agent, Egress, RustFS, Postgres, their
 Keycloak realms) and the aggregator. It only calls out, to two https addresses: nothing on the internet needs to reach it.
 
-### What SPMS opens and sets up
+### What the research environment opens and sets up
 
-Ask SPMS's SRE for:
+Ask the research environment's SRE for:
 
 - **Network:** incoming https from this server's address (and its IPv6 address, if their hostnames have AAAA records) to
   two hostnames, nothing else, and nothing toward us.
@@ -273,9 +264,9 @@ Ask SPMS's SRE for:
 - **Submission's settings:** `FederatedTaskSettings:ApprovedRunnerImages` = this server's `RUNNER_IMAGE` (with its
   digest), `SmallNumberMinimum` = 10, `DaamsSettings:BaseUrl` and DAAMS's API key; the pod must reach Lake Admin and trust
   its CA.
-- **Registering our node keys** (below), as SPMS's operator.
+- **Registering our node keys** (below), as the orchestrator's operator.
 
-DAAMS talks to SPMS's orchestrator directly, inside SPMS: SRE sends DAAMS Submission's address, the token URL and the
+DAAMS talks to the orchestrator directly, inside the research environment: SRE sends DAAMS Submission's address, the token URL and the
 `daams` client's secret, and checks once that a `daams` token works on `GET /v1/tasks`.
 
 ### Install
@@ -286,8 +277,8 @@ DAAMS talks to SPMS's orchestrator directly, inside SPMS: SRE sends DAAMS Submis
    `TASK_SIGNING_KEY_ID`, and the PEM at `TASK_SIGNING_KEY_FILE`. For the DAAMS lab set `HOSPITALS_FILE=hospitals.lab.txt`
    (the hospitals by NIF, with the Data Holder Portal's dataset UUIDs). The `local`-only keys are not needed.
 3. Run `install.sh`. It generates only this server's secrets: no Submission, Vault or DAAMS ones. Store the printed
-   ones in 1Password. There is no Vault to initialise.
-4. Send `/opt/federated/run/node-keys/node-keys.json` to SPMS's operator. It holds each node's public key and
+   ones in your password manager. There is no Vault to initialise.
+4. Send `/opt/federated/run/node-keys/node-keys.json` to the orchestrator's operator. It holds each node's public key and
    fingerprint only (`owner`, `kid`, `jwk`, `fingerprint`): the private keys never leave their volumes. The operator
    registers each with `POST /api/FederatedKeys/Register` (owner, jwk, fingerprint) after the TREs exist. Each must
    become `<owner>:1`, the key ID the nodes' settings name; if a different number comes back, tell us before going on.
@@ -299,15 +290,15 @@ DAAMS talks to SPMS's orchestrator directly, inside SPMS: SRE sends DAAMS Submis
    (`ALLOW_SSH=1` while the port-22 rule exists). No port may be open.
 2. `fed.sh ps -a`: `node-keys`, `aggregator-keys` and the seeds exited 0. Every Agent's log shows the trusted key
    `TASK_SIGNING_KEY_ID` and its polls; the aggregator's shows its polls.
-3. A study submitted at SPMS for the hospitals in the list reaches each hospital, runs on its own dataset and is
-   pooled. Until DAAMS's API key is set at SPMS, studies get 503 `permit_unavailable`.
+3. A study submitted in the research environment for the hospitals in the list reaches each hospital, runs on its own dataset and is
+   pooled. Until DAAMS's API key is set in the orchestrator, studies get 503 `permit_unavailable`.
 
 ### Known limit: the aggregator runs here
 
-In this mode the aggregator, which decrypts each hospital's result to pool them, runs on a Promptly server, so Promptly
-could read the hospitals' results. That is acceptable with synthetic data. Before real data the aggregator moves to SPMS:
-on Kubernetes, as one Job per run behind the Agent's code runner (not built yet), or on a VM with Docker that SPMS
-controls.
+In this mode the aggregator, which decrypts each hospital's result to pool them, runs on this server, so whoever
+operates this server could read the hospitals' results. That is acceptable with synthetic data. Before real data the
+aggregator moves to the research environment: on Kubernetes, as one Job per run behind the Agent's code runner (not
+built yet), or on a VM with Docker that the research environment's operator controls.
 
 ## Limits
 
@@ -317,4 +308,4 @@ controls.
 - **`KeycloakDemoMode=true`.** In this code it only lets the services call Keycloak over HTTP on the internal Docker
   network (`http://keycloak:8080`). It adds no demo users or data. `DemoMode` is `false`.
 - **Backups.** Postgres, RustFS and Vault data are Docker volumes on the server's disk. Nothing else is backed up.
-  The unseal keys and the root token are in 1Password.
+  The unseal keys and the root token are in your password manager.

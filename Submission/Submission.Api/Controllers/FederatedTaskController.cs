@@ -802,7 +802,7 @@ namespace Submission.Api.Controllers
             return Ok(task.ToTesTask());
         }
 
-        // TODO: researcher access scoped by study once study_id → project mapping exists
+        // Planned: researcher access scoped by study, once a mapping from study_id to project exists.
         [Authorize(Roles = "orchestrator-admin")]
         [HttpGet]
         [Route("GetTaskResult")]

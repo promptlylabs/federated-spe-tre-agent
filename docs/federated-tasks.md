@@ -343,13 +343,13 @@ Pooled document:
 
 #### Small numbers in the pooled result
 
-The researcher only ever gets the pooled result, so the small-number rules apply to it, after pooling, and not at each hospital: a cell of 3 at one hospital and 9 at another is a pooled cell of 12, which is safe to release. At the hospital nothing is withheld automatically; the hospital's reviewer approves the result, its ACRO evidence and the `aggregate()` that will combine it (see "Output approval"). The proposal for SPMS and the hospitals, with the trust model, is `docs/proposals/small-numbers-at-aggregation.md`.
+The researcher only ever gets the pooled result, so the small-number rules apply to it, after pooling, and not at each hospital: a cell of 3 at one hospital and 9 at another is a pooled cell of 12, which is safe to release. At the hospital nothing is withheld automatically; the hospital's reviewer approves the result, its ACRO evidence and the `aggregate()` that will combine it (see "Output approval"). The proposal for the research environment and the hospitals, with the trust model, is `docs/proposals/small-numbers-at-aggregation.md`.
 
 - **ACRO tables** (`site_analysis(df, acro)`; see `runner/README.md`, "ACRO tables") are pooled by the aggregator in its own process, with no researcher code: the hospitals' labels are merged (a label missing at a hospital counts 0 there), counts and sums are added, and means are the pooled sum over the pooled count. A pooled cell whose count is below `SmallNumberMinimum` is withheld (`null`), with its sum or mean. A table never keeps exactly one withheld cell: the pooled `n` is released, so that cell would be `n` minus the others; the smallest released cell is withheld with it (secondary suppression). Labels are sorted (as numbers when all are numbers), never in the hospitals' order, which would show which hospital had a category. Count and sum tables get row, column and grand totals over the released cells only (`null` when none is released); mean tables get none. `checks.withheldCells` counts the withheld cells.
 - **`aggregate()`'s values** (`result.value`) are not checked for small numbers: `checks.valueChecked` is always `false`, so the DAAMS export reviewer knows to check them.
 - **The pooled `n`**: a study whose hospitals' `n` add up to less than the minimum is not pooled at all (`small_numbers`, step 3). It is not retryable.
 
-The check protects against accidental disclosure. Code that pads the data it gives ACRO, or changes the evidence, can defeat it; only the reviewers, who see the code, catch that. Only the minimum threshold is applied; ACRO's dominance and p% rules on pooled sums and means come later. The minimum, `SmallNumberMinimum` (default 10), matches SPMS's ACRO threshold (`safe_threshold` 10 in the `thresholds.yaml` of SPMS's `jupyter-acro`, which the runner is built on), so researchers see the same rule in the SPE.
+The check protects against accidental disclosure. Code that pads the data it gives ACRO, or changes the evidence, can defeat it; only the reviewers, who see the code, catch that. Only the minimum threshold is applied; ACRO's dominance and p% rules on pooled sums and means come later. The minimum, `SmallNumberMinimum` (default 10), matches the research environment's ACRO threshold (`safe_threshold` 10 in the `thresholds.yaml` of the research environment's `jupyter-acro`, which the runner is built on), so researchers see the same rule in the SPE.
 
 Results are values, never files: for a graph, `aggregate()` returns the data behind it (bins and counts, points), and the researcher draws it in the SPE. Learning over several rounds is not supported (`fed.round` is 1).
 
@@ -470,11 +470,13 @@ If Submission cannot write the file, it answers 503 `storage_unavailable` and th
 
 The tag can be missing on a released file. This happens when the Agent does not get the 200 (a timeout after Submission saved the result, or an Agent restart), or when tagging fails. Submission then has the task as `released` and never gives it to the Agent again, so nothing adds the tag later. A missing tag does not mean the file was not released. To check, compare the TRE copy's SHA-256 with `result_sha256` from `GetTask`.
 
-TODO: re-tag released TRE copies that have no `released-key` (follow-up ticket).
+Planned follow-ups:
+
+- Re-tag released TRE copies that have no `released-key`.
 
 ## Output approval
 
-Every computed result is reviewed at the hospital before it leaves the TRE. The review happens in the Data Egress app (`Egress/`, forked from Swansea's DARE-Control). Native 5S-TES outputs are reviewed in the same app.
+Every computed result is reviewed at the hospital before it leaves the TRE. The review happens in the Data Egress app (`Egress/`, forked from DARE-Control). Native 5S-TES outputs are reviewed in the same app.
 
 Registering. After the Agent saves the result, it writes the review record (below) as pending, then calls the Egress API's `POST /api/DataEgress/AddNewDataEgress` with the task ID as `SubmissionId`, the kind `federated`, the study ID, the image and command followed by the researcher's code, the result bytes and their SHA-256. The Egress app keeps its own copy of the bytes, so the reviewer reads exactly what was registered, and the Egress app needs no access to `federated-outputs`. It keeps that copy and the code only while they may be needed: once the decision has reached the Agent (or the Agent refused it for good), it clears them after `FederatedReviewSettings:KeepResultDays` (default 30) of the Egress API, and a request the Agent withdrew is cleared at once. The request, decision, reason and SHA-256 stay, and the review page says the result was removed. The job runs at startup and then every hour. It refuses the registration (400) if the SHA-256 is not the hash of that UTF-8 text. A second registration of the same task is accepted as already done. Then the Agent writes the registration marker (below) and reports `waiting_for_output_approval`. If one of these fails, the task keeps its phase and the next poll goes on from where it stopped. If the registration keeps failing (the Egress app is down, unreachable or refuses it) for `EgressUnreachableGiveUpMinutes` (default 1440, one day) since the result was first sent for review, or since the Agent started if that is later, the task fails with `SYSTEM_ERROR` and `internal_error`. Its review is withdrawn first (see "Withdrawing"), because the Egress app may have saved the request even though the call failed. Each poll fetches one token for all its registrations.
 
@@ -559,13 +561,13 @@ This is the contract DAAMS builds against; tests fail when a field or code chang
 | `study_id`, `version`, `version_state` (`open`, `canceling`, `ended`), `deadline_at` | always |
 | `permit_ends_at` | when the data permit has an end date: the end of its last day (UTC); the deadline is never later |
 | `hospital.<tre>.task_id`, `hospital.<tre>.phase` | always, one pair per hospital in `fed.sites` |
-| `hospital.<tre>.n` | once the version has an outcome (no other hospital can release then, so the figures never change and an earlier read can't undo the masking), for each hospital that released and whose result the aggregator decrypted (only the aggregator can read it, so a version that ends without reaching the aggregator, such as `incomplete`, shows none): how many people its result is based on, or `"<minimum"` (`"<10"` by default) when fewer than the minimum (`FederatedTaskSettings:SmallNumberMinimum`). The pooled result's n is the sum of the released ones, so when exactly one hospital is below the minimum, the next-smallest is also shown as `"masked"`: subtraction then gives only the sum of two. For the SPMS reviewer in Lake Admin only: it must never reach the researcher or the SPE results folder, as each hospital approved its result to be combined, not released alone. Never a hospital's values. |
+| `hospital.<tre>.n` | once the version has an outcome (no other hospital can release then, so the figures never change and an earlier read can't undo the masking), for each hospital that released and whose result the aggregator decrypted (only the aggregator can read it, so a version that ends without reaching the aggregator, such as `incomplete`, shows none): how many people its result is based on, or `"<minimum"` (`"<10"` by default) when fewer than the minimum (`FederatedTaskSettings:SmallNumberMinimum`). The pooled result's n is the sum of the released ones, so when exactly one hospital is below the minimum, the next-smallest is also shown as `"masked"`: subtraction then gives only the sum of two. For the research environment's reviewer in Lake Admin only: it must never reach the researcher or the SPE results folder, as each hospital approved its result to be combined, not released alone. Never a hospital's values. |
 | `outcome`, `outcome_reason`, `outcome_message`, `outcome_at` | once the version has an outcome |
 | `stopped_by`, `stop_reason` | when a named person stopped the version: DAAMS's administrator's name and reason (`halted_by_administrator`), or `orchestrator` with no reason (`canceled_by_orchestrator`) |
 | `error_code` | when aggregation failed |
 | `error_line` | when aggregation failed with `code_error` at a known line: the line of `analysis.py` where the researcher's `aggregate()` failed (the same line as in `outcome_message`). A hospital's failure never carries a line: the code runs on its data before any review. |
 | `result_sha256` | once the study's result is stored (pooled, or one hospital's released as it is); DAAMS checks the file `GetStudyResult` returns against it |
-| `result_notes` | once a result pooled from 2 or more hospitals is stored: the codes of its notes, comma-separated (today only `duplicates_possible`), the same as the `notes` in the pooled file. DAAMS shows each in its own words, with the result in the SPMS review screen and in the study summary. Suggested wording for `duplicates_possible`: "Pooled from several hospitals: a person treated at more than one of them can be counted more than once." Never set for a one-hospital study. |
+| `result_notes` | once a result pooled from 2 or more hospitals is stored: the codes of its notes, comma-separated (today only `duplicates_possible`), the same as the `notes` in the pooled file. DAAMS shows each in its own words, with the result in the research environment's review screen and in the study summary. Suggested wording for `duplicates_possible`: "Pooled from several hospitals: a person treated at more than one of them can be counted more than once." Never set for a one-hospital study. |
 
 For a study summary, DAAMS reads the version's `outcome` first. Once a version has an outcome, its `version_state` is `canceling` while a hospital is still stopping its part, then `ended`, and its TES `state` is `CANCELING` until then, whatever the outcome. This happens with any outcome: parts are cancelled when the deadline passes, when too few results can still be released, and when an admin cancels. So `canceling` (and TES `CANCELING`) only says that hospitals are still stopping; it does not mean an admin cancelled the version.
 
@@ -580,7 +582,7 @@ For a study summary, DAAMS reads the version's `outcome` first. Once a version h
 
 `outcome_message` is a sentence for people saying why the version ended. An outcome DAAMS doesn't know is shown with that message.
 
-**A study with one hospital**: when the study's `fed.sites` names one hospital, its result is not pooled: `GetStudyResult` returns that hospital's result as its reviewer released it on its own (after the same checks as a pooled one). The SPMS review should say so. A study with several hospitals is always pooled from at least two released results.
+**A study with one hospital**: when the study's `fed.sites` names one hospital, its result is not pooled: `GetStudyResult` returns that hospital's result as its reviewer released it on its own (after the same checks as a pooled one). The research environment's review should say so. A study with several hospitals is always pooled from at least two released results.
 
 **By study**: `GET /v1/tasks?tag_key=fed.study_id&tag_value=<studyId>&view=BASIC` lists the study's versions, newest first, each with its metadata; the first is the current one.
 
@@ -630,7 +632,7 @@ Example:
 {
   "executors": [
     {
-      "image": "registry.promptly.health/promptly/federated-runner:2.0.1@sha256:e5d407c1afc4fae0cbb68f1ee42dd3fe1aa00f99a99011f866549f56fa1d2cdd",
+      "image": "<registry>/federated-runner:2.0.1@sha256:e5d407c1afc4fae0cbb68f1ee42dd3fe1aa00f99a99011f866549f56fa1d2cdd",
       "command": ["run-analysis", "/code/analysis.py", "/data/cohort_2024", "/outputs/result.json"]
     }
   ],
@@ -652,7 +654,7 @@ The code reaches only the hospitals in `fed.sites`, as it was submitted. The cod
 
 #### Before submission: what DAAMS runs in the researcher's SPE
 
-The researcher never builds a task. The code that is submitted is always `analysis.py` in the study's task folder in their SPE, written by hand or generated from their notebook with `convert-notebook`. A federated SPE runs the federated workbench (`spe-workbench-jupyter-acro-federated`, from SPMS's image repo): the hospitals' libraries, no package installation, and the commands below (see `runner/README.md`, "In the researcher's SPE"). When the researcher asks to submit, DAAMS:
+The researcher never builds a task. The code that is submitted is always `analysis.py` in the study's task folder in their SPE, written by hand or generated from their notebook with `convert-notebook`. A federated SPE runs the federated workbench (`spe-workbench-jupyter-acro-federated`, from the research environment's image repo): the hospitals' libraries, no package installation, and the commands below (see `runner/README.md`, "In the researcher's SPE"). When the researcher asks to submit, DAAMS:
 
 1. Runs `check-analysis --dataset <synthetic copy of a dataset the study names> <path>/analysis.py` in the researcher's SPE (without the path, `analysis.py` in the task folder), or without `--dataset` when the study has no synthetic data. The command checks the code (`site_analysis` defined, at most 262,144 bytes, not the unfilled template), runs the hospitals' default code scan (the Agent's Semgrep and `default.yaml`; a refusal is worded as a hospital's `unsafe_code`), runs `site_analysis` on the synthetic data, then, if the code defines it, `aggregate` on that result given once and then twice, as if one hospital and then two had returned it. Code without `aggregate` passes with a line saying it can only be used in a study with one hospital (a line starting `def aggregate(` that Python doesn't read as the function, in a string say, is refused: the orchestrator would try to run it); code whose `aggregate` fails with one result but passes with two passes with a line saying it can only be used in a study with more than one.
 2. Exit 1: shows the output, one line, to the researcher and submits nothing. The line names the function and the line of `analysis.py`, never a data value.
@@ -747,12 +749,12 @@ Intake signs each hospital's task when it accepts the study, and the hospital's 
 - **Expiry:** `exp` is the study version's deadline (`StudyTimeoutMinutes` after submission, fixed at intake). After it the version has ended and the part can't contribute, so a hospital refuses a replay of it (a restored backup, or whoever can answer the hospital's poll) once `exp` plus 5 minutes has passed. Within the deadline, the orchestrator's cancel and permit checks still apply.
 - **Not covered:** whoever controls the orchestrator's server can use its Vault login, so can get any task signed; the hospital's own checks, isolation and its reviewer still stand between such a task and any data leaving. The HDAB approver does not sign by hand (spec §5.5): the orchestrator signs once DAAMS has approved the study (Dev 15 decision 20).
 
-Settings, Submission (`TaskSigning`): `VaultAddress` (none: every study is refused with `signing_unavailable`, logged at startup), `Mount` (`federated-transit`), `KeyName` (`task-signing`), `AuthMethod` (`approle`, or `kubernetes` on the SPMS cluster), `RoleId` or `RoleIdPath`, `SecretId` or `SecretIdPath`, `KubernetesRole`, `TimeoutSeconds` (2). The Vault policy needs only `update` on `federated-transit/sign/task-signing` and `read` on `federated-transit/keys/task-signing`.
+Settings, Submission (`TaskSigning`): `VaultAddress` (none: every study is refused with `signing_unavailable`, logged at startup), `Mount` (`federated-transit`), `KeyName` (`task-signing`), `AuthMethod` (`approle`, or `kubernetes` on the research environment's cluster), `RoleId` or `RoleIdPath`, `SecretId` or `SecretIdPath`, `KubernetesRole`, `TimeoutSeconds` (2). The Vault policy needs only `update` on `federated-transit/sign/task-signing` and `read` on `federated-transit/keys/task-signing`.
 
 Vault requirements for a deployment:
 
 - **The login works only from Submission.** With AppRole, set `secret_id_bound_cidrs` and `token_bound_cidrs` to Submission's address, so a copied secret is useless elsewhere; with Kubernetes auth, bind the role to Submission's service account and namespace. The dev stack binds the AppRole to Submission's fixed address (`dev/federated/README.md`).
-- **Vault's audit log is on** (an audit device), shipped to SPMS's log store, with an alert when the number of signatures is unusual (far above the number of studies DAAMS submits, or at hours it doesn't). A compromised orchestrator signing tasks then gets noticed. The dev stack writes the audit log to Vault's own output.
+- **Vault's audit log is on** (an audit device), shipped to the research environment's log store, with an alert when the number of signatures is unusual (far above the number of studies DAAMS submits, or at hours it doesn't). A compromised orchestrator signing tasks then gets noticed. The dev stack writes the audit log to Vault's own output.
 - **Only Submission can read the AppRole secret;** hospitals get only the public keys.
 
 Settings, Agent (`TaskSigning`): `TrustedKeys`, a list of `KeyId` and `Pem` (for example `TaskSigning__TrustedKeys__0__KeyId=task-signing:1` and `TaskSigning__TrustedKeys__0__Pem=<PEM public key>`; a key id contains `:`, which settings can't take as a name), and `TrustedKeysPath`, a JSON file mapping key id to PEM (`{"task-signing:1": "-----BEGIN PUBLIC KEY-----…"}`), read at startup. With no key, the Agent logs an error and refuses every task. Only the hospital may set these; the orchestrator must never be able to.
@@ -882,7 +884,9 @@ The file is stored under the key `<treId>/<taskId>/<sha256>.c4gh` in the orchest
 
 `GET /api/FederatedTask/GetTaskResult?id=<taskId>` needs `orchestrator-admin`. It reads the file from the orchestrator bucket, checks its SHA-256 against the stored ciphertext's, and returns it as the attachment `<taskId>.c4gh` (`application/octet-stream`) with `X-Content-Type-Options: nosniff`: the ciphertext, which only the aggregator can decrypt. The errors are in the table above: 404 `task_not_found` or `result_not_found`, 503 `storage_unavailable`, and 500 `internal_error` when the file fails the check.
 
-TODO: researcher access scoped by study once study_id → project mapping exists
+Planned follow-ups:
+
+- Researcher access scoped by study, once a mapping from `study_id` to project exists.
 
 ### Error codes
 
@@ -951,7 +955,7 @@ A TRE that has federated tasks cannot be deleted. The tasks are the record of wh
 
 ### Approved images
 
-Set `FederatedTaskSettings:ApprovedImages` to the executor images that this TRE accepts. For example, as an environment variable: `FederatedTaskSettings__ApprovedImages__0=registry.promptly.health/promptly/federated-runner:<version>@sha256:<digest>`. A single value also works, with images separated by commas: `FederatedTaskSettings__ApprovedImages=registry.promptly.health/promptly/federated-runner:<version>@sha256:<digest>`. A single value replaces any indexed entries, for example those in `appsettings`. Matching is exact and case-sensitive. Entries are trimmed, and blank entries are ignored.
+Set `FederatedTaskSettings:ApprovedImages` to the executor images that this TRE accepts. For example, as an environment variable: `FederatedTaskSettings__ApprovedImages__0=<registry>/federated-runner:<version>@sha256:<digest>`. A single value also works, with images separated by commas: `FederatedTaskSettings__ApprovedImages=<registry>/federated-runner:<version>@sha256:<digest>`. A single value replaces any indexed entries, for example those in `appsettings`. Matching is exact and case-sensitive. Entries are trimmed, and blank entries are ignored.
 
 There is no default, because the site approves the images. Only `appsettings.Development*.json` lists the runner image. If the list is not set, the Agent logs an error. A task that fails the profile is still rejected. Other new tasks are not run or reported. They keep their phase and run when the list is set. A task whose result file is already saved still goes on to output approval. Every federated task runs in the runner image, so a list without it rejects every federated task at this TRE with `image_not_approved`. The Agent cannot tell a deliberate refusal from a typo, so at startup it logs an error when the list is set but has no image named `federated-runner` (with any registry prefix and tag).
 
@@ -985,7 +989,7 @@ Semgrep makes the Agent image larger: about 980 MB instead of about 420 MB. The 
 
 ### Runner image
 
-The runner, `registry.promptly.health/promptly/federated-runner:<version>` (published from this repository; sites approve it by its full name with its digest, see `runner/README.md`, "Publishing to Harbor"; the dev stack builds it locally as `federated.local/spms-datalake/federated-runner:<version>`; the version is in `images/versions.env`), is the image that a researcher's Python code runs in at the hospital. The researcher's SPE is a notebook that `spms-spe-operator-go` starts from SPMS's `jupyter-acro` (Open Data Hub 2025b, Python 3.12, plus ACRO 1.1.0 with SPMS's thresholds). At the hospital, a version of the same operator on OpenShift will start a locked-down pod from the runner. The runner is built on `jupyter-acro` without its researcher-facing parts (the Jupyter server, JupyterLab, the kernel and their extensions), so it has the SPE's Python, libraries and ACRO thresholds (see the runner README, "Base image"). It has no package installers, and one command: `run-analysis <code.py> <dataset dir> <result.json>`. The command checks the dataset against its `schema.json`, calls the researcher's `site_analysis(df)`, checks the return value and writes `result.json`. No error message contains a data value. The Agent starts it for a code task (see "Running a code task"), so `ApprovedImages` must list it. See [`runner/README.md`](../runner/README.md) for the command, the `result.json` format, the error codes, the pod settings and the tests.
+The runner, `<registry>/federated-runner:<version>` (published from this repository; sites approve it by its full name with its digest, see `runner/README.md`, "Publishing the runner"; the dev stack builds it locally as `federated.local/spms-datalake/federated-runner:<version>`; the version is in `images/versions.env`), is the image that a researcher's Python code runs in at the hospital. The researcher's SPE is a notebook that `spms-spe-operator-go` starts from the research environment's `jupyter-acro` (Open Data Hub 2025b, Python 3.12, plus ACRO 1.1.0 with the research environment's thresholds). At the hospital, a version of the same operator on OpenShift will start a locked-down pod from the runner. The runner is built on `jupyter-acro` without its researcher-facing parts (the Jupyter server, JupyterLab, the kernel and their extensions), so it has the SPE's Python, libraries and ACRO thresholds (see the runner README, "Base image"). It has no package installers, and one command: `run-analysis <code.py> <dataset dir> <result.json>`. The command checks the dataset against its `schema.json`, calls the researcher's `site_analysis(df)`, checks the return value and writes `result.json`. No error message contains a data value. The Agent starts it for a code task (see "Running a code task"), so `ApprovedImages` must list it. See [`runner/README.md`](../runner/README.md) for the command, the `result.json` format, the error codes, the pod settings and the tests.
 
 ### Output approval
 
@@ -994,7 +998,7 @@ Every result waits for a reviewer, so a site must run the Data Egress app (`Egre
 - **Keycloak realm for the Egress app** (`Data-Egress`): realm roles `data-egress-admin` (reviewers) and `tre-admin`; a reviewer user per person with `data-egress-admin`; the clients `Data-Egress-API` and `Data-Egress-UI`. The UI client must put the realm roles in the ID token (a realm-role mapper with "Add to ID token" on, claim `realm_access.roles`). Without it every page of the UI says "access denied".
 - **Agent → Egress app.** A confidential client in the Egress realm with a service account that has `tre-admin`, and an audience mapper (type "Audience", included client audience `Data-Egress-API`, added to the access token). The Egress API accepts only tokens whose audience is in its `DataEgressKeyCloakSettings:ValidAudiences`; without the mapper every registration gets 401, and after `EgressUnreachableGiveUpMinutes` the tasks fail. The dev realm's `tre-agent` client is an example. Set the Agent's `FederatedEgressSettings:BaseUrl` to that realm (for example `https://<keycloak>/realms/Data-Egress`), `ClientId` and `ClientSecret` to the client, and `ApiEndpoints:EgressApiUrl` to the Egress API. Without them the Agent holds every result and logs an error once per poll.
 - **Egress app → Agent.** A user in the TRE realm with the realm role `data-egress-admin`, stored in the Egress app with `TreCredentials/UpdateCredentials`, and a client in the TRE realm whose tokens carry an audience listed in the Agent's `TreKeyCloakSettings:ValidAudiences`. Set the Agent's `FederatedTaskSettings:EgressAccount` to this user's username: the Agent records decisions only from it, and a hospital Agent refuses to start without it. Give `data-egress-admin` in the TRE realm only to this login too.
-- **Egress app settings.** The shipped `appsettings.json` files point at Swansea's Keycloak and at localhost, so set all of these, or the Egress app sends the stored login and its secrets elsewhere:
+- **Egress app settings.** The shipped `appsettings.json` files point at the upstream project's Keycloak and at localhost, so set all of these, or the Egress app sends the stored login and its secrets elsewhere:
   - Egress API: `TreKeyCloakSettings:BaseUrl`, `ClientId` and `ClientSecret` (the TRE realm and the client above), `TreAPISettings:Address` (the Agent), and `DataEgressKeyCloakSettings:Authority`, `MetadataAddress`, `BaseUrl`, `ClientId`, `ClientSecret` and `ValidAudiences` (the Egress realm, for reviewers' tokens).
   - Egress UI: `DataEgressKeyCloakSettings` (the Egress realm and the UI client) and `DataEgressAPISettings:Address` (the Egress API). Optional: `HospitalName`, shown in the header so a reviewer always sees whose requests these are. The UI loads no fonts or scripts from outside the hospital.
 - **Encryption key.** The Egress API encrypts that stored login with `EncryptionSettings:Key` (a Base64 AES key of 16, 24 or 32 bytes). There is no default; the API does not start without it. Keep it secret, and store the login again if the key changes.
@@ -1113,7 +1117,9 @@ Upgrading to task phases: deploy Submission.Api before (or together with) the Ag
 
 Upgrading to study versions: the migration `AddFederatedStudyVersions` deletes every existing federated task, with its phase history, because a task now belongs to a study version and old tasks have none. Their result files stay in `federated-results` but no API call reaches them. `Enqueue` now returns a version ID, and `Cancel` takes one.
 
-TODO: store results in the project's output bucket once study_id → project mapping exists
+Planned follow-ups:
+
+- Store results in the project's output bucket, once a mapping from `study_id` to project exists.
 
 ### Code-task intake settings
 
@@ -1121,12 +1127,12 @@ What a code task may ask for is set in the section `FederatedTaskSettings`:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `ApprovedRunnerImages` | none | The executor images a code task may use. Exact, case-sensitive match. Set it per deployment, for example `FederatedTaskSettings__ApprovedRunnerImages__0=registry.promptly.health/promptly/federated-runner:<version>@sha256:<digest>`; the dev stack's Compose file sets it from `RUNNER_VERSION` in `images/versions.env`. Empty refuses every code task, and Submission logs a warning at start. Outside Development it also warns when an image is in the dev registry `federated.local/`, which hospitals cannot pull. |
+| `ApprovedRunnerImages` | none | The executor images a code task may use. Exact, case-sensitive match. Set it per deployment, for example `FederatedTaskSettings__ApprovedRunnerImages__0=<registry>/federated-runner:<version>@sha256:<digest>`; the dev stack's Compose file sets it from `RUNNER_VERSION` in `images/versions.env`. Empty refuses every code task, and Submission logs a warning at start. Outside Development it also warns when an image is in the dev registry `federated.local/`, which hospitals cannot pull. |
 | `MaxCpuCores` | `4` | The largest `resources.cpu_cores`. |
 | `MaxRamGb` | `16` | The largest `resources.ram_gb`. |
 | `MaxDiskGb` | `20` | The largest `resources.disk_gb`. |
 | `StudyTimeoutMinutes` | `10080` (7 days) | A study version's deadline, from intake (see "Studies and versions"). |
-| `SmallNumberMinimum` | `10` | A released hospital's n below it is shown to DAAMS as `"<minimum"` (`hospital.<tre>.n`), and with exactly one such hospital the next-smallest as `"masked"`. Keep it equal to the aggregator's `SmallNumberMinimum` and to SPMS's ACRO minimum. A value below 1 is used as 1, with a warning at startup. |
+| `SmallNumberMinimum` | `10` | A released hospital's n below it is shown to DAAMS as `"<minimum"` (`hospital.<tre>.n`), and with exactly one such hospital the next-smallest as `"masked"`. Keep it equal to the aggregator's `SmallNumberMinimum` and to the research environment's ACRO minimum. A value below 1 is used as 1, with a warning at startup. |
 | `StudySweepSeconds` | `300` | How often the sweep decides study versions' outcomes. |
 | `AggregationTimeoutMinutes` | `1440` (24 hours) | How long a version ready for aggregation may wait before it fails with `aggregation_timeout` (see "Pooling the results"). |
 | `KeyValidityDays` | `365` | How long a node key is valid from registration, unless the operator sets an earlier `expires_at` (see "Key expiry"). |
@@ -1161,7 +1167,7 @@ The aggregator is an Agent.Api deployment with `FederatedTaskSettings:Role = Agg
 - the crypt4gh private key that every hospital encrypts to: `FederatedTaskSettings:AggregatorPrivateKeyPath` and its `AggregatorKeyPassphrase`, with `Crypt4ghPath` (default `/opt/crypt4gh/bin/crypt4gh`) and `Crypt4ghTimeoutSeconds` (default 60). Without the key it can't decrypt any result, and every version fails with `result_unreadable`. Hospitals configure the matching public key as `AggregatorPublicKeyPath`;
 - `ApiEndpoints:SubmissionApiUrl`;
 - `FederatedTaskSettings:ApprovedImages` (required in this role), `DockerEndpoint`, `MaxRunMinutes`, `MaxConcurrentRuns` and the run limits, as a hospital Agent;
-- `FederatedTaskSettings:SmallNumberMinimum` (default `10`): the fewest people a pooled result and a pooled ACRO cell may be based on (see "Small numbers in the pooled result"). A value below 1 is used as 1, and the Agent logs it at startup. There is no other floor: SPMS runs the aggregator and chooses the value. The spec's refusal of less protective values (§4.6) is deliberately not built;
+- `FederatedTaskSettings:SmallNumberMinimum` (default `10`): the fewest people a pooled result and a pooled ACRO cell may be based on (see "Small numbers in the pooled result"). A value below 1 is used as 1, and the Agent logs it at startup. There is no other floor: the research environment's operator runs the aggregator and chooses the value. The spec's refusal of less protective values (§4.6) is deliberately not built;
 - its own databases (Hangfire must not share a hospital Agent's).
 
 It skips the hospital-only setup: no dataset or output buckets, no Egress, no `TreName`. It does scan the code, with its own rule file (see step 3 above). It has the same security note as a hospital Agent: the Docker socket is root on its host; production moves to the research environment's SPE operator, as hospitals move to theirs.
@@ -1171,7 +1177,7 @@ Every container and volume carries the label `fed.owner` (`hospital` or `aggrega
 ## Security
 
 Who may access the orchestrator, what each role and each infrastructure access allows, which logs record it and how
-SPMS audits it: `docs/orchestrator-access.md`.
+it is audited: `docs/orchestrator-access.md`.
 
 Trust boundaries:
 
@@ -1198,7 +1204,7 @@ Integrity:
 
 Known risks:
 
-- Automatic disclosure control covers ACRO tables and the pooled `n` only (see "Small numbers in the pooled result"): pooled cells under the minimum are withheld, a study whose pooled `n` is under the minimum is not pooled, and the review page highlights small ACRO cells at each hospital. Other values the code returns are not checked: the hospital's reviewer and the SPMS export reviewer must catch a value about very few people, or one person's exact value.
+- Automatic disclosure control covers ACRO tables and the pooled `n` only (see "Small numbers in the pooled result"): pooled cells under the minimum are withheld, a study whose pooled `n` is under the minimum is not pooled, and the review page highlights small ACRO cells at each hospital. Other values the code returns are not checked: the hospital's reviewer and the research environment's export reviewer must catch a value about very few people, or one person's exact value.
 - Error reports are not reviewed. Error reports (`EXECUTOR_ERROR`, `SYSTEM_ERROR`, input-check rejections) leave without review. The researcher's code can put data in an exception or in its output, so the Agent never forwards text the code produced: the orchestrator gets a fixed code and message, and the details stay in the TRE logs. The cost is that a researcher sees only the kind of failure (see "Running a code task"). The container's stdout and stderr are never kept.
 - The code scan is not complete. Static analysis of Python can't catch every way to reach the network, files or the system, so code that gets past it still runs only in the locked-down container. `dev/federated/README.md` lists the known gaps of the default rules.
 - The Agent has the Docker socket, which is root-equivalent on the host, and `/outputs` has no size limit beyond the per-file cap. Both are PoC limits (see "Running a code task").
@@ -1206,10 +1212,9 @@ Known risks:
 - Any `orchestrator-admin` user can read the pooled result of every study. A hospital's own result is readable only by the aggregator: whoever holds its private key (and its passphrase) can read every hospital's result, so it is given to the aggregator only.
 - Orphan files. Submission writes the file before it saves the `released` phase. If the row save fails, or a concurrent report wins, the file stays in the orchestrator bucket with no row that points to it. The key holds the SHA-256, so it never overwrites another result. No API call can reach an orphan. An orchestrator admin can find and delete orphans in the bucket.
 
-TODO: researcher access scoped by study once study_id → project mapping exists
-
 Planned follow-ups:
 
+- Researcher access scoped by study, once a mapping from `study_id` to project exists.
 - A rule for the TRE name in `SaveTre`.
 - Separate storage credentials for the Agent.
 
@@ -1239,7 +1244,7 @@ Removal:
 
 A key expires like a certificate. Each key has an `expires_at`, `KeyValidityDays` (default 365) after its registration unless the operator set an earlier date; keys registered before expiry existed expire 365 days after `added_at`. From that moment the JWKS leaves the key out and Submission refuses releases signed with it (`invalid_signature`). The sweep (every `StudySweepSeconds`) then removes it from the registry as `expired`, as of its expiry date, with a `key_removed` audit entry whose actor is the orchestrator, and clears Keycloak's key cache, so a key Keycloak already knew stops logging in too. The node can't log in until a new key is registered.
 
-From `KeyWarnDays` (default 30) before its expiry a key is listed with `expiring: true`, and the sweep logs a warning for it once a day (`Federated keys: <kid> expires at …`). To rotate before then: the hospital gives SPMS a new public key, SPMS registers it, the hospital moves its Agent to the new key (`KeyId`), and SPMS removes the old one as `rotated`. The node keeps logging in throughout, and results signed with the old key stay valid.
+From `KeyWarnDays` (default 30) before its expiry a key is listed with `expiring: true`, and the sweep logs a warning for it once a day (`Federated keys: <kid> expires at …`). To rotate before then: the hospital gives the orchestrator's operator a new public key, the operator registers it, the hospital moves its Agent to the new key (`KeyId`), and the operator removes the old one as `rotated`. The node keeps logging in throughout, and results signed with the old key stay valid.
 
 ### Login records
 
@@ -1257,7 +1262,7 @@ The registry and the Keycloak client name the TRE's keys by its name. After a re
 
 Clients that existed before this change keep their client secret: Submission doesn't change an existing client. For each hospital's client and `federated-aggregator`:
 
-1. The node makes its key pair and gives SPMS the public key and its fingerprint. An operator registers it (`Register`, owner the TRE's name or `aggregator`).
+1. The node makes its key pair and gives the orchestrator's operator the public key and its fingerprint. An operator registers it (`Register`, owner the TRE's name or `aggregator`).
 2. In Keycloak, on the client's "Credentials" tab, set "Client Authenticator" to "Signed Jwt" and the algorithm to `ES256`. On the "Keys" tab, turn on "Use JWKS URL" and set it to `<FederatedKeys:JwksBaseUrl>/api/FederatedKeys/<owner>/jwks`. Then regenerate the client secret and don't hand it out, so the former secret no longer logs in.
 3. Set the node's `SubmissionKeyCloakSettings:PrivateKeyPath` and `KeyId` (`<owner>:<n>`), remove its `ClientSecret`, and restart it.
 4. On Submission, set `FederatedKeys:JwksBaseUrl`, and give its `KeycloakAdmin` account the realm-management role `manage-realm`.
@@ -1268,7 +1273,7 @@ Do all hospitals and the aggregator together: a node with a key but a client tha
 
 A third party can check that a hospital released a result, and which one, without the orchestrator's database:
 
-1. Get the hospital's public key and its fingerprint from the hospital, or from its participation agreement with SPMS. Compute the key's RFC 7638 thumbprint, and make sure that it is the published fingerprint.
+1. Get the hospital's public key and its fingerprint from the hospital, or from its participation agreement with the orchestrator's operator. Compute the key's RFC 7638 thumbprint, and make sure that it is the published fingerprint.
 2. Compute the SHA-256 of the stored `.c4gh` file. It must equal the statement's `ciphertext_sha256`.
 3. Verify the JWS (`ES256`) with the public key. The statement's `task_id` and `tre` name the release. The signature is in `GetTask` and `GetStudyAudit` (orchestrator admins and auditors), and the stored file in `GetTaskResult`.
 4. The file is crypt4gh (authenticated encryption): the signed ciphertext fixes the plaintext, which only the aggregator can read.

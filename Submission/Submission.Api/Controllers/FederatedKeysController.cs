@@ -13,7 +13,7 @@ using Submission.Api.Services.Contract;
 namespace Submission.Api.Controllers
 {
     /// <summary>
-    /// The hospitals' and the aggregator's public keys (ANZE-6014). An operator registers a key with the fingerprint the
+    /// The hospitals' and the aggregator's public keys. An operator registers a key with the fingerprint the
     /// hospital gave, and removes it as rotated or compromised; keys are never replaced or deleted. Keycloak reads each
     /// owner's current keys from the JWKS route, so the hospitals log in with their own keys.
     /// </summary>

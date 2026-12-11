@@ -1,12 +1,12 @@
 name: Release the runner image to Harbor
 
-# Builds the runner (runner/) on SPMS's jupyter-acro from the submodule at SPMS_TAG, checks it with runner/test.sh (the
-# workbench drift check, the unit tests and the image checks), and publishes it to Promptly's Harbor as
-# promptly/federated-runner:<RUNNER_VERSION> from images/versions.env. The job summary gives the name with its digest:
+# Builds the runner (runner/) on the research environment's jupyter-acro from the submodule at SPMS_TAG, checks it with
+# runner/test.sh (the workbench drift check, the unit tests and the image checks), and publishes it to the project's image
+# registry as <registry>/federated-runner:<RUNNER_VERSION> from images/versions.env. The job summary gives the name with its digest:
 # what each site approves. A published version is never replaced: images/publish-runner.sh refuses, and the release
-# stops before the build. Harbor accepts pushes only from GitHub's runners, so this is how the runner is published.
+# stops before the build. The registry accepts pushes only from GitHub's runners, so this is how the runner is published.
 #
-# Runs in the `release` environment, limited to main, which holds the Harbor robot (HARBOR_USERNAME / HARBOR_PASSWORD)
+# Runs in the `release` environment, limited to main, which holds the registry's robot account (HARBOR_USERNAME / HARBOR_PASSWORD)
 # and the read-only deploy key of the private submodule spms-spe-workbench-images (SPMS_IMAGES_DEPLOY_KEY).
 
 on:

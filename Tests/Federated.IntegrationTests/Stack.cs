@@ -316,7 +316,7 @@ public sealed class OtherTreAgent
 }
 
 /// <summary>
-/// The crypt4gh CLI, for the tests that stand in for a hospital. Installed in the test container (see the ANZE-6226 plan);
+/// The crypt4gh CLI, for the tests that stand in for a hospital. Installed in the test container;
 /// the stack copies the aggregator's public key to dev/federated/.keys.
 /// </summary>
 public static class Crypt4gh

@@ -4,7 +4,7 @@
 with a fixed seed per file, so it needs no disclosure review. If data like this is ever made from real data, it does.
 
 The demo's question: among people with type 2 diabetes, are those whose HbA1c is poorly controlled admitted to hospital
-for a diabetes complication more often in the following 12 months? SPMS already computes HbA1c control centrally, but
+for a diabetes complication more often in the following 12 months? The research environment already computes HbA1c control centrally, but
 not this: it links each person's primary care HbA1c to their hospital admissions, and only the ULS that holds both can
 make that link. So the analysis runs where the data is.
 
@@ -16,7 +16,7 @@ followed in its primary care (ICPC-2 T90), already linked to its own hospital ad
 | `hospital-a/` | 1,500 | Hospital A's extract (`t2d_hospital_a` on the dev stack): urban, best controlled |
 | `hospital-b/` | 1,100 | Hospital B's extract (`t2d_hospital_b`) |
 | `hospital-c/` | 700 | Hospital C's extract (`t2d_hospital_c`): rural, worst controlled |
-| `spe/` | 300 | The synthetic copy for the researcher's SPE, which SPMS places there |
+| `spe/` | 300 | The synthetic copy for the researcher's SPE, which the research environment places there |
 
 Each folder has `cohort.csv` and the same `schema.json`:
 

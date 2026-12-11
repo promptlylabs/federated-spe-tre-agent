@@ -42,10 +42,7 @@ const request = async <T>(url: string, options: RequestOptions = {}) => {
   });
 
   const contentType = response.headers.get("Content-Type");
-  // TODO: add error handling for the response
-  // Maybe we have to get the json response, extract the error message and return it as a string
   if (!response.ok) {
-    // TODO: const errorResponse = await response.json();
     let errorMessage = "An error occurred";
     if (
       contentType &&

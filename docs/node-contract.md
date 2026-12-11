@@ -2,9 +2,8 @@
 
 | | |
 |---|---|
-| Status | Draft, 2026-12-11 (ANZE-6134; key login and signed releases ANZE-6014; signature without the plaintext's hash ANZE-6297) |
-| Owner | Rita Peixoto |
-| For | Hospitals that build their own node, SPMS (to put the obligations in each hospital's agreement), and reviewers |
+| Status | Draft, 2026-12-11 (key login and signed releases; signature without the plaintext's hash) |
+| For | Hospitals that build their own node, the orchestrator's operator (to put the obligations in each hospital's agreement), and reviewers |
 
 The orchestrator's side (who may access it, its roles and logs) is in `docs/orchestrator-access.md`.
 
@@ -24,8 +23,8 @@ What to claim, and what not: **a standard TES API for submitters, and the TES ta
 2. The orchestrator knows the node by that client: each registered hospital (TRE) has one Keycloak client. The node's identity comes from its token, never from a request's content.
 3. The node logs in with its own key, not a client secret (RFC 7523, Keycloak "Signed JWT"). The key is an EC P-256 key pair. The node signs a client assertion (ES256, `iss` and `sub` the client ID, `aud` Keycloak's issuer for the realm, a new `jti`, valid at most 60 seconds) with its private key, and sends it as `client_assertion` with `client_assertion_type` `urn:ietf:params:oauth:client-assertion-type:jwt-bearer`. The assertion's header names the key (`kid`, for example `hospital-a:1`). The client has no secret.
 4. The private key must never leave the node. It must not be in a bucket, an image, a repository or a message. Where the node keeps it (a file, a secret store, an HSM) is the hospital's decision. Whoever holds it acts as the hospital.
-5. The hospital gives SPMS the public key and its fingerprint (the RFC 7638 JWK thumbprint, SHA-256, base64url, written `SHA256:<value>`). An SPMS operator registers it in the orchestrator's key registry, which numbers it (`<tre>:<n>`). The hospital also publishes the fingerprint outside the orchestrator, in its participation agreement with SPMS: that is what lets a third party trust the key without trusting the orchestrator.
-6. To change its key, the hospital gives SPMS the new public key; once it is registered, the hospital asks SPMS to remove the old one as `rotated`. If the private key may have been copied, the hospital tells SPMS at once, and SPMS removes it as `compromised`. A removed key stops logging in at once, and the orchestrator refuses new releases signed with it. Each key also expires, one year after it is registered unless SPMS sets an earlier date: from 30 days before, SPMS is warned, and the hospital must have given its new key by then, or it can't log in or release from the expiry date until it does. Results a `rotated` or expired key signed stay valid. Results a `compromised` key signed that are not pooled yet are never pooled.
+5. The hospital gives the orchestrator's operator the public key and its fingerprint (the RFC 7638 JWK thumbprint, SHA-256, base64url, written `SHA256:<value>`). An operator registers it in the orchestrator's key registry, which numbers it (`<tre>:<n>`). The hospital also publishes the fingerprint outside the orchestrator, in its participation agreement with the orchestrator's operator: that is what lets a third party trust the key without trusting the orchestrator.
+6. To change its key, the hospital gives the operator the new public key; once it is registered, the hospital asks the operator to remove the old one as `rotated`. If the private key may have been copied, the hospital tells the operator at once, and the operator removes it as `compromised`. A removed key stops logging in at once, and the orchestrator refuses new releases signed with it. Each key also expires, one year after it is registered unless the operator sets an earlier date: from 30 days before, the operator is warned, and the hospital must have given its new key by then, or it can't log in or release from the expiry date until it does. Results a `rotated` or expired key signed stay valid. Results a `compromised` key signed that are not pooled yet are never pooled.
 
 ## 3. Fetching work
 
@@ -104,8 +103,8 @@ Error codes and messages come from the fixed list in `docs/federated-tasks.md` (
 
 ### Where the run happens
 
-16. A node may run the code with any technology (Docker, Kubernetes, SPMS's SPE operator, or its own TES server such as Funnel or TESK) **if** obligations 6 to 8 and 13 hold. With a TES server, the hospital must configure it for isolation and must turn off the keeping of executor logs: TES servers keep them by default.
-17. The hospital is responsible for these obligations on its own infrastructure. The hospital's agreement with SPMS states them.
+16. A node may run the code with any technology (Docker, Kubernetes, the research environment's SPE operator, or its own TES server such as Funnel or TESK) **if** obligations 6 to 8 and 13 hold. With a TES server, the hospital must configure it for isolation and must turn off the keeping of executor logs: TES servers keep them by default.
+17. The hospital is responsible for these obligations on its own infrastructure. The hospital's agreement with the orchestrator's operator states them.
 
 ## 7. The reference implementation: our Agent
 
@@ -117,7 +116,7 @@ Our Agent (`Agent/Agent.Api`) does all of the above:
 | Key login (section 2) | `KeycloakCommon` with `ClientAssertion`; the key from `SubmissionKeyCloakSettings` `PrivateKeyPath` and `KeyId` |
 | Signature (1) | `DoFederatedTaskWork` with `TaskSignature` and the keys in `TrustedTaskKeys` |
 | Profile and hash (2), images (3), code scan (4), dataset (5) | `DoFederatedTaskWork`, `SemgrepCodeScanner`, `FederatedInputChecks` |
-| Isolated run (6), no logs kept (7), result format (8) | `DockerCodeRunner` and the runner image `registry.promptly.health/promptly/federated-runner:<version>@sha256:<digest>` (`runner/README.md`, "Publishing to Harbor"); in production, SPMS's SPE operator starts the same image with the same rules |
+| Isolated run (6), no logs kept (7), result format (8) | `DockerCodeRunner` and the runner image `<registry>/federated-runner:<version>@sha256:<digest>` (`runner/README.md`, "Publishing the runner"); in production, the research environment's SPE operator starts the same image with the same rules |
 | Review (9, 10) | Registration with the hospital's Egress app; the reviewer's decision bound to the result's SHA-256; the release signed by `ReleaseSigner` with `ReleaseStatement` |
 | Cancellation and clean-up (12, 13) | `DoFederatedTaskWork`, `CodeExecution` |
 | Clean-up report (14) | The clean-up record `federated-outputs/<taskId>.cleanup.json` (`CleanupRecords`), sent by `DoFederatedTaskWork` |

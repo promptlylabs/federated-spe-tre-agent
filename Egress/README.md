@@ -5,7 +5,7 @@ work wants to take out of a Trusted Research Environment. It is made of a Data
 Egress API (`Data-Egress-API`) and a Data Egress UI (`Data-Egress-UI`). Both use
 the repository's shared library, `Shared/FiveSafesTes.Core`.
 
-This code is forked from Swansea University's
+This code is forked from
 [DARE-Control](https://github.com/SwanseaUniversityMedical/DARE-Control), which
 is licensed under Apache 2.0 (see `NOTICE` and the repository's `licenses/Apache-2.0.txt`). It was
 copied from `src/BL`, `src/Data-Egress-API` and `src/Data-Egress-UI` at upstream

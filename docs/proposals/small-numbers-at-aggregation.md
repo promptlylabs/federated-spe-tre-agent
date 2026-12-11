@@ -2,10 +2,9 @@
 
 | | |
 |---|---|
-| Status | First delivery built (ANZE-6142), with encryption to the aggregator (ANZE-6226) and the audit trail (ANZE-6223); the dominance and p% rules and the other next deliveries in section 10 are still open |
+| Status | First delivery built, with encryption to the aggregator and the audit trail; the dominance and p% rules and the other next deliveries in section 10 are still open |
 | Date | 2026-11-27 |
 | Scope | Federated SPE: hospitals, orchestrator and aggregator |
-| Jira | ANZE-6142 |
 
 ## 1. Summary
 
@@ -34,7 +33,7 @@ The usual protection in a Trusted Research Environment (TRE) is statistical disc
 
 ## 3. ACRO
 
-ACRO (Automatic Checking of Research Outputs) is a Python library from the SACRO project, funded by DARE UK. Dev 09 adds ACRO to the SPE image in a fixed version (RF-SAI-02). The hospital runner image uses the same version. Under Dev 09, ACRO is optional for the researcher, and an output without ACRO follows the manual review. SPMS's `jupyter-acro` sets ACRO 1.1.0's thresholds in its `thresholds.yaml` (`safe_threshold` 10); the hospital runner is built on it, and the aggregator's minimum (`SmallNumberMinimum`, default 10) matches.
+ACRO (Automatic Checking of Research Outputs) is a Python library from the SACRO project, funded by DARE UK. Dev 09 adds ACRO to the SPE image in a fixed version (RF-SAI-02). The hospital runner image uses the same version. Under Dev 09, ACRO is optional for the researcher, and an output without ACRO follows the manual review. The research environment's `jupyter-acro` sets ACRO 1.1.0's thresholds in its `thresholds.yaml` (`safe_threshold` 10); the hospital runner is built on it, and the aggregator's minimum (`SmallNumberMinimum`, default 10) matches.
 
 The researcher builds tables through ACRO, not directly through pandas. The functions have the same arguments as the pandas functions:
 
@@ -89,7 +88,7 @@ We ran ACRO 1.1.0 on test data to confirm this behavior. ACRO 1.1.0 writes the f
 
 9. **DAAMS export review.** A person reviews the pooled result before the researcher gets it. The researcher gets only the pooled result, never the result of one hospital in a study with several.
 
-### A study with one hospital (ANZE-6205)
+### A study with one hospital
 
 A study can name a single hospital. Its result is then released on its own, after the same steps 5 to 9: the orchestrator builds the tables from that hospital's ACRO evidence and withholds the small cells, refuses an `n` less than the minimum, marks the other values as not checked, and a person in DAAMS reviews the result. The researcher's `aggregate()` is optional in such a study. The hospital's reviewer is told on the review page that the result is not combined with other hospitals' results. A study that names several hospitals still needs at least 2 released results, so a result that a reviewer approved to be combined is never released alone.
 
@@ -119,10 +118,10 @@ So the DAAMS reviewer knows which part of the pooled result needs the most atten
 
 The orchestrator must meet these conditions before production use:
 
-1. **Only the aggregator reads hospital results.** Administrators of the orchestrator cannot read a single hospital's result. Enforced by encryption (ANZE-6226, 10 Dec 2026): each hospital encrypts its released result with crypt4gh to the aggregator's public key, the orchestrator stores and passes on ciphertext only, and the aggregator decrypts it to pool it. (Before, an administrator could read it through `GetTaskResult`.)
+1. **Only the aggregator reads hospital results.** Administrators of the orchestrator cannot read a single hospital's result. Enforced by encryption (10 Dec 2026): each hospital encrypts its released result with crypt4gh to the aggregator's public key, the orchestrator stores and passes on ciphertext only, and the aggregator decrypts it to pool it. (Before, an administrator could read it through `GetTaskResult`.)
 2. **Hospital results are deleted after pooling.** The orchestrator keeps the pooled result and the audit trail, not the hospital results.
 3. **Every read is audited.** The study's audit trail records each time a hospital result is read.
-4. **The data-sharing agreement states the trust.** Each hospital's agreement with SPMS says that approved results can contain small counts and that only the aggregator processes them.
+4. **The data-sharing agreement states the trust.** Each hospital's agreement with the research environment's operator says that approved results can contain small counts and that only the aggregator processes them.
 
 ### What each hospital still controls
 
@@ -134,7 +133,7 @@ At the hospital, the main risk is not a small count. The main risk is patient-le
 
 ## 7. What is withheld
 
-The orchestrator applies the minimum threshold and the zero rule to each pooled table. The minimum is a setting of the orchestrator. The default is 10, the ACRO default, until SPMS sets its thresholds.
+The orchestrator applies the minimum threshold and the zero rule to each pooled table. The minimum is a setting of the orchestrator. The default is 10, the ACRO default, until the research environment sets its thresholds.
 
 | Case | Result |
 |---|---|
@@ -185,7 +184,7 @@ This proposal changes layer 1. It keeps layers 2 and 3.
 
 ## 10. Delivery
 
-### First delivery (ANZE-6142)
+### First delivery
 
 1. ACRO 1.1.0 in the hospital runner image, in federated mode, in a read-only folder.
 2. The runner gives `site_analysis` an ACRO session, and adds ACRO's evidence (counts and sums per cell) to the hospital result.
@@ -214,9 +213,9 @@ The proposal does not protect against all disclosure. These risks stay with the 
 
 ## 12. Open decisions
 
-For SPMS and the hospitals:
+For the research environment's operator and the hospitals:
 
 1. **The trust model.** Do the hospitals accept that their approved results can contain small counts that go to the orchestrator, under the conditions in section 6? This replaces the gate at the node in Dev 15 RF-OUT-01 (section 8).
-2. **The thresholds.** SPMS has not set its thresholds yet (Dev 09, PA-11, and Dev 15 open point 13). Until SPMS sets them, the aggregator uses ACRO's defaults (minimum 10 people in each cell).
+2. **The thresholds.** The research environment has not set its thresholds yet (Dev 09, PA-11, and Dev 15 open point 13). Until it sets them, the aggregator uses ACRO's defaults (minimum 10 people in each cell).
 3. **Retention.** When does the orchestrator delete hospital results: immediately after pooling, or after a fixed period for audit?
 4. **The aggregator of ACRO.** We will ask the SACRO team if they have code that pools the federated evidence of several sites. If they do, a later delivery can use it.
