@@ -42,7 +42,7 @@ These parts of 5S-TES are in the repository but take no part in the federated SP
 
 | Part | Where |
 |---|---|
-| The native TES task pipeline. The TES routes in `Submission/Submission.Api/Controllers/TESController.cs` now serve federated studies only (ANZE-6134, "The TES API" in `docs/federated-tasks.md`); the native submission forms of `Submission.Web` that post to them are refused | `Submission/Submission.Web` |
+| The native TES task pipeline. The TES routes in `Submission/Submission.Api/Controllers/TESController.cs` now serve federated studies only ("The TES API" in `docs/federated-tasks.md`); the native submission forms of `Submission.Web` that post to them are refused | `Submission/Submission.Web` |
 | Submissions, with a child submission per TRE, projects and their memberships | the `Submissions` tables and the project code in Submission |
 | RabbitMQ messaging between the services | `Shared/FiveSafesTes.Core/Rabbit`, setup in each `Program.cs` |
 | The native processing in the Agent, and the Funnel TES executor | `Agent/Agent.Api/Services/SubmissionHelper.cs`, `funnel/` |
@@ -50,7 +50,7 @@ These parts of 5S-TES are in the repository but take no part in the federated SP
 | Teleport and Kibana | `Teleport/`, `kibana-provisioning/` |
 | The web front ends | `Submission/Submission.Web` (except a small federated addition), `Agent/Agent.Web`, `Agent/agent-web` |
 
-Unused code still has a cost: people read it, build it and review it. The native TES routes, which accepted anonymous callers, were replaced by the federated ones (ANZE-6134). Removing the rest of the native pipeline is planned work for after the PoC.
+Unused code still has a cost: people read it, build it and review it. The native TES routes, which accepted anonymous callers, were replaced by the federated ones. Removing the rest of the native pipeline is planned work for after the PoC.
 
 ## What changed, and why
 
@@ -74,5 +74,5 @@ The federated SPE adds its own code next to the 5S-TES code, with "Federated" in
 ## Open points
 
 - **Remove the native pipeline.** After the PoC: delete the parts in "What the federated SPE does not use", and move the federated code into projects of its own. Then decide if the remaining shells are worth keeping or are simpler to write again. That depends on the production design: SPMS's SPE operator may start the run at a hospital, and the output review may move to Lake Admin (Dev 09).
-- **Security between the services.** Every call carries a Keycloak token, each hospital has its own client, and the routes check roles. Before production: TLS on every connection (the dev stack uses plain HTTP), a token kept until it expires instead of a new one for each call (ANZE-6023), and possibly mutual TLS for the Agents.
+- **Security between the services.** Every call carries a Keycloak token, each hospital has its own client, and the routes check roles. Before production: TLS on every connection (the dev stack uses plain HTTP), a token kept until it expires instead of a new one for each call, and possibly mutual TLS for the Agents.
 - **More runner images.** A researcher can name an image, but each hospital runs only the images in its `ApprovedImages`. For R or other languages, the plan is more runner images with the same contract (`run-analysis`, `result.json`, locked down), not images of the researcher's choice.

@@ -7,8 +7,8 @@
 # Needs python3 and curl. Prints one line per check and exits 1 if any fails.
 set -u
 ip=$1 tailnet=$2
-orch=https://${ORCHESTRATOR_HOST:-orchestrator.spe-lab.promptlyhealth.ai}
-auth=https://${AUTH_HOST:-auth.spe-lab.promptlyhealth.ai}
+orch=https://${ORCHESTRATOR_HOST:-}
+auth=https://${AUTH_HOST:-}
 failures=0
 check() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: got $2, expected $3"; failures=$((failures + 1)); fi; }
 status() { curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$@"; }
@@ -36,6 +36,8 @@ else
 fi
 
 if [ "$mode" != external ]; then
+[ -n "${ORCHESTRATOR_HOST:-}" ] && [ -n "${AUTH_HOST:-}" ] || {
+  echo "Set ORCHESTRATOR_HOST and AUTH_HOST to the public hostnames (site.env PUBLIC_ORCHESTRATOR_HOST, PUBLIC_AUTH_HOST)." >&2; exit 2; }
 
 check "service-info answers" "$(status "$orch/v1/service-info")" 200
 for path in /swagger /api/FederatedTask/Enqueue /api/FederatedTask/GetStudyAudit /hangfire; do

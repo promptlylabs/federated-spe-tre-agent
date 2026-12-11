@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Draft, 2026-12-11 (ANZE-6134; key login and signed releases ANZE-6014; signature without the plaintext's hash ANZE-6297) |
-| Owner | Rita Peixoto |
+| Status | Draft, 2026-12-11 (key login and signed releases; signature without the plaintext's hash) |
+| Owner | Promptly |
 | For | Hospitals that build their own node, SPMS (to put the obligations in each hospital's agreement), and reviewers |
 
 The orchestrator's side (who may access it, its roles and logs) is in `docs/orchestrator-access.md`.

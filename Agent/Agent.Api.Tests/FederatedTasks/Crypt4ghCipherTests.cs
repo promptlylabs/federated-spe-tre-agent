@@ -9,7 +9,7 @@ namespace Agent.Api.Tests.FederatedTasks;
 
 /// <summary>
 /// The crypt4gh CLI round trip, with keys made by crypt4gh-keygen. Skipped where the CLI isn't installed (the Agent image
-/// has it; the test command installs it: see the ANZE-6226 plan).
+/// has it; the test command installs it).
 /// </summary>
 public sealed class Crypt4ghCipherTests : IDisposable
 {

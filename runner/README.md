@@ -492,7 +492,7 @@ The workflow needs this setup once, by a repo admin:
 
 1. In this repo, make an environment named `release` (Settings >
    Environments) and limit it to the `main` branch.
-2. Add the Harbor robot account (in 1Password) to it, as the secrets
+2. Add the Harbor robot account (in your password manager) to it, as the secrets
    `HARBOR_USERNAME` and `HARBOR_PASSWORD`.
 3. Give the workflow read access to the private submodule. On your machine,
    make a key pair:

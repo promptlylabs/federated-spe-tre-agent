@@ -11,7 +11,7 @@ namespace FiveSafesTes.Core.Models.Settings
 
         /// <summary>
         /// The client's own P-256 private key (PEM file) and the kid it is registered under in the orchestrator's key
-        /// registry (ANZE-6014). When both are set, the client logs in with the key (private_key_jwt), not ClientSecret.
+        /// registry. When both are set, the client logs in with the key (private_key_jwt), not ClientSecret.
         /// </summary>
         public string? PrivateKeyPath { get; set; }
         public string? KeyId { get; set; }

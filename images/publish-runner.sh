@@ -3,7 +3,7 @@
 # Publishes the runner image built on this machine (federated.local/spms-datalake/federated-runner:<RUNNER_VERSION>, from
 # images/build.sh or the dev stack) to Promptly's Harbor, and prints its name with its digest: the value for a site's
 # approved image (the trial server's RUNNER_IMAGE). A published version is never replaced: the script refuses to push a
-# version that is already there. Log in first, with the robot account from 1Password (the single quotes keep the $):
+# version that is already there. Log in first, with the robot account from your password manager (the single quotes keep the $):
 #   docker login registry.promptly.health -u 'robot$<name>'
 # Harbor accepts pushes only from GitHub's runners, so the push runs in .github/workflows/release-runner.yml.
 # --check only checks that the version is not published yet (the workflow runs it before the long build).

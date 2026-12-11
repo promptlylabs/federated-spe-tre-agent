@@ -147,7 +147,7 @@ As `orchestrator-auditor`:
 
 ## 7. Moving from the DARE names
 
-Before ANZE-6296 the realms, clients, roles and databases carried names from the DARE codebase this repo was forked
+Until the DARE names were dropped, the realms, clients, roles and databases carried names from the DARE codebase this repo was forked
 from. A deployment set up with them moves to the current names without losing any access: Keycloak renames a realm,
 a client and a role in place, and keeps every assignment.
 

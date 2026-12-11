@@ -2,10 +2,9 @@
 
 | | |
 |---|---|
-| Status | First delivery built (ANZE-6142), with encryption to the aggregator (ANZE-6226) and the audit trail (ANZE-6223); the dominance and p% rules and the other next deliveries in section 10 are still open |
+| Status | First delivery built, with encryption to the aggregator and the audit trail; the dominance and p% rules and the other next deliveries in section 10 are still open |
 | Date | 2026-11-27 |
 | Scope | Federated SPE: hospitals, orchestrator and aggregator |
-| Jira | ANZE-6142 |
 
 ## 1. Summary
 
@@ -89,7 +88,7 @@ We ran ACRO 1.1.0 on test data to confirm this behavior. ACRO 1.1.0 writes the f
 
 9. **DAAMS export review.** A person reviews the pooled result before the researcher gets it. The researcher gets only the pooled result, never the result of one hospital in a study with several.
 
-### A study with one hospital (ANZE-6205)
+### A study with one hospital
 
 A study can name a single hospital. Its result is then released on its own, after the same steps 5 to 9: the orchestrator builds the tables from that hospital's ACRO evidence and withholds the small cells, refuses an `n` less than the minimum, marks the other values as not checked, and a person in DAAMS reviews the result. The researcher's `aggregate()` is optional in such a study. The hospital's reviewer is told on the review page that the result is not combined with other hospitals' results. A study that names several hospitals still needs at least 2 released results, so a result that a reviewer approved to be combined is never released alone.
 
@@ -119,7 +118,7 @@ So the DAAMS reviewer knows which part of the pooled result needs the most atten
 
 The orchestrator must meet these conditions before production use:
 
-1. **Only the aggregator reads hospital results.** Administrators of the orchestrator cannot read a single hospital's result. Enforced by encryption (ANZE-6226, 10 Dec 2026): each hospital encrypts its released result with crypt4gh to the aggregator's public key, the orchestrator stores and passes on ciphertext only, and the aggregator decrypts it to pool it. (Before, an administrator could read it through `GetTaskResult`.)
+1. **Only the aggregator reads hospital results.** Administrators of the orchestrator cannot read a single hospital's result. Enforced by encryption (10 Dec 2026): each hospital encrypts its released result with crypt4gh to the aggregator's public key, the orchestrator stores and passes on ciphertext only, and the aggregator decrypts it to pool it. (Before, an administrator could read it through `GetTaskResult`.)
 2. **Hospital results are deleted after pooling.** The orchestrator keeps the pooled result and the audit trail, not the hospital results.
 3. **Every read is audited.** The study's audit trail records each time a hospital result is read.
 4. **The data-sharing agreement states the trust.** Each hospital's agreement with SPMS says that approved results can contain small counts and that only the aggregator processes them.
@@ -185,7 +184,7 @@ This proposal changes layer 1. It keeps layers 2 and 3.
 
 ## 10. Delivery
 
-### First delivery (ANZE-6142)
+### First delivery
 
 1. ACRO 1.1.0 in the hospital runner image, in federated mode, in a read-only folder.
 2. The runner gives `site_analysis` an ACRO session, and adds ACRO's evidence (counts and sums per cell) to the hospital result.
