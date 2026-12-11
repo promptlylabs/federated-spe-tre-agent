@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Renders the deployment into --out (default /opt/federated/run): compose.json, Caddyfile, vault/vault.hcl and realms/.
+With ORCHESTRATOR=external (site.env): trusted-keys.json (the orchestrator's task-signing public key) instead of Vault's
+config, and node-keys/ for the nodes' public keys. The hospital list is site HOSPITALS_FILE, or hospitals.txt.
 
 Reads the hospital list, the site file and secrets.env. compose.json holds no secret values (Compose fills ${NAME} from
 secrets.env); the realm files do, so they get mode 600 and, when run as root, Keycloak's user (uid 1000). Prints file
@@ -17,7 +19,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 from fed.caddy import render_caddyfile  # noqa: E402
 from fed.compose import render_compose  # noqa: E402
-from fed.hospitals import read_env_file, read_hospitals, read_site  # noqa: E402
+from fed.hospitals import is_external, read_env_file, read_hospitals, read_site  # noqa: E402
 from fed.realms import render_realms  # noqa: E402
 
 KEYCLOAK_UID = 1000
@@ -34,25 +36,43 @@ def write(path, text, mode=0o644, owner=None):
     print(path)
 
 
+def trusted_keys(site) -> str:
+    """The Agents' TaskSigning:TrustedKeysPath file for an external orchestrator: its task-signing public key (a PEM file on
+    this server, from the orchestrator's operator) under its key ID."""
+    pem = Path(site["TASK_SIGNING_KEY_FILE"]).read_text()
+    if not pem.lstrip().startswith("-----BEGIN PUBLIC KEY-----"):
+        raise ValueError(f"{site['TASK_SIGNING_KEY_FILE']}: expected a PEM public key (-----BEGIN PUBLIC KEY-----)")
+    return json.dumps({site["TASK_SIGNING_KEY_ID"]: pem}, indent=2) + "\n"
+
+
+def hospitals_file(site) -> Path:
+    """site HOSPITALS_FILE (relative to this folder, or absolute), else hospitals.txt."""
+    return HERE / site.get("HOSPITALS_FILE", "hospitals.txt")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--site", default="/opt/federated/site.env")
-    parser.add_argument("--hospitals", default=str(HERE / "hospitals.txt"))
+    parser.add_argument("--hospitals", help="default: site HOSPITALS_FILE, else hospitals.txt")
     parser.add_argument("--secrets", default="/opt/federated/secrets/secrets.env")
     parser.add_argument("--out", default="/opt/federated/run")
     args = parser.parse_args()
 
     out = Path(args.out)
-    hospitals = read_hospitals(args.hospitals)
     site = read_site(args.site)
+    hospitals = read_hospitals(args.hospitals or hospitals_file(site))
     secrets = read_env_file(args.secrets)
     versions = read_env_file(REPO / "images" / "versions.env")
 
     write(out / "compose.json", json.dumps(render_compose(hospitals, site, versions), indent=2) + "\n")
     write(out / "Caddyfile", render_caddyfile(hospitals, site))
-    (out / "vault").mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(HERE / "vault" / "vault.hcl", out / "vault" / "vault.hcl")
-    print(out / "vault" / "vault.hcl")
+    if is_external(site):
+        write(out / "trusted-keys.json", trusted_keys(site))
+        (out / "node-keys").mkdir(exist_ok=True)
+    else:
+        (out / "vault").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(HERE / "vault" / "vault.hcl", out / "vault" / "vault.hcl")
+        print(out / "vault" / "vault.hcl")
     owner = KEYCLOAK_UID if os.geteuid() == 0 else None
     realms = out / "realms"
     realms.mkdir(mode=0o700, exist_ok=True)

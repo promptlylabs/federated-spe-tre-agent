@@ -1,0 +1,6 @@
+# The DAAMS lab's simulated hospitals: <NIF> <dataset UUID> <seed_folder> <display name>. The NIF (Data Holder Portal) is
+# each hospital's name everywhere: TRE, Agent, key owner (<NIF>:1), Keycloak client (tre-<NIF>) and realms. The dataset
+# UUIDs are the Portal's; each seed folder holds cohort.csv and schema.json. Set HOSPITALS_FILE in site.env to use it.
+599900008 300529d7-f283-47c3-97b9-9a4dcfd4b8b3 dev/federated/data/demo/hospital-a Demo A
+599900016 33777161-1c0d-40ae-bce6-984992f44841 dev/federated/data/demo/hospital-b Demo B
+599900024 b556a4e7-d2aa-408d-b10a-d7cdaade31b8 dev/federated/data/demo/hospital-c Demo C

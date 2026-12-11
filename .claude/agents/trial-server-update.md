@@ -59,6 +59,10 @@ first.
      one-shots (`seed-*`, `node-keys`, `aggregator-keys`) exit; show their exit codes with `fed.sh ps -a`. Each must be
      0. If `node-keys` is not, show `fed.sh logs --no-log-prefix node-keys | tail -5` (key names and fingerprints only)
      and stop: RUNBOOK.md, "Node keys", says what Rita does.
+   - First read the mode: `ssh <server> grep '^ORCHESTRATOR=' /opt/federated/site.env`. With `ORCHESTRATOR=external` the
+     orchestrator runs at SPMS: there is no Vault and no public site here, so skip the two checks below. Instead, each
+     Agent's and the aggregator's last log lines must show polls, not login errors; if they show login errors, report
+     them (the node keys may not be registered at SPMS yet, RUNBOOK.md, "External orchestrator").
    - Vault: `fed.sh exec -T vault vault status -address=http://127.0.0.1:8200 | grep -E '^(Initialized|Sealed)'`. If
      `Sealed` is `true` (Vault was recreated), tell Rita to run `unseal.sh` herself. Do not try to unseal.
    - From this machine: `curl -s -o /dev/null -w '%{http_code}' https://orchestrator.spe-lab.promptlyhealth.ai/v1/service-info`
@@ -68,5 +72,5 @@ first.
 ## Report
 
 Tell Rita, in a few lines: the commit deployed, whether install.sh succeeded, which services are not running (if any),
-whether Vault is sealed, and the two curl results. If you stopped early, say at which step and why, and what she needs
+whether Vault is sealed, and the two curl results (in external mode: the mode, and whether the nodes poll). If you stopped early, say at which step and why, and what she needs
 to do.

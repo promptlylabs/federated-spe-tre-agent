@@ -3,8 +3,14 @@
 No secret values: every secret is a ${NAME} that `docker compose --env-file /opt/federated/secrets/secrets.env` fills in.
 Networks: `orchestrator` holds Submission, the aggregator, Vault, the orchestrator's RustFS and Postgres and Keycloak; each
 hospital has its own `hosp-<name>`, which only Submission, Keycloak and Caddy join besides the hospital's own services.
+
+With ORCHESTRATOR=external (site.env) the orchestrator runs elsewhere: Submission, Vault, its bucket, seed-tres and the
+public sites are left out. Keycloak stays for the hospitals' realms, its Postgres for the aggregator's databases too. The
+Agents and the aggregator call ORCHESTRATOR_URL and log in at AUTH_URL; the hospitals trust TASK_SIGNING_KEY_FILE.
 """
-from .hospitals import env_key
+from urllib.parse import urlparse
+
+from .hospitals import env_key, is_external
 
 SUBMISSION_IP = "172.31.240.10"  # Vault accepts the orchestrator's AppRole only from this address
 KEYCLOAK_PORT = 8440
@@ -53,19 +59,28 @@ def _rustfs(key_prefix, volume, network):
             "volumes": [f"{volume}:/data"], "networks": {network: {}}}
 
 
-def _orchestrator_realm(client_id, secret_var=None):
-    base = "http://keycloak:8080/realms/Orchestrator"
+def _submission_url(site):
+    return site["ORCHESTRATOR_URL"].rstrip("/") if is_external(site) else "http://submission-api:8080"
+
+
+def _orchestrator_realm(client_id, secret_var=None, site=None):
+    """Settings for the Orchestrator realm: this server's Keycloak (inside Docker), or the external one at AUTH_URL."""
+    if site is not None and is_external(site):
+        base = site["AUTH_URL"].rstrip("/")
+        server, protocol, https = urlparse(base).netloc, "https", "true"
+    else:
+        base, server, protocol, https = "http://keycloak:8080/realms/Orchestrator", "keycloak:8080", "http", "false"
     return {"SubmissionKeyCloakSettings__Authority": base, "SubmissionKeyCloakSettings__MetadataAddress": f"{base}/.well-known/openid-configuration",
             "SubmissionKeyCloakSettings__BaseUrl": base, "SubmissionKeyCloakSettings__ClientId": client_id,
             "SubmissionKeyCloakSettings__ClientSecret": f"${{{secret_var}}}" if secret_var else "",
-            "SubmissionKeyCloakSettings__Server": "keycloak:8080",
-            "SubmissionKeyCloakSettings__Protocol": "http", "SubmissionKeyCloakSettings__RequireHttpsMetadata": "false"}
+            "SubmissionKeyCloakSettings__Server": server,
+            "SubmissionKeyCloakSettings__Protocol": protocol, "SubmissionKeyCloakSettings__RequireHttpsMetadata": https}
 
 
-def _node_login(client_id, owner):
+def _node_login(client_id, owner, site):
     """A node's login to Submission (a hospital's Agent or the aggregator): its client's service account, with the node's
     own key (private_key_jwt, the first key registered for the owner), never a client secret."""
-    return {**_orchestrator_realm(client_id), "SubmissionKeyCloakSettings__ConfigInputMethod": "Upload",
+    return {**_orchestrator_realm(client_id, site=site), "SubmissionKeyCloakSettings__ConfigInputMethod": "Upload",
             "SubmissionKeyCloakSettings__Username": client_id, "SubmissionKeyCloakSettings__PrivateKeyPath": "/node-key/node.pem",
             "SubmissionKeyCloakSettings__KeyId": f"{owner}:1"}
 
@@ -74,6 +89,15 @@ def _node_keys(hospitals, site):
     """One-shot: each node's login key, made once in the node's own volume and registered in Submission's key registry as
     the operator orchestrator-admin. The Agents and the aggregator start after it."""
     owners = [h.name for h in hospitals] + ["aggregator"]
+    if is_external(site):
+        # The orchestrator's operator registers the keys (RUNBOOK.md): this only makes them and writes the public halves
+        # to run/node-keys/node-keys.json. No network: nothing here talks to the orchestrator.
+        return {"build": _build(site, "Agent/Agent.Api/Dockerfile"), "restart": "no", "user": "root",
+                "entrypoint": ["/opt/crypt4gh/bin/python", "/node_keys.py"] + [f"{o}=/keys/{o}/node.pem" for o in owners],
+                "environment": {"NODE_KEYS_MODE": "export", "NODE_KEYS_EXPORT": "/export/node-keys.json"},
+                "volumes": [f"{site['REPO_DIR']}/deploy/single-server/node_keys.py:/node_keys.py:ro", "./node-keys:/export"]
+                           + [f"node-key-{o}:/keys/{o}" for o in owners],
+                "network_mode": "none"}
     return {"build": _build(site, "Agent/Agent.Api/Dockerfile"), "restart": "no", "user": "root",
             "entrypoint": ["/opt/crypt4gh/bin/python", "/node_keys.py"] + [f"{o}=/keys/{o}/node.pem" for o in owners],
             "environment": {"ADMIN_CLIENT_SECRET": "${ORCHESTRATOR_API_SECRET}", "ADMIN_PASSWORD": "${ORCHESTRATOR_ADMIN_PASSWORD}"},
@@ -120,6 +144,7 @@ def _orchestrator(hospitals, site):
     repo = site["REPO_DIR"]
     runner = _runner(site)
     hosp_networks = {f"hosp-{h.name}": {} for h in hospitals}
+    public = site.get("PUBLIC_ORCHESTRATOR_HOST", "")  # local mode only: external leaves Submission out (_external)
     return {
         "postgres-orchestrator": _postgres("PG_ORCHESTRATOR_PASSWORD", "pg-orchestrator", "orchestrator", database="keycloak"),
         "keycloak": {
@@ -153,10 +178,10 @@ def _orchestrator(hospitals, site):
                 "FederatedResultsStorageSettings__AccessKey": "${RUSTFS_ORCHESTRATOR_ACCESS_KEY}",
                 "FederatedResultsStorageSettings__SecretKey": "${RUSTFS_ORCHESTRATOR_SECRET_KEY}",
                 "FederatedTaskSettings__ApprovedRunnerImages__0": runner,
-                "FederatedTaskSettings__ServiceId": f"{'.'.join(reversed(site['PUBLIC_ORCHESTRATOR_HOST'].split('.')))}.tes",
+                "FederatedTaskSettings__ServiceId": f"{'.'.join(reversed(public.split('.')))}.tes",
                 "FederatedTaskSettings__OrganizationName": "Federated SPE (DAAMS lab trial)",
-                "FederatedTaskSettings__OrganizationUrl": f"https://{site['PUBLIC_ORCHESTRATOR_HOST']}",
-                "DaamsSettings__BaseUrl": site["DAAMS_BASE_URL"], "DaamsSettings__ApiKey": "${DAAMS_API_KEY}",
+                "FederatedTaskSettings__OrganizationUrl": f"https://{public}",
+                "DaamsSettings__BaseUrl": site.get("DAAMS_BASE_URL", ""), "DaamsSettings__ApiKey": "${DAAMS_API_KEY}",
                 "TaskSigning__VaultAddress": "http://vault:8200", "TaskSigning__RoleIdPath": "/signing/role_id",
                 "TaskSigning__SecretIdPath": "/signing/secret_id"},
             "volumes": ["signing-orchestrator:/signing:ro"],
@@ -169,14 +194,13 @@ def _orchestrator(hospitals, site):
             "volumes": ["/var/run/docker.sock:/var/run/docker.sock", "aggregator-key:/aggregator-key:ro",
                         "node-key-aggregator:/node-key:ro"],
             "environment": {
-                **APP, **NO_JOBS, **_node_login("federated-aggregator", "aggregator"),
+                **APP, **NO_JOBS, **_node_login("federated-aggregator", "aggregator", site),
                 "FederatedTaskSettings__AggregatorPrivateKeyPath": "/aggregator-key/aggregator.sec",
                 "FederatedTaskSettings__AggregatorKeyPassphrase": "${AGGREGATOR_C4GH_PASSPHRASE}",
                 "ConnectionStrings__DefaultConnection": _pg("postgres-orchestrator", "Aggregator", "PG_ORCHESTRATOR_PASSWORD"),
                 "ConnectionStrings__CredentialsConnection": _pg("postgres-orchestrator", "Aggregator_Credentials", "PG_ORCHESTRATOR_PASSWORD"),
-                "ApiEndpoints__SubmissionApiUrl": "http://submission-api:8080",
-                "TreKeyCloakSettings__Authority": f"https://{site['PUBLIC_AUTH_HOST']}/realms/Orchestrator",
-                "TreKeyCloakSettings__MetadataAddress": "http://keycloak:8080/realms/Orchestrator/.well-known/openid-configuration",
+                "ApiEndpoints__SubmissionApiUrl": _submission_url(site),
+                **_aggregator_api_realm(site),
                 "EncryptionSettings__Key": "${AGGREGATOR_ENCRYPTION_KEY}",
                 "FederatedTaskSettings__Role": "Aggregator", "FederatedTaskSettings__ApprovedImages": runner,
                 "JobSettings__federatedTaskSchedule": "1"},
@@ -216,7 +240,30 @@ def _orchestrator(hospitals, site):
     }
 
 
-def _tailnet_ports(hospitals):
+def _aggregator_api_realm(site):
+    """The aggregator's own API checks Orchestrator tokens: the issuer and where to read its keys."""
+    if is_external(site):
+        base = site["AUTH_URL"].rstrip("/")
+        return {"TreKeyCloakSettings__Authority": base, "TreKeyCloakSettings__MetadataAddress": f"{base}/.well-known/openid-configuration"}
+    return {"TreKeyCloakSettings__Authority": f"https://{site['PUBLIC_AUTH_HOST']}/realms/Orchestrator",
+            "TreKeyCloakSettings__MetadataAddress": "http://keycloak:8080/realms/Orchestrator/.well-known/openid-configuration"}
+
+
+def _external(services, hospitals):
+    """Leaves out what runs at the external orchestrator, and every public port: the nodes only call out."""
+    for name in ("submission-api", "vault", "rustfs-orchestrator", "seed-tres"):
+        del services[name]
+    aggregator = services["aggregator"]["depends_on"]
+    for name in ("keycloak", "submission-api"):
+        del aggregator[name]
+    caddy = services["caddy"]
+    caddy["ports"] = [f"${{TAILSCALE_IP}}:{p}:{p}" for p in _tailnet_ports(hospitals, submission=False)]
+    caddy["depends_on"] = {"keycloak": {"condition": "service_started"}}
+
+
+def _tailnet_ports(hospitals, submission=True):
+    if not submission:
+        return [KEYCLOAK_PORT] + [egress_ui_port(h) for h in hospitals] + [egress_api_port(h) for h in hospitals]
     return [KEYCLOAK_PORT] + [egress_ui_port(h) for h in hospitals] + [SUBMISSION_PORT] + [egress_api_port(h) for h in hospitals]
 
 
@@ -245,10 +292,12 @@ def _hospital(h, site):
         f"rustfs-{n}": _rustfs(f"RUSTFS_{k}", f"rustfs-{n}", net),
         f"agent-{n}": {
             "build": _build(site, "Agent/Agent.Api/Dockerfile"), "restart": "unless-stopped", "user": "root",
-            "volumes": ["/var/run/docker.sock:/var/run/docker.sock", "signing-public:/signing:ro",
+            "volumes": ["/var/run/docker.sock:/var/run/docker.sock",
+                        # The orchestrator's task-signing public key: from this server's Vault, or from the site (external).
+                        "./trusted-keys.json:/signing/trusted-keys.json:ro" if is_external(site) else "signing-public:/signing:ro",
                         "aggregator-public:/aggregator:ro", f"node-key-{n}:/node-key:ro"],
             "environment": {
-                **APP, **NO_JOBS, **_node_login(f"tre-{n}", n), "TreName": n,
+                **APP, **NO_JOBS, **_node_login(f"tre-{n}", n, site), "TreName": n,
                 # Every result is encrypted to the aggregator's public key before it leaves.
                 "FederatedTaskSettings__AggregatorPublicKeyPath": "/aggregator/aggregator.pub",
                 # Only the Egress app's account (egress-app in the hospital's TRE realm) records review decisions.
@@ -256,7 +305,7 @@ def _hospital(h, site):
                 "TaskSigning__TrustedKeysPath": "/signing/trusted-keys.json", "EncryptionSettings__Key": f"${{AGENT_{k}_ENCRYPTION_KEY}}",
                 "ConnectionStrings__DefaultConnection": _pg(pg, "TRE", f"PG_{k}_PASSWORD"),
                 "ConnectionStrings__CredentialsConnection": _pg(pg, "TRE_Credentials", f"PG_{k}_PASSWORD"),
-                "ApiEndpoints__SubmissionApiUrl": "http://submission-api:8080",
+                "ApiEndpoints__SubmissionApiUrl": _submission_url(site),
                 **_realm(site, f"{n}-tre", "TreKeyCloakSettings", "TRE-API,TRE-UI"),
                 **_realm(site, f"{n}-egress", "DataEgressKeyCloakSettings"),
                 "ApiEndpoints__EgressApiUrl": f"http://egress-api-{n}:8080",
@@ -289,7 +338,7 @@ def _hospital(h, site):
         f"egress-ui-{n}": {
             "build": _build(site, "Egress/Data-Egress-UI/Dockerfile"), "restart": "unless-stopped",
             "environment": {
-                **APP, **egress_kc, "HospitalName": n,
+                **APP, **egress_kc, "HospitalName": h.label,
                 "DataEgressKeyCloakSettings__AccountManagementURL": f"{_kc(site)}/realms/{n}-egress/account",
                 "DataEgressKeyCloakSettings__ClientId": "Data-Egress-UI",
                 "DataEgressKeyCloakSettings__ClientSecret": f"${{EGRESS_UI_{k}_SECRET}}",
@@ -340,9 +389,12 @@ def render_compose(hospitals, site, versions) -> dict:
             del services[build_only]
     for h in hospitals:
         services.update(_hospital(h, site))
+    if is_external(site):
+        _external(services, hospitals)
     networks = {"orchestrator": {"ipam": {"config": [{"subnet": "172.31.240.0/24", "ip_range": "172.31.240.128/25"}]}}}
     networks.update({f"hosp-{h.name}": {} for h in hospitals})
-    volumes = ["pg-orchestrator", "rustfs-orchestrator", "vault-data", "signing-orchestrator", "signing-public",
-               "aggregator-key", "aggregator-public", "node-key-aggregator"]
+    volumes = ["pg-orchestrator", "aggregator-key", "aggregator-public", "node-key-aggregator"]
+    if not is_external(site):
+        volumes[1:1] = ["rustfs-orchestrator", "vault-data", "signing-orchestrator", "signing-public"]
     volumes += [v for h in hospitals for v in (f"pg-{h.name}", f"rustfs-{h.name}", f"node-key-{h.name}")]
     return {"name": "federated", "services": services, "networks": networks, "volumes": {v: {} for v in volumes}}

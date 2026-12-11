@@ -1,5 +1,20 @@
 # Single-server deployment: runbook
 
+## Choosing a mode
+
+`ORCHESTRATOR` in `/opt/federated/site.env` sets where the orchestrator runs. Both modes use the same scripts; render
+only differs.
+
+| Mode | This server runs | Public ports | Use it when |
+|---|---|---|---|
+| `local` (default) | The orchestrator (Submission, its Keycloak realm, Vault, its bucket, Postgres) and the hospitals and aggregator | 80, 443 | Everything is ours: a trial or a demo on one server |
+| `external` | Only the hospitals and the aggregator, which call an orchestrator elsewhere (SPMS's) | none | SPMS runs the orchestrator |
+
+Everything below describes `local` unless it says otherwise. For `external`, read "External orchestrator" first; the
+sections it names apply to both modes.
+
+## Local mode
+
 This deployment runs the orchestrator and the hospitals on one server, for integration tests with DAAMS's lab. The
 orchestrator is Submission, the aggregator, Keycloak, Vault, its RustFS and its Postgres. Each hospital has an Agent, a
 RustFS, a Postgres, and an Egress API and page. Caddy is the only container with published ports.
@@ -227,6 +242,72 @@ Send these privately (1Password share, not email or chat):
   (client credentials).
 - The client: `daams`, and its secret `DAAMS_CLIENT_SECRET`.
 - The hospital names and dataset ids from `hospitals.txt`.
+
+## External orchestrator
+
+With `ORCHESTRATOR=external` the orchestrator runs at SPMS: Submission, its Keycloak (realm `Orchestrator`), Vault Transit
+for task signing, Postgres and its results bucket. This server runs the hospitals (Agent, Egress, RustFS, Postgres, their
+Keycloak realms) and the aggregator. It only calls out, to two https addresses: nothing on the internet needs to reach it.
+
+### What SPMS opens and sets up
+
+Ask SPMS's SRE for:
+
+- **Network:** incoming https from this server's address (and its IPv6 address, if their hostnames have AAAA records) to
+  two hostnames, nothing else, and nothing toward us.
+  - Keycloak: only `POST /realms/Orchestrator/protocol/openid-connect/token`, and the realm's discovery
+    (`/.well-known/openid-configuration`) and keys (`/protocol/openid-connect/certs`): the aggregator checks Orchestrator
+    tokens with them.
+  - Submission: `GET /v1/tasks` and `GET /v1/tasks/{id}`, `POST /api/FederatedTask/ReportResult`, `ReportProgress` and
+    `ReportCleanup` (the hospitals), and `GET /api/FederatedAggregation/GetPendingAggregations` and `POST
+    /api/FederatedAggregation/ReportAggregation` (the aggregator).
+- **The two addresses:** Submission's (`ORCHESTRATOR_URL`) and the Orchestrator realm's (`AUTH_URL`,
+  `https://<host>/realms/Orchestrator`). The realm's frontend hostname must be the one in `AUTH_URL`: it is the issuer
+  the nodes' tokens carry, and the Authority Submission checks. If their certificates are not from a public authority,
+  their CA: the Agents trust only public ones today.
+- **The task-signing public key** (PEM) and its key ID (`task-signing:<version>`): `TASK_SIGNING_KEY_FILE` and
+  `TASK_SIGNING_KEY_ID`.
+- **The hospitals:** one TRE per line of the hospital list, named by NIF, each with a client `tre-<NIF>`, and the client
+  `federated-aggregator`, all with Signed JWT login (`jwks.url` = Submission's internal
+  `/api/FederatedKeys/<owner>/jwks`).
+- **Submission's settings:** `FederatedTaskSettings:ApprovedRunnerImages` = this server's `RUNNER_IMAGE` (with its
+  digest), `SmallNumberMinimum` = 10, `DaamsSettings:BaseUrl` and DAAMS's API key; the pod must reach Lake Admin and trust
+  its CA.
+- **Registering our node keys** (below), as SPMS's operator.
+
+DAAMS talks to SPMS's orchestrator directly, inside SPMS: SRE sends DAAMS Submission's address, the token URL and the
+`daams` client's secret, and checks once that a `daams` token works on `GET /v1/tasks`.
+
+### Install
+
+1. Install the server as in "Install from a clean server", steps 1 and 3, but open no port but 22 (from your address,
+   for the setup).
+2. Write `/opt/federated/site.env` with `ORCHESTRATOR=external`, `ORCHESTRATOR_URL`, `AUTH_URL`,
+   `TASK_SIGNING_KEY_ID`, and the PEM at `TASK_SIGNING_KEY_FILE`. For the DAAMS lab set `HOSPITALS_FILE=hospitals.lab.txt`
+   (the hospitals by NIF, with the Data Holder Portal's dataset UUIDs). The `local`-only keys are not needed.
+3. Run `install.sh`. It generates only this server's secrets: no Submission, Vault or DAAMS ones. Store the printed
+   ones in 1Password. There is no Vault to initialise.
+4. Send `/opt/federated/run/node-keys/node-keys.json` to SPMS's operator. It holds each node's public key and
+   fingerprint only (`owner`, `kid`, `jwk`, `fingerprint`): the private keys never leave their volumes. The operator
+   registers each with `POST /api/FederatedKeys/Register` (owner, jwk, fingerprint) after the TREs exist. Each must
+   become `<owner>:1`, the key ID the nodes' settings name; if a different number comes back, tell us before going on.
+   Until then the nodes can't log in, and their logs say so.
+
+### Check
+
+1. From a machine outside the tailnet: `MODE=external deploy/single-server/check-public.sh <public-ip> <tailnet-host>`
+   (`ALLOW_SSH=1` while the port-22 rule exists). No port may be open.
+2. `fed.sh ps -a`: `node-keys`, `aggregator-keys` and the seeds exited 0. Every Agent's log shows the trusted key
+   `TASK_SIGNING_KEY_ID` and its polls; the aggregator's shows its polls.
+3. A study submitted at SPMS for the hospitals in the list reaches each hospital, runs on its own dataset and is
+   pooled. Until DAAMS's API key is set at SPMS, studies get 503 `permit_unavailable`.
+
+### Known limit: the aggregator runs here
+
+In this mode the aggregator, which decrypts each hospital's result to pool them, runs on a Promptly server, so Promptly
+could read the hospitals' results. That is acceptable with synthetic data. Before real data the aggregator moves to SPMS:
+on Kubernetes, as one Job per run behind the Agent's code runner (not built yet), or on a VM with Docker that SPMS
+controls.
 
 ## Limits
 
