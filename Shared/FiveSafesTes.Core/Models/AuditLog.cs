@@ -43,7 +43,8 @@ namespace FiveSafesTes.Core.Models
         FederatedResultRead = 19,
         FederatedHospitalResultRead = 20,
         FederatedKeyRegistered = 21,
-        FederatedKeyRemoved = 22
+        FederatedKeyRemoved = 22,
+        FederatedReleaseRefused = 23
         
 
     }

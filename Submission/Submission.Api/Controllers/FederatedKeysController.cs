@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
+using Submission.Api.Models;
 using Submission.Api.Repositories.DbContexts;
 using Submission.Api.Services;
 using Submission.Api.Services.Contract;
@@ -18,7 +19,7 @@ namespace Submission.Api.Controllers
     /// </summary>
     [ApiController]
     [Route("api/[controller]")]
-    public class FederatedKeysController(ApplicationDbContext db, IKeycloakAdminService keycloak) : Controller
+    public class FederatedKeysController(ApplicationDbContext db, IKeycloakAdminService keycloak, FederatedTaskSettings settings) : Controller
     {
         [Authorize(Roles = "orchestrator-admin")]
         [HttpPost("Register")]
@@ -47,19 +48,26 @@ namespace Submission.Api.Controllers
                 return InvalidKey("this key is already registered (a key is never registered again, even after it was removed)");
             }
 
+            var now = DateTime.UtcNow;
+            var expiresAt = body.ExpiresAt?.ToUniversalTime() ?? now.AddDays(settings.KeyValidityDays);
+            if (expiresAt.Ticks <= now.Ticks)
+            {
+                return InvalidKey("expires_at must be in the future");
+            }
+
             var number = (await db.FederatedKeys.Where(k => k.Owner == owner).MaxAsync(k => (int?)k.Number, ct) ?? 0) + 1;
             var key = new FederatedKey
             {
                 Owner = owner, Number = number, Kid = $"{owner}:{number}", PublicJwk = jwk.ToJsonString(), Fingerprint = fingerprint,
-                AddedAt = DateTime.UtcNow, AddedBy = User.FindFirst("preferred_username")?.Value
+                AddedAt = now, AddedBy = User.FindFirst("preferred_username")?.Value, ExpiresAt = expiresAt
             };
             db.FederatedKeys.Add(key);
-            FederatedAudit.Add(db, LogType.FederatedKeyRegistered, User, HttpContext, new { owner, kid = key.Kid, fingerprint });
+            FederatedAudit.Add(db, LogType.FederatedKeyRegistered, User, HttpContext, new { owner, kid = key.Kid, fingerprint, expires_at = expiresAt });
             await db.SaveChangesAsync(ct);
             Log.Information("Federated keys: registered {Kid} ({Fingerprint})", key.Kid, fingerprint);
 
             // Keycloak reloads a client's keys at most every 10 seconds; clear its cache so the new key logs in now.
-            var registered = FederatedKeyView.Of(key);
+            var registered = FederatedKeyView.Of(key, settings.KeyWarnDays);
             registered.KeycloakCacheCleared = await ClearKeycloakCacheAsync(key.Kid);
             return Ok(registered);
         }
@@ -88,7 +96,7 @@ namespace Submission.Api.Controllers
             Log.Warning("Federated keys: removed {Kid} as {Reason}", key.Kid, body.Reason);
 
             // Keycloak caches the keys it reads; clear it so logins with this key stop now. The removal stands either way.
-            var removed = FederatedKeyView.Of(key);
+            var removed = FederatedKeyView.Of(key, settings.KeyWarnDays);
             removed.KeycloakCacheCleared = await ClearKeycloakCacheAsync(key.Kid);
             return Ok(removed);
         }
@@ -115,16 +123,21 @@ namespace Submission.Api.Controllers
             var query = db.FederatedKeys.AsNoTracking();
             if (!string.IsNullOrWhiteSpace(owner)) query = query.Where(k => k.Owner == owner.Trim().ToLower());
             var keys = await query.OrderBy(k => k.Owner).ThenBy(k => k.Number).ToListAsync(ct);
-            return Ok(keys.Select(FederatedKeyView.Of).ToList());
+            return Ok(keys.Select(k => FederatedKeyView.Of(k, settings.KeyWarnDays)).ToList());
         }
 
-        /// <summary>The owner's current keys as a JWKS, for Keycloak (and the aggregator). Internal only: not on the public proxy.</summary>
+        /// <summary>
+        /// The owner's current keys as a JWKS, for Keycloak (and the aggregator). Internal only: not on the public proxy. A key
+        /// past its expiry date is left out at once, before the sweep removes it.
+        /// </summary>
         [AllowAnonymous]
         [HttpGet("{owner}/jwks")]
         public async Task<IActionResult> Jwks([FromRoute] string owner, CancellationToken ct = default)
         {
             var name = owner.Trim().ToLowerInvariant();
-            var keys = await db.FederatedKeys.AsNoTracking().Where(k => k.Owner == name && k.RemovedAt == null).OrderBy(k => k.Number).ToListAsync(ct);
+            var now = DateTime.UtcNow;
+            var keys = await db.FederatedKeys.AsNoTracking().Where(k => k.Owner == name && k.RemovedAt == null && k.ExpiresAt > now)
+                .OrderBy(k => k.Number).ToListAsync(ct);
             var array = new JsonArray();
             foreach (var k in keys)
             {

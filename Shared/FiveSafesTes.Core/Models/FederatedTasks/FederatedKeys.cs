@@ -10,6 +10,8 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         public const string Aggregator = "aggregator";
         public const string Rotated = "rotated";
         public const string Compromised = "compromised";
+        /// <summary>Removed by the orchestrator when the key reached its expiry date; like a rotated key, what it signed before stays valid.</summary>
+        public const string Expired = "expired";
 
         /// <summary>
         /// The JWK as an EC P-256 public key, reduced to its own members (kty, crv, x, y), or null when it isn't one (another

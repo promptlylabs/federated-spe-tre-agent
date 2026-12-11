@@ -112,7 +112,8 @@ namespace Submission.Api.Tests
                 var jwk = new System.Text.Json.Nodes.JsonObject { ["kty"] = "EC", ["crv"] = "P-256", ["x"] = FederatedKeys.Base64Url(q.X!), ["y"] = FederatedKeys.Base64Url(q.Y!) };
                 db.FederatedKeys.Add(new FederatedKey
                 {
-                    Owner = "tre-a", Number = 1, Kid = "tre-a:1", PublicJwk = jwk.ToJsonString(), Fingerprint = FederatedKeys.Thumbprint(jwk), AddedAt = DateTime.UtcNow
+                    Owner = "tre-a", Number = 1, Kid = "tre-a:1", PublicJwk = jwk.ToJsonString(), Fingerprint = FederatedKeys.Thumbprint(jwk), AddedAt = DateTime.UtcNow,
+                    ExpiresAt = DateTime.UtcNow.AddDays(300)
                 });
                 db.FederatedTasks.Add(new FederatedTask
                 {

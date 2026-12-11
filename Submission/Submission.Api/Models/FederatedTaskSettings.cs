@@ -48,6 +48,15 @@ namespace Submission.Api.Models
         public int AggregationTimeoutMinutes { get; set; } = 1440;
 
         /// <summary>
+        /// How long a node key is valid from registration, unless the operator sets an earlier date. Past it the key no
+        /// longer logs in or releases (spec TC-06). One year.
+        /// </summary>
+        public int KeyValidityDays { get; set; } = 365;
+
+        /// <summary>From how many days before its expiry a key is flagged in the key registry and logged as a warning once a day.</summary>
+        public int KeyWarnDays { get; set; } = 30;
+
+        /// <summary>
         /// How long audit entries and the hospitals' phase changes are kept, at least: Submission refuses to start below
         /// 365 (one year). A stated minimum: nothing deletes them, before or after.
         /// </summary>
@@ -89,6 +98,8 @@ namespace Submission.Api.Models
             if (StudyTimeoutMinutes <= 0) problems.Add($"{SectionName}:{nameof(StudyTimeoutMinutes)} must be more than 0");
             if (StudySweepSeconds <= 0) problems.Add($"{SectionName}:{nameof(StudySweepSeconds)} must be more than 0");
             if (AggregationTimeoutMinutes <= 0) problems.Add($"{SectionName}:{nameof(AggregationTimeoutMinutes)} must be more than 0");
+            if (KeyValidityDays <= 0) problems.Add($"{SectionName}:{nameof(KeyValidityDays)} must be more than 0");
+            if (KeyWarnDays < 0) problems.Add($"{SectionName}:{nameof(KeyWarnDays)} must not be negative");
             if (AuditRetentionDays < 365) problems.Add($"{SectionName}:{nameof(AuditRetentionDays)} must be at least 365");
             return problems;
         }

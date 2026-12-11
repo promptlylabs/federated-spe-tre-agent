@@ -13,6 +13,9 @@ namespace Submission.Api.Services
     /// </summary>
     public sealed class FederatedStudySweep(IServiceScopeFactory scopes, FederatedTaskSettings settings) : BackgroundService
     {
+        // The day the expiring keys were last logged: once a day is enough to be noticed, and doesn't flood the log.
+        private DateOnly? keysWarnedOn;
+
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(settings.StudySweepSeconds));
@@ -26,6 +29,7 @@ namespace Submission.Api.Services
                         using var scope = scopes.CreateScope();
                         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
                         await SweepOnceAsync(db, DateTime.UtcNow, settings.AggregationTimeoutMinutes, stoppingToken);
+                        await SweepKeysAsync(scope.ServiceProvider, db, stoppingToken);
                     }
                     catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                     {
@@ -37,6 +41,27 @@ namespace Submission.Api.Services
             {
                 // Shutting down.
             }
+        }
+
+        /// <summary>Removes expired node keys, and once a day logs a warning for each key that expires soon.</summary>
+        private async Task SweepKeysAsync(IServiceProvider services, ApplicationDbContext db, CancellationToken ct)
+        {
+            var now = DateTime.UtcNow;
+            var expiring = await FederatedKeyExpiry.SweepAsync(db, services.GetRequiredService<Services.Contract.IKeycloakAdminService>(),
+                now, settings.KeyWarnDays, ct);
+            var today = DateOnly.FromDateTime(now);
+            if (keysWarnedOn == today)
+            {
+                return;
+            }
+
+            foreach (var key in expiring)
+            {
+                Log.Warning("Federated keys: {Kid} expires at {ExpiresAt:O}; register {Owner}'s new key and move its node to it before then",
+                    key.Kid, key.ExpiresAt, key.Owner);
+            }
+
+            keysWarnedOn = today;
         }
 
         /// <summary>

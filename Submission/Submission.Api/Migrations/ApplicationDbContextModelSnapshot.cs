@@ -87,6 +87,9 @@ namespace Submission.Api.Migrations
                     b.Property<string>("AddedBy")
                         .HasColumnType("text");
 
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Fingerprint")
                         .IsRequired()
                         .HasColumnType("text");

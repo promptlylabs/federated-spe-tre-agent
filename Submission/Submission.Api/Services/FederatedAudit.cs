@@ -28,7 +28,8 @@ namespace Submission.Api.Services
             [LogType.FederatedResultRead] = "result_read",
             [LogType.FederatedHospitalResultRead] = "hospital_result_read",
             [LogType.FederatedKeyRegistered] = "key_registered",
-            [LogType.FederatedKeyRemoved] = "key_removed"
+            [LogType.FederatedKeyRemoved] = "key_removed",
+            [LogType.FederatedReleaseRefused] = "release_refused"
         };
 
         /// <summary>An entry for a call by a person or DAAMS's client: the actor is the token's user.</summary>

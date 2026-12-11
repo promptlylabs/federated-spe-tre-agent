@@ -12,6 +12,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using FiveSafesTes.Core.Models.Settings;
 using FiveSafesTes.Core.Models.ViewModels;
+using Submission.Api.Models;
 using Submission.Api.Services;
 using Submission.Api.Controllers;
 using Submission.Api.Repositories.DbContexts;
@@ -42,7 +43,7 @@ namespace Submission.Api.Tests
             public Task<bool> DeleteServiceAccountAsync(string clientUuid) => throw new NotSupportedException();
         }
 
-        private FederatedKeysController Keys() => new(_db, _keycloak)
+        private FederatedKeysController Keys() => new(_db, _keycloak, new FederatedTaskSettings())
         {
             ControllerContext = new ControllerContext
             {
@@ -143,6 +144,68 @@ namespace Submission.Api.Tests
             AssertError(await Keys().Remove(new FederatedKeyRemoval { Kid = "hospital-a:2", Reason = "lost" }), 400, "invalid_key");
             // A kid is matched as Register writes it (lowercase), whatever case the operator types.
             Assert.IsType<OkObjectResult>(await Keys().Remove(new FederatedKeyRemoval { Kid = " Hospital-A:2 ", Reason = "rotated" }));
+        }
+
+        private async Task<FederatedKeyView> RegisterViewAsync(DateTime? expiresAt = null)
+        {
+            var (jwk, fingerprint) = NewKey();
+            var ok = Assert.IsType<OkObjectResult>(await Keys().Register(new FederatedKeyRegistration
+            {
+                Owner = "hospital-a", Jwk = jwk.ToJsonString(), Fingerprint = fingerprint, ExpiresAt = expiresAt
+            }));
+            return Assert.IsType<FederatedKeyView>(ok.Value);
+        }
+
+        // Spec TC-06: a key expires like a certificate, is flagged 30 days before, and once past its date can't log in.
+        [Fact]
+        public async Task A_key_expires_after_its_validity_and_is_flagged_before()
+        {
+            var now = DateTime.UtcNow;
+
+            var standard = await RegisterViewAsync();
+            Assert.InRange(standard.ExpiresAt, now.AddDays(365).AddMinutes(-1), now.AddDays(365).AddMinutes(1));
+            Assert.False(standard.Expiring);
+            // An operator may set an earlier date, as a hospital's agreement may end sooner, but never one already past.
+            var soon = now.AddDays(20);
+            var early = await RegisterViewAsync(soon);
+            Assert.Equal((soon, true), (early.ExpiresAt, early.Expiring));
+            var (late, lateFp) = NewKey();
+            AssertError(await Keys().Register(new FederatedKeyRegistration
+            {
+                Owner = "hospital-a", Jwk = late.ToJsonString(), Fingerprint = lateFp, ExpiresAt = now.AddMinutes(-1)
+            }), 400, "invalid_key");
+
+            // Past its date a key leaves the JWKS at once, before the sweep removes it, so Keycloak refuses it.
+            _db.FederatedKeys.Single(k => k.Kid == early.Kid).ExpiresAt = now.AddMinutes(-1);
+            _db.SaveChanges();
+            var jwks = JsonNode.Parse(Assert.IsType<ContentResult>(await Keys().Jwks("hospital-a")).Content!)!;
+            Assert.Equal(standard.Kid, Assert.Single(jwks["keys"]!.AsArray())!["kid"]!.GetValue<string>());
+        }
+
+        [Fact]
+        public async Task The_sweep_removes_expired_keys_and_names_those_about_to_expire()
+        {
+            var now = DateTime.UtcNow;
+            var expired = await RegisterViewAsync(now.AddDays(1));
+            var expiring = await RegisterViewAsync(now.AddDays(10));
+            await RegisterViewAsync();
+            _db.FederatedKeys.Single(k => k.Kid == expired.Kid).ExpiresAt = now.AddMinutes(-1);
+            _db.SaveChanges();
+            var clears = _keycloak.CacheClears;
+
+            var warn = await FederatedKeyExpiry.SweepAsync(_db, _keycloak, now, 30, CancellationToken.None);
+
+            Assert.Equal([expiring.Kid], warn.Select(k => k.Kid));
+            var row = _db.FederatedKeys.Single(k => k.Kid == expired.Kid);
+            Assert.Equal((FederatedKeys.Expired, row.ExpiresAt, (string?)null), (row.RemovalReason, row.RemovedAt, row.RemovedBy));
+            var entry = Assert.Single(_db.AuditLogs, a => a.LogType == LogType.FederatedKeyRemoved);
+            Assert.Contains("\"reason\":\"expired\"", entry.HistoricFormData);
+            Assert.Equal(clears + 1, _keycloak.CacheClears);
+
+            // Swept again, nothing more is removed and Keycloak's cache is left alone.
+            await FederatedKeyExpiry.SweepAsync(_db, _keycloak, now, 30, CancellationToken.None);
+            Assert.Single(_db.AuditLogs, a => a.LogType == LogType.FederatedKeyRemoved);
+            Assert.Equal(clears + 1, _keycloak.CacheClears);
         }
 
         [Fact]

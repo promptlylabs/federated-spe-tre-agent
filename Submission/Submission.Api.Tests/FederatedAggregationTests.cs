@@ -205,6 +205,8 @@ namespace Submission.Api.Tests
         [Theory]
         [InlineData(null, false)]
         [InlineData(FederatedKeys.Rotated, false)]
+        // A key that expired still vouches for what it signed before (spec TC-06).
+        [InlineData(FederatedKeys.Expired, false)]
         [InlineData(FederatedKeys.Compromised, true)]
         public async Task GetPending_gives_each_result_its_signature_and_key(string? removedAs, bool untrusted)
         {
