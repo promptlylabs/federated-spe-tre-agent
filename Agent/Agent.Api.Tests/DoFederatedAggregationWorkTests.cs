@@ -117,7 +117,7 @@ public class DoFederatedAggregationWorkTests
                     TaskId = taskId, Tre = tre, Operation = "run-analysis", Dataset = "cohort_2024",
                     CiphertextBase64 = Convert.ToBase64String(ciphertext), ResultSha256 = Convert.ToHexStringLower(SHA256.HashData(plain))
                 };
-                Sign(result, HospitalKey, ResultSha(result));
+                Sign(result, HospitalKey);
                 return result;
             }).ToList()
         };
@@ -130,13 +130,12 @@ public class DoFederatedAggregationWorkTests
     // Every hospital's key in these tests; the job carries it as the registry holds it (a public JWK).
     private static readonly ECDsa HospitalKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 
-    private static string ResultSha(FederatedEncryptedResult r) => r.ResultSha256;
 
-    /// <summary>Signs the release as the hospital does (statement over the ciphertext's, the plaintext's and the dataset's hashes).</summary>
-    private static void Sign(FederatedEncryptedResult result, ECDsa key, string resultSha)
+    /// <summary>Signs the release as the hospital does (statement over the ciphertext's and the dataset's hashes).</summary>
+    private static void Sign(FederatedEncryptedResult result, ECDsa key, string? ciphertextSha = null)
     {
         var claims = ReleaseStatement.Claims(result.TaskId.ToString(), result.Tre,
-            Convert.ToHexStringLower(SHA256.HashData(Convert.FromBase64String(result.CiphertextBase64))), resultSha, new string('d', 64), 0);
+            ciphertextSha ?? Convert.ToHexStringLower(SHA256.HashData(Convert.FromBase64String(result.CiphertextBase64))), new string('d', 64), 0);
         var q = HospitalKey.ExportParameters(false).Q;
         result.Signature = ReleaseStatement.Sign(claims, key, result.Tre + ":1");
         result.SignatureKid = result.Tre + ":1";
@@ -160,8 +159,8 @@ public class DoFederatedAggregationWorkTests
         switch (what)
         {
             case "compromised key": second.KeyCompromised = true; break;
-            case "another key signed": var jwk = second.KeyJwk; Sign(second, other, second.ResultSha256); second.KeyJwk = jwk; break;
-            default: Sign(second, HospitalKey, new string('0', 64)); break;
+            case "another key signed": var jwk = second.KeyJwk; Sign(second, other); second.KeyJwk = jwk; break;
+            default: Sign(second, HospitalKey, ciphertextSha: new string('0', 64)); break;
         }
 
         await Work().Execute();

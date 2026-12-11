@@ -608,7 +608,7 @@ public class DoFederatedTaskWorkTests
 
         // The hospital signs what leaves: the ciphertext's hash, the approved plaintext's hash and the dataset's, for this task.
         var (report, sent) = Assert.Single(client.Calls);
-        var expected = ReleaseStatement.Claims(T1, "tre-a", FederatedResultDocumentJson.Sha256Hex(sent!), report.ResultSha256!, report.DatasetSha256, 0);
+        var expected = ReleaseStatement.Claims(T1, "tre-a", FederatedResultDocumentJson.Sha256Hex(sent!), report.DatasetSha256, 0);
         expected.Remove("iat");
         Assert.NotNull(report.DatasetSha256);
         Assert.Null(ReleaseStatement.Verify(report.Signature, new Dictionary<string, System.Security.Cryptography.ECDsa> { ["tre-a:1"] = ReleaseKey }, expected, out var kid));

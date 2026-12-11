@@ -321,8 +321,8 @@ namespace Submission.Api.Controllers
         private static TesTask PartTask(FederatedTask part)
         {
             var task = part.ToTesTask();
-            // The signature too: its claims carry the result's hash. The key it was made with (signature_kid) stays.
-            foreach (var key in new[] { "result_bucket", "result_key", "result_sha256", "signature" })
+            // TES clients get the key the release was signed with (signature_kid), not its location, hash or signature.
+            foreach (var key in new[] { "result_bucket", "result_key", "result_ciphertext_sha256", "signature" })
             {
                 task.Logs?.FirstOrDefault()?.Metadata?.Remove(key);
             }

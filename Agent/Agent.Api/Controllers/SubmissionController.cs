@@ -33,6 +33,7 @@ namespace Agent.Api.Controllers
         private readonly IFeatureManager _features;
         private readonly IOutputApproval _outputApproval;
         private readonly IBackgroundJobClient _jobs;
+        private readonly FederatedTaskSettings _federatedSettings;
 
         public SubmissionController(           
             IBus rabbit,
@@ -42,8 +43,9 @@ namespace Agent.Api.Controllers
             IDareClientWithoutTokenHelper dareHelper,
             MinioTRESettings minioTreSettings,
             AgentSettings agentSettings, IFeatureManager features,
-            IOutputApproval outputApproval, IBackgroundJobClient jobs)
+            IOutputApproval outputApproval, IBackgroundJobClient jobs, FederatedTaskSettings federatedSettings)
         {
+            _federatedSettings = federatedSettings;
             _jobs = jobs;            
             _rabbit = rabbit;
             _subHelper = subHelper;
@@ -185,7 +187,7 @@ namespace Agent.Api.Controllers
         [SwaggerResponse(statusCode: 200, type: typeof(BoolReturn), description: "")]
         public async Task<IActionResult> EgressResults([FromBody] EgressReview review)
         {
-            if (await FederatedEgressDecision.TryHandleAsync(review, User, _outputApproval,
+            if (await FederatedEgressDecision.TryHandleAsync(review, User, _federatedSettings.EgressAccount, _outputApproval,
                     taskId => _jobs.Enqueue<IDoFederatedTaskWork>(x => x.ActOnDecision(taskId)),
                     HttpContext.RequestAborted) is int status)
                 return StatusCode(status, new FederatedDecisionReply

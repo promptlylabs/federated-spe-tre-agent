@@ -109,9 +109,6 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         [JsonProperty("error_code", NullValueHandling = NullValueHandling.Ignore)]
         public string? ErrorCode { get; set; }
 
-        [JsonProperty("result_sha256", NullValueHandling = NullValueHandling.Ignore)]
-        public string? ResultSha256 { get; set; }
-
         [JsonProperty("scan_rules_version", NullValueHandling = NullValueHandling.Ignore)]
         public string? ScanRulesVersion { get; set; }
 

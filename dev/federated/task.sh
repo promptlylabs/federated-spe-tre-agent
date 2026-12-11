@@ -8,7 +8,7 @@
 #   ./task.sh retry <version-id>                retry pooling after aggregation_timeout, run_failed or internal_error
 #   ./task.sh study <version-id>                show the version: open, canceling or ended, its outcome, and each hospital's phase
 #   ./task.sh get <task-id>                     show a hospital's state, phase, phase times and result location
-#   ./task.sh result <task-id>                  download and print the result file
+#   ./task.sh result <task-id>                  save the stored result as <task-id>.c4gh (encrypted to the aggregator)
 #   ./task.sh run <dataset> <file.py>           enqueue, wait until my-tre's result waits for output approval
 #   ./task.sh approve <task-id>                 approve the result in the Egress app, wait for the release
 #   ./task.sh reject <task-id> "<reason>"       reject the result in the Egress app, wait for the report
@@ -19,7 +19,7 @@
 #
 # Examples:
 #   ./task.sh run cohort_2024 code/analysis.py  -> RUNNING, phase waiting_for_output_approval
-#   ./task.sh approve <task-id>                 -> COMPLETE, phase released, result_key <treId>/<taskId>/<sha256>.json
+#   ./task.sh approve <task-id>                 -> COMPLETE, phase released, result_key <treId>/<taskId>/<sha256>.c4gh
 #   ./task.sh reject <task-id> "small cells"    -> CANCELED, phase rejected_at_output_approval, rejected_by_reviewer
 #   ./task.sh run nope code/count_rows.py       -> CANCELED, phase rejected_by_input_checks, dataset_not_found
 #   ./task.sh cancel <version-id>               -> CANCELED, phase canceled (review closed, result removed)

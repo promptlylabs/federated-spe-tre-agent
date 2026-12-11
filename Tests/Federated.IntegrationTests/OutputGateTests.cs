@@ -34,12 +34,12 @@ public class OutputGateTests
 
         Assert.Equal("COMPLETE", end.State);
         Assert.Equal("released", end.Phase);
-        // Stored and served encrypted to the aggregator; result_sha256 stays the hash the reviewer approved, which the
-        // aggregator checks after decrypting.
+        // Stored and served encrypted to the aggregator. The task shows the stored file's hash only, never the plaintext's
+        // (the hash the reviewer approved, which the aggregator checks after decrypting).
         var result = await stack.Submission.GetResultAsync(id);
         Assert.NotNull(result);
         Assert.Equal("crypt4gh", System.Text.Encoding.ASCII.GetString(result.Bytes, 0, 8));
-        Assert.Matches("^[0-9a-f]{64}$", end.ResultSha256!);
+        Assert.Equal(SubmissionClient.CodeSha256Bytes(result.Bytes), end.ResultCiphertextSha256);
         Assert.True(await stack.Results.HasResultAsync(id));
     }
 

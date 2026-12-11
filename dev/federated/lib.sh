@@ -132,7 +132,9 @@ result() {
     rm -f "$tmp"
     return 1
   fi
-  python3 -m json.tool "$tmp"
+  # The stored result is encrypted to the aggregator (crypt4gh): only the aggregator can read it.
+  mv "$tmp" "$1.c4gh"
+  echo "saved $1.c4gh ($(wc -c < "$1.c4gh" | tr -d ' ') bytes, sha256 $(shasum -a 256 "$1.c4gh" | cut -d' ' -f1)): encrypted to the aggregator, which alone can read it"
   rm -f "$tmp"
 }
 
@@ -228,7 +230,7 @@ s3_list() {
 stored_result() {
   local tres tre listing
   tres=$(s3_list "$RESULTS_STORE" orchadmin:orchadmin123 federated-results "delimiter=/") || { echo unknown; return; }
-  # Keys are <tre>/<task>/<sha256>.json; list each TRE's folder for the task.
+  # Keys are <tre>/<task>/<sha256>.c4gh; list each TRE's folder for the task.
   for tre in $(grep -oE '<Prefix>[^<]+/</Prefix>' <<<"$tres" | sed -E 's#</?Prefix>##g'); do
     listing=$(s3_list "$RESULTS_STORE" orchadmin:orchadmin123 federated-results "prefix=${tre}$1/") || { echo unknown; return; }
     grep -q '<Key>' <<<"$listing" && { echo yes; return; }

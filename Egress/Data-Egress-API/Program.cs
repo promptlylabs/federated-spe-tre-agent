@@ -91,6 +91,10 @@ builder.Services.AddScoped<IDareEmailService, DareEmailService>();
 
 builder.Services.AddScoped<IKeyCloakService, KeyCloakService>();
 builder.Services.AddHostedService<UndeliveredDecisionRetry>();
+var federatedReviewSettings = new FederatedReviewSettings();
+configuration.Bind(FederatedReviewSettings.SectionName, federatedReviewSettings);
+builder.Services.AddSingleton(federatedReviewSettings);
+builder.Services.AddHostedService<EndedReviewCleanup>();
 
 
 var encryptionSettings = new EncryptionSettings();
