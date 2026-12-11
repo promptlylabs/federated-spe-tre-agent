@@ -17,7 +17,7 @@ export const metadata: Metadata = {
 
 // Access Rules Page Component
 export default async function AccessRules() {
-  await authcheck("dare-tre-admin");
+  await authcheck("tre-admin");
 
   const result = await getAccessRules();
 

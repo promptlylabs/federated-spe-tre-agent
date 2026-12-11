@@ -25,7 +25,7 @@ namespace Submission.Web.Controllers
         }
 
         [HttpGet]
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public IActionResult SaveUserForm(int userId)
         {
             if (!ModelState.IsValid) // SonarQube security
@@ -95,7 +95,7 @@ namespace Submission.Web.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public async Task<IActionResult> UserEditFormSubmission([FromBody] object arg, int id)
         {
             if (!ModelState.IsValid) // SonarQube security
@@ -124,7 +124,7 @@ namespace Submission.Web.Controllers
         }
 
         [HttpGet]
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public IActionResult AddProjectMembership()
         {
 
@@ -133,7 +133,7 @@ namespace Submission.Web.Controllers
         }
      
         [HttpPost]
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public async Task<IActionResult> AddProjectMembership(ProjectUser model)
         {
             if (!ModelState.IsValid) // SonarQube security
@@ -150,7 +150,7 @@ namespace Submission.Web.Controllers
         }
 
         [HttpGet]
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public async Task<IActionResult> RemoveProjectFromUser(int userId, int projectId)
         {
             if (!ModelState.IsValid) // SonarQube security
@@ -191,7 +191,7 @@ namespace Submission.Web.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         public async Task<IActionResult> AddProjectList(string Id, string ItemList)
         {
             string[] arr = ItemList.Split(',');

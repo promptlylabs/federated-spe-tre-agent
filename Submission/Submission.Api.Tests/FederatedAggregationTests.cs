@@ -88,6 +88,8 @@ namespace Submission.Api.Tests
                     part.ResultBucket = _store.Bucket;
                     part.ResultSha256 = FederatedResultDocumentJson.Sha256Hex(bytes);
                     part.ResultKey = FederatedResultKeys.For(treId, part.TaskId, part.ResultSha256);
+                    // What the bucket holds is the ciphertext; these tests store the document itself in its place.
+                    part.ResultCiphertextSha256 = part.ResultSha256;
                     _store.Objects[part.ResultKey] = bytes;
                 }
                 version.Parts.Add(part);
@@ -117,15 +119,23 @@ namespace Submission.Api.Tests
         private const string Checks = "{\"minimum\":10,\"withheldCells\":0,\"valueChecked\":false}";
 
         private static byte[] Pooled(FederatedStudyVersion v, int sites = 2, long n = 4, string value = "{\"n\":4,\"mean_age\":35.0}",
-            string? checks = Checks) =>
+            string? checks = Checks, IEnumerable<FederatedResultNote>? notes = null) =>
             Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
             {
                 schemaVersion = 1, studyId = v.StudyId, version = v.Version, versionId = v.VersionId, codeSha256 = v.CodeSha256,
                 sites, completedAt = Ready,
+                notes = (notes ?? FederatedPooledResultDocument.NotesFor(sites)).Select(x => new { code = x.Code, text = x.Text }),
                 result = checks == null
                     ? (object)new { kind = "aggregate", n, value = JsonDocument.Parse(value).RootElement, tables = Array.Empty<object>() }
                     : new { kind = "aggregate", n, value = JsonDocument.Parse(value).RootElement, tables = Array.Empty<object>(), checks = JsonDocument.Parse(checks).RootElement }
             }));
+
+        private static byte[] WithNullNotes(byte[] document)
+        {
+            var json = System.Text.Json.Nodes.JsonNode.Parse(document)!.AsObject();
+            json["notes"] = null;
+            return Encoding.UTF8.GetBytes(json.ToJsonString());
+        }
 
         private static IFormFile File(byte[] bytes) => new FormFile(new MemoryStream(bytes), 0, bytes.Length, FederatedReportFields.ResultFile, "pooled.json");
 
@@ -168,7 +178,7 @@ namespace Submission.Api.Tests
         }
 
         [Fact]
-        public async Task GetPending_hands_out_ready_versions_with_values_only()
+        public async Task GetPending_hands_out_ready_versions_with_their_encrypted_results()
         {
             const string acro = "{\"tables\":[{\"method\":\"crosstab\",\"statistic\":\"count\",\"rows\":[\"F\"],\"columns\":[\"n\"],\"count\":[[2]]}]}";
             var ready = Seed(FederatedStudyOutcome.ReadyForAggregation, "{\"n\":3,\"mean_age\":40}", "{\"n\":1,\"mean_age\":20}", acro);
@@ -180,13 +190,43 @@ namespace Submission.Api.Tests
 
             Assert.Equal(ready.VersionId, job.VersionId);
             Assert.Equal(("study-1", ready.Version, ready.CodeSha256, ready.TesTaskJson), (job.StudyId, job.Version, job.CodeSha256, job.TesTaskJson));
-            Assert.Equal("[{\"n\":3,\"mean_age\":40},{\"n\":1,\"mean_age\":20}]", job.ResultsJson);
-            // The ACRO evidence in the same order, null for a hospital without; the aggregator pools it, aggregate() never sees it.
-            Assert.Equal($"[{acro},null]", job.EvidenceJson);
-            // aggregate() sees only ResultsJson. (The task in TesTaskJson names the hospitals; the aggregator reads the code,
-            // image and limits from it and never stages it.)
-            Assert.DoesNotContain("tre-", job.ResultsJson);
-            Assert.DoesNotContain(ready.Parts[0].TaskId.ToString(), Newtonsoft.Json.JsonConvert.SerializeObject(job));
+            // Each hospital's stored file as it is (the ciphertext), in fed.sites order, with the hash its reviewer approved and
+            // what the aggregator checks the decrypted document against. Submission reads none of it.
+            var parts = ready.Parts.OrderBy(p => p.TreName).ToList();
+            Assert.Equal(parts.Select(p => (p.TaskId, p.TreName, p.ResultSha256!, "run-analysis", "cohort_2024")),
+                job.Results.Select(r => (r.TaskId, r.Tre, r.ResultSha256, r.Operation, r.Dataset)));
+            Assert.Equal(_store.Objects[parts[0].ResultKey!], Convert.FromBase64String(job.Results[0].CiphertextBase64));
+            Assert.Equal("[]", job.ResultsJson);
+            Assert.Equal("[]", job.EvidenceJson);
+        }
+
+        // The aggregator checks each signature with the key it was made with, from the registry's history: a key rotated after
+        // the release still holds (it was current at release); one removed as compromised marks the result untrusted.
+        [Theory]
+        [InlineData(null, false)]
+        [InlineData(FederatedKeys.Rotated, false)]
+        [InlineData(FederatedKeys.Compromised, true)]
+        public async Task GetPending_gives_each_result_its_signature_and_key(string? removedAs, bool untrusted)
+        {
+            var ready = Seed(FederatedStudyOutcome.ReadyForAggregation, "{\"n\":3}", "{\"n\":1}");
+            foreach (var part in ready.Parts)
+            {
+                (part.ResultSignature, part.ResultSignatureKid) = ("jws-" + part.TreName, part.TreName + ":1");
+                _db.FederatedKeys.Add(new FederatedKey
+                {
+                    Owner = part.TreName, Number = 1, Kid = part.TreName + ":1", PublicJwk = "{\"jwk\":\"" + part.TreName + "\"}", Fingerprint = "SHA256:x",
+                    AddedAt = Ready.AddDays(-1),
+                    RemovedAt = part.TreName == "tre-a" && removedAs != null ? Ready.AddMinutes(1) : null,
+                    RemovalReason = part.TreName == "tre-a" ? removedAs : null
+                });
+            }
+            _db.SaveChanges();
+
+            var job = Assert.Single(Jobs(await Controller().GetPendingAggregations()));
+
+            var a = job.Results.Single(r => r.Tre == "tre-a");
+            Assert.Equal(("jws-tre-a", "tre-a:1", "{\"jwk\":\"tre-a\"}", untrusted), (a.Signature, a.SignatureKid, a.KeyJwk, a.KeyCompromised));
+            Assert.False(job.Results.Single(r => r.Tre == "tre-b").KeyCompromised);
         }
 
         [Theory]
@@ -203,6 +243,31 @@ namespace Submission.Api.Tests
 
             var stored = Reload(version);
             Assert.Equal((FederatedStudyOutcome.Failed, "internal_error"), (stored.Outcome, stored.AggregationErrorCode));
+        }
+
+        // Submission can't read the results: the aggregator sends each hospital's figures with its reports, also a failure,
+        // and the SPMS reviewer's per-hospital n comes from them.
+        [Theory]
+        [InlineData("running", null)]
+        [InlineData("failed", "small_numbers")]
+        public async Task ReportAggregation_stores_each_hospitals_figures(string phase, string? code)
+        {
+            var version = Seed(FederatedStudyOutcome.ReadyForAggregation, "{\"n\":3}", "{\"n\":1}");
+            var a = version.Parts.Single(p => p.TreName == "tre-a");
+            var b = version.Parts.Single(p => p.TreName == "tre-b");
+            var figures = Newtonsoft.Json.JsonConvert.SerializeObject(new[]
+            {
+                new FederatedHospitalFigures { TaskId = a.TaskId, N = 30, DatasetSha256 = new string('1', 64), AcroEvidenceSha256 = new string('e', 64) },
+                new FederatedHospitalFigures { TaskId = b.TaskId, N = 4, DatasetSha256 = new string('2', 64) },
+                new FederatedHospitalFigures { TaskId = Guid.NewGuid(), N = 99 } // not this version's: ignored
+            });
+
+            Assert.IsType<OkObjectResult>(await Controller().ReportAggregation(
+                new FederatedAggregationReportForm { VersionId = version.VersionId.ToString(), Phase = phase, ErrorCode = code, HospitalsJson = figures }, null));
+
+            var stored = _db.FederatedTasks.AsNoTracking().Where(t => t.TaskId == a.TaskId || t.TaskId == b.TaskId).OrderBy(t => t.TreName).ToList();
+            Assert.Equal(new[] { ("tre-a", (long?)30, new string('1', 64), (string?)new string('e', 64)), ("tre-b", (long?)4, new string('2', 64), null) },
+                stored.Select(p => (p.TreName, p.ResultN, p.DatasetSha256!, p.AcroEvidenceSha256)));
         }
 
         [Fact]
@@ -257,6 +322,10 @@ namespace Submission.Api.Tests
         [InlineData("no checks")]
         [InlineData("value checked")]
         [InlineData("none")]
+        [InlineData("no notes")]
+        [InlineData("other note text")]
+        [InlineData("extra note")]
+        [InlineData("null notes")]
         public async Task Aggregated_with_a_document_that_does_not_match_is_refused(string wrong)
         {
             var version = Seed(FederatedStudyOutcome.ReadyForAggregation, "{\"n\":3}", "{\"n\":1}");
@@ -270,6 +339,12 @@ namespace Submission.Api.Tests
                 // The marker that aggregate()'s values were not checked for small numbers must be there, and must say so.
                 "no checks" => Pooled(version, checks: null),
                 "value checked" => Pooled(version, checks: Checks.Replace("false", "true")),
+                // A result pooled from several hospitals must carry the duplicates note, exactly and only once.
+                "no notes" => Pooled(version, notes: []),
+                "other note text" => Pooled(version, notes: [new FederatedResultNote
+                    { Code = "duplicates_possible", Text = FederatedPooledResultDocument.DuplicatesPossible.Text + " " }]),
+                "extra note" => Pooled(version, notes: [FederatedPooledResultDocument.DuplicatesPossible, FederatedPooledResultDocument.DuplicatesPossible]),
+                "null notes" => WithNullNotes(Pooled(version)),
                 _ => null
             };
 
@@ -291,6 +366,7 @@ namespace Submission.Api.Tests
         [InlineData("out_of_memory")]
         [InlineData("run_failed")]
         [InlineData("internal_error")]
+        [InlineData("result_unreadable")]
         public async Task Failed_records_the_code_with_a_fixed_message(string code)
         {
             var version = Seed(FederatedStudyOutcome.ReadyForAggregation, "{\"n\":3}", "{\"n\":1}");
@@ -336,6 +412,7 @@ namespace Submission.Api.Tests
         [InlineData(FederatedStudyOutcome.Failed, "aggregation_timeout", 200)]
         [InlineData(FederatedStudyOutcome.Failed, "run_failed", 200)]
         [InlineData(FederatedStudyOutcome.Failed, "internal_error", 200)]
+        [InlineData(FederatedStudyOutcome.Failed, "result_unreadable", 200)]
         [InlineData(FederatedStudyOutcome.Failed, "code_error", 409)]
         [InlineData(FederatedStudyOutcome.Aggregated, null, 409)]
         [InlineData(FederatedStudyOutcome.ReadyForAggregation, null, 409)]
@@ -401,9 +478,9 @@ namespace Submission.Api.Tests
         }
 
         [Theory]
-        [InlineData(nameof(FederatedAggregationController.GetPendingAggregations), "dare-federated-aggregator")]
-        [InlineData(nameof(FederatedAggregationController.ReportAggregation), "dare-federated-aggregator")]
-        [InlineData(nameof(FederatedAggregationController.RetryAggregation), "dare-control-admin")]
+        [InlineData(nameof(FederatedAggregationController.GetPendingAggregations), "federated-aggregator")]
+        [InlineData(nameof(FederatedAggregationController.ReportAggregation), "federated-aggregator")]
+        [InlineData(nameof(FederatedAggregationController.RetryAggregation), "orchestrator-admin")]
         public void Routes_need_their_role(string action, string role)
         {
             var authorize = typeof(FederatedAggregationController).GetMethod(action)!.GetCustomAttribute<AuthorizeAttribute>();

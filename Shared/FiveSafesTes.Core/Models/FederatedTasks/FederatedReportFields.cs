@@ -12,5 +12,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         public const string ScanRulesVersion = "ScanRulesVersion";
         public const string ScanRulesSha256 = "ScanRulesSha256";
         public const string ResultFile = "result";
+        public const string ResultSha256 = "ResultSha256";
+        public const string Signature = "Signature";
     }
 }

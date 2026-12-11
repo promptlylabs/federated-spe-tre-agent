@@ -100,7 +100,7 @@ public class TesApiTests
     }
 
     /// <summary>
-    /// A hospital's human admin (role dare-tre-admin, not the TRE's Agent service account) gets neither a hospital's view nor
+    /// A hospital's human admin (role tre-admin, not the TRE's Agent service account) gets neither a hospital's view nor
     /// the orchestrator admin's view of every study.
     /// </summary>
     [SkippableFact]
@@ -108,7 +108,7 @@ public class TesApiTests
     {
         stack.EnsureReady();
 
-        Assert.Equal(403, await stack.Submission.TesStatusAsAsync("tre-agent-my-tre", "TreAgent1!", "/v1/tasks?view=FULL"));
+        Assert.Equal(403, await stack.Submission.TesStatusAsAsync("tre-admin-my-tre", "TreAgent1!", "/v1/tasks?view=FULL"));
     }
 
     /// <summary>
@@ -120,6 +120,7 @@ public class TesApiTests
     {
         stack.EnsureReady();
         var dataset = $"daams_{Guid.NewGuid():N}";
+        await stack.CoverAsync(StackSettings.Tre, dataset);
         try
         {
             await stack.Storage.PutDatasetFileAsync(dataset, "cohort.csv",

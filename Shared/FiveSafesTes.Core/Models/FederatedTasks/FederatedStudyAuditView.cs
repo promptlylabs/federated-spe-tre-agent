@@ -40,18 +40,24 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// followed), pooled result stored. A retried aggregation stays visible here after the version's fields move on.
         /// </summary>
         [JsonProperty("audit_log")] public List<FederatedAuditLogEntry> Log { get; set; } = [];
+
+        /// <summary>Everything that happened to the version, in time order: the audit entries and every hospital's phase changes.</summary>
+        [JsonProperty("trail")] public List<FederatedTrailItem> Trail { get; set; } = [];
     }
 
     [JsonObject(IsReference = false)]
     public sealed class FederatedAuditLogEntry
     {
-        /// <summary>study_submitted, study_canceled, aggregation_retried or pooled_result_stored.</summary>
+        /// <summary>The entry type: one of the wire names in FederatedAudit.Types (study_submitted, outcome_decided, result_read…).</summary>
         [JsonProperty("type")] public string Type { get; set; } = "";
         [JsonProperty("user")] public string? User { get; set; }
         [JsonProperty("at")] public DateTime At { get; set; }
 
         /// <summary>The entry's JSON details (version, study, and the pooled hash or the failure a retry followed).</summary>
         [JsonProperty("details")] public string? Details { get; set; }
+
+        /// <summary>Who did it: a user, a hospital, the orchestrator or the aggregator.</summary>
+        [JsonProperty("actor")] public FederatedActor? Actor { get; set; }
     }
 
     [JsonObject(IsReference = false)]
@@ -63,13 +69,62 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         /// <summary>The hash of the hospital's released result file, when it released one.</summary>
         [JsonProperty("result_sha256")] public string? ResultSha256 { get; set; }
+        /// <summary>The hash of its result's ACRO evidence (result.acro as written), when it released one with evidence.</summary>
+        [JsonProperty("acro_evidence_sha256")] public string? AcroEvidenceSha256 { get; set; }
+        /// <summary>Whether its result went into the study's result (pooled, or released on its own for one hospital).</summary>
+        [JsonProperty("contributed")] public bool Contributed { get; set; }
+        /// <summary>
+        /// Why not, when it didn't: rejected_by_input_checks, rejected_at_output_approval, failed, timed_out, canceled,
+        /// no_pooled_result (it released, but the version ended without a result) or not_finished (no outcome yet).
+        /// </summary>
+        [JsonProperty("not_contributed_reason", NullValueHandling = NullValueHandling.Ignore)] public string? NotContributedReason { get; set; }
+
+        /// <summary>
+        /// The hospital's signature on its release (a compact JWS over its hashes, docs/node-contract.md), the key it was made
+        /// with and that key's fingerprint, and when and why the key was removed, if it was (a key removed as compromised:
+        /// results it signed before then are for the reader to judge). Absent without a release.
+        /// </summary>
+        [JsonProperty("signature", NullValueHandling = NullValueHandling.Ignore)] public string? Signature { get; set; }
+        [JsonProperty("signature_kid", NullValueHandling = NullValueHandling.Ignore)] public string? SignatureKid { get; set; }
+        [JsonProperty("key_fingerprint", NullValueHandling = NullValueHandling.Ignore)] public string? KeyFingerprint { get; set; }
+        [JsonProperty("key_removed_at", NullValueHandling = NullValueHandling.Ignore)] public DateTime? KeyRemovedAt { get; set; }
+        [JsonProperty("key_removal_reason", NullValueHandling = NullValueHandling.Ignore)] public string? KeyRemovalReason { get; set; }
+
+        /// <summary>
+        /// What the hospital reported it deleted or kept after the task (its latest report): [] for nothing to clean,
+        /// absent when it hasn't reported (an Agent not yet updated, or a report still on its way).
+        /// </summary>
+        [JsonProperty("cleanup", NullValueHandling = NullValueHandling.Ignore)] public List<FederatedCleanupItem>? Cleanup { get; set; }
     }
 
     [JsonObject(IsReference = false)]
+    /// <summary>
+    /// One item of a version's trail: an audit entry (its type and details) or a hospital's phase change
+    /// (<c>phase_changed</c>, with the hospital, the task, the phase and its error), with when and who.
+    /// </summary>
+    public sealed class FederatedTrailItem
+    {
+        [JsonProperty("at")] public DateTime At { get; set; }
+        [JsonProperty("type")] public string Type { get; set; } = "";
+        [JsonProperty("actor")] public FederatedActor Actor { get; set; } = FederatedActor.Orchestrator;
+        [JsonProperty("details", NullValueHandling = NullValueHandling.Ignore)] public string? Details { get; set; }
+        [JsonProperty("tre", NullValueHandling = NullValueHandling.Ignore)] public string? Tre { get; set; }
+        [JsonProperty("task_id", NullValueHandling = NullValueHandling.Ignore)] public Guid? TaskId { get; set; }
+        [JsonProperty("phase", NullValueHandling = NullValueHandling.Ignore)] public string? Phase { get; set; }
+        [JsonProperty("error_code", NullValueHandling = NullValueHandling.Ignore)] public string? ErrorCode { get; set; }
+        [JsonProperty("error_message", NullValueHandling = NullValueHandling.Ignore)] public string? ErrorMessage { get; set; }
+    }
+
     public sealed class FederatedPhaseAudit
     {
         [JsonProperty("phase")] public string Phase { get; set; } = "";
         [JsonProperty("at")] public DateTime At { get; set; }
         [JsonProperty("error_code", NullValueHandling = NullValueHandling.Ignore)] public string? ErrorCode { get; set; }
+
+        /// <summary>The reason: the reviewer's for a rejection at output approval, otherwise the Agent's or Submission's message.</summary>
+        [JsonProperty("error_message", NullValueHandling = NullValueHandling.Ignore)] public string? ErrorMessage { get; set; }
+
+        /// <summary>Who made the change: the hospital for what it reports, a user or the orchestrator for a cancel or a rename.</summary>
+        [JsonProperty("actor")] public FederatedActor? Actor { get; set; }
     }
 }

@@ -31,7 +31,7 @@ namespace Agent.Api.Controllers
             _vaultConfigProvider = ((IConfigurationRoot)config).Providers.OfType<VaultConfigurationProvider>().FirstOrDefault();
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet("AreCredentialsConfigured")]
         public BoolReturn AreCredentialsConfigured()
         {
@@ -42,7 +42,7 @@ namespace Agent.Api.Controllers
             };
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet("CheckCredentialsAreValid")]
         public async Task<BoolReturn> CheckCredentialsAreValidAsync()
         {
@@ -53,7 +53,7 @@ namespace Agent.Api.Controllers
                 if (!string.IsNullOrEmpty(_keycloakSettings.Username) && !string.IsNullOrEmpty(_keycloakSettings.PasswordEnc))
                 {
 
-                    var token = await _keycloakTokenHelper.GetTokenForUser(_keycloakSettings.Username, _keycloakSettings.PasswordEnc, "dare-tre-admin");
+                    var token = await _keycloakTokenHelper.GetTokenForUser(_keycloakSettings.Username, _keycloakSettings.PasswordEnc, "tre-admin");
                     result.Result = !string.IsNullOrWhiteSpace(token.token);
                 }
 
@@ -66,11 +66,11 @@ namespace Agent.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpPost("UpdateCredentials")]
         public async Task<KeycloakCredentials> UpdateCredentials(KeycloakCredentials creds)
         {
-            var token = await _keycloakTokenHelper.GetTokenForUser(creds.UserName, creds.PasswordEnc, "dare-tre-admin");
+            var token = await _keycloakTokenHelper.GetTokenForUser(creds.UserName, creds.PasswordEnc, "tre-admin");
 
             if (string.IsNullOrWhiteSpace(token.token))
             {

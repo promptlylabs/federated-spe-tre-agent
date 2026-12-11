@@ -49,7 +49,7 @@ export default function Signin() {
     // If user is already logged in
     if (session?.user) {
       const userRoles = (session.user as any).roles || [];
-      if (userRoles.includes("dare-tre-admin")) {
+      if (userRoles.includes("tre-admin")) {
         // User has the required role, redirect to projects
         router.replace("/projects");
       } else {

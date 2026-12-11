@@ -36,7 +36,7 @@ public class TesRoutesTests
 
     private static TaskServiceApiController Tes(ApplicationDbContext db, FakeDaamsPermits? permits = null, ClaimsPrincipal? user = null,
         FakeTaskSigner? signer = null) =>
-        new(db, new FederatedTaskSettings(), new AgentPollDispatch(), permits ?? new FakeDaamsPermits(), signer ?? new FakeTaskSigner())
+        new(db, IntakeSettings.Default(), new AgentPollDispatch(), permits ?? new FakeDaamsPermits(), signer ?? new FakeTaskSigner())
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = user ?? Admin() } }
         };
@@ -45,13 +45,49 @@ public class TesRoutesTests
         new(new ClaimsIdentity(claims, "test", "preferred_username", ClaimTypes.Role));
 
     private static ClaimsPrincipal Admin(bool alsoSubmitter = false) =>
-        Caller(new[] { new Claim("sub", "admin-sub"), new Claim("preferred_username", "control-admin"), new Claim(ClaimTypes.Role, "dare-control-admin") }
-            .Concat(alsoSubmitter ? [new Claim(ClaimTypes.Role, "dare-federated-submitter")] : []));
+        Caller(new[] { new Claim("sub", "admin-sub"), new Claim("preferred_username", "orchestrator-admin"), new Claim(ClaimTypes.Role, "orchestrator-admin") }
+            .Concat(alsoSubmitter ? [new Claim(ClaimTypes.Role, "federated-submitter")] : []));
 
     /// <summary>DAAMS's client: the submitter role, its Keycloak subject as "sub" or, as ASP.NET maps it by default, NameIdentifier.</summary>
     private static ClaimsPrincipal Submitter(string? sub, bool mapped = false) =>
-        Caller(new[] { new Claim("preferred_username", "service-account-daams"), new Claim(ClaimTypes.Role, "dare-federated-submitter") }
+        Caller(new[] { new Claim("preferred_username", "service-account-daams"), new Claim(ClaimTypes.Role, "federated-submitter") }
             .Concat(sub == null ? [] : [new Claim(mapped ? ClaimTypes.NameIdentifier : "sub", sub)]));
+
+    private static ClaimsPrincipal Auditor(bool alsoSubmitter = false) =>
+        Caller(new[] { new Claim("sub", "auditor-sub"), new Claim("preferred_username", "orchestrator-auditor"), new Claim(ClaimTypes.Role, "orchestrator-auditor") }
+            .Concat(alsoSubmitter ? [new Claim(ClaimTypes.Role, "federated-submitter")] : []));
+
+    // The auditor sees every study, whoever submitted it, and reads each. Being an auditor never makes a caller the
+    // orchestrator: a token that is also a submitter cancels its own study as the researcher.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_auditor_sees_every_study_and_never_stops_one_as_the_orchestrator(bool alsoSubmitter)
+    {
+        var db = NewDb();
+        var auditor = Auditor(alsoSubmitter);
+        var first = await SubmitAs(db, Submitter("daams-a"), "study-a");
+        var second = await SubmitAs(db, alsoSubmitter ? auditor : Submitter("daams-b"), "study-b");
+
+        Assert.Equal(2, Json(await Tes(db, user: auditor).ListTasks(null, null, null, "MINIMAL", default))["tasks"]!.Count());
+        foreach (var id in new[] { first, second })
+            Assert.Equal(id.ToString(), (string)Json(await Tes(db, user: auditor).GetTaskAsync(id.ToString(), "MINIMAL", default))["id"]!);
+
+        if (alsoSubmitter)
+        {
+            await Tes(db, user: auditor).CancelTask(second.ToString(), default);
+            Assert.Equal(FederatedStudyOutcomeReasons.CanceledByResearcher, db.FederatedStudyVersions.Single(v => v.VersionId == second).OutcomeReason);
+
+            // Reading every study never lets it act on another submitter's: not found, and nothing changes.
+            AssertError(await Tes(db, user: auditor).CancelTask(first.ToString(), default), 404, "task_not_found");
+            Assert.Null(db.FederatedStudyVersions.Single(v => v.VersionId == first).Outcome);
+            var studies = new FederatedTaskController(db, new FakeResultStore(), IntakeSettings.Default(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
+            {
+                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = auditor } }
+            };
+            AssertError(await studies.GetStudyResult(first.ToString()), 404, "study_not_found");
+        }
+    }
 
     private static async Task<Guid> SubmitAs(ApplicationDbContext db, ClaimsPrincipal user, string studyId, string? requestId = null)
     {
@@ -63,7 +99,7 @@ public class TesRoutesTests
 
     /// <summary>The TES controller as a hospital's Agent calls it: its Keycloak client, as GetAgentTre reads it.</summary>
     private static TaskServiceApiController Hospital(ApplicationDbContext db, string tre) =>
-        new(db, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
+        new(db, IntakeSettings.Default(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
         {
             ControllerContext = new ControllerContext
             {
@@ -117,8 +153,8 @@ public class TesRoutesTests
             else
             {
                 Assert.Equal(reads.Contains(action.Name)
-                    ? "dare-control-admin,dare-federated-submitter,dare-tre-admin"
-                    : "dare-control-admin,dare-federated-submitter", roles);
+                    ? "orchestrator-admin,orchestrator-auditor,federated-submitter,tre-admin"
+                    : "orchestrator-admin,federated-submitter", roles);
             }
         }
     }
@@ -235,7 +271,7 @@ public class TesRoutesTests
     public async Task Intake_refuses_a_submitter_without_a_subject_on_any_route()
     {
         using var db = NewDb();
-        var intake = new FederatedStudyIntake(db, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner());
+        var intake = new FederatedStudyIntake(db, IntakeSettings.Default(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner());
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             intake.SubmitAsync(Study("study-1"), Submitter(null), new DefaultHttpContext(), default));
@@ -307,6 +343,39 @@ public class TesRoutesTests
 
         Assert.IsType<OkObjectResult>(await Tes(db).CreateTaskAsync(task, default));
         Assert.Equal("/data/ds-a", PartOf(db, "tre-a").Executors![0].Command[2]);
+    }
+
+    // A study runs only on what its permit covers: each hospital (NIF, any case) and that hospital's dataset. A permit with no
+    // list isn't a federated study's permit. Nothing is stored or sent when it doesn't cover the study. The message repeats
+    // nothing submitted (DAAMS knows its permit and study); Submission's log names the hospital and dataset.
+    [Theory]
+    [InlineData(false, null, "the data permit is not for a federated study")]
+    [InlineData(false, "tre-a=ds-a", "the data permit does not cover one of the study's hospitals")]
+    [InlineData(false, "tre-a=ds-a;tre-b=ds-x", "the data permit does not cover the dataset of one of the study's hospitals")]
+    [InlineData(false, "", "the data permit does not cover one of the study's hospitals")]
+    [InlineData(false, "TRE-A=DS-A;tre-b=ds-b,ds-z;tre-c=ds-c", null)]
+    [InlineData(true, "tre-a=cohort_2024;tre-b=ds-b", "the data permit does not cover the dataset of one of the study's hospitals")]
+    public async Task A_study_its_permit_does_not_cover_is_refused(bool sharedDataset, string? coverage, string? message)
+    {
+        using var db = NewDb();
+        var permits = new FakeDaamsPermits
+        {
+            Hospitals = coverage?.Split(';', StringSplitOptions.RemoveEmptyEntries)
+                .Select(h => new DaamsPermitHospital(h.Split('=')[0], h.Split('=')[1].Split(',')))
+                .ToList()
+        };
+        var study = sharedDataset ? Study("study-1") : PerHospitalStudy(("tre-a", "ds-a"), ("tre-b", "ds-b"));
+
+        var result = await Tes(db, permits).CreateTaskAsync(study, default);
+
+        if (message is null)
+        {
+            Assert.IsType<OkObjectResult>(result);
+            return;
+        }
+        AssertError(result, 400, "permit_mismatch");
+        Assert.Equal(message, ((FederatedApiError)((ObjectResult)result).Value!).ErrorMessage);
+        Assert.Empty(db.FederatedStudyVersions);
     }
 
     [Fact]
@@ -484,21 +553,21 @@ public class TesRoutesTests
         Assert.Null((string?)list["next_page_token"]);
     }
 
-    // A hospital's human admin (role dare-tre-admin, but not the TRE's Agent service account) is neither a hospital Agent nor
+    // A hospital's human admin (role tre-admin, but not the TRE's Agent service account) is neither a hospital Agent nor
     // an orchestrator admin: refused, never the admin view of every study.
     [Fact]
     public async Task A_tre_admin_that_is_not_a_hospital_agent_is_refused()
     {
         using var db = NewDb();
         var version = await Submit(db);
-        var human = new TaskServiceApiController(db, new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
+        var human = new TaskServiceApiController(db, IntakeSettings.Default(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
         {
             ControllerContext = new ControllerContext
             {
                 HttpContext = new DefaultHttpContext
                 {
                     User = new ClaimsPrincipal(new ClaimsIdentity(
-                        [new Claim("azp", "Dare-Control-API"), new Claim("preferred_username", "tre-agent-my-tre"), new Claim(ClaimTypes.Role, "dare-tre-admin")],
+                        [new Claim("azp", "Orchestrator-API"), new Claim("preferred_username", "tre-admin-my-tre"), new Claim(ClaimTypes.Role, "tre-admin")],
                         "test", "preferred_username", ClaimTypes.Role))
                 }
             }
@@ -667,11 +736,14 @@ public class TesRoutesTests
         part.MoveTo(FederatedTaskPhase.WaitingForOutputApproval, DateTime.UtcNow);
         part.MoveTo(FederatedTaskPhase.Released, DateTime.UtcNow);
         (part.ResultBucket, part.ResultKey, part.ResultSha256) = ("federated-results", "1/x/abc.json", new string('a', 64));
+        (part.ResultSignature, part.ResultSignatureKid) = ("jws-carrying-the-hash", "tre-a:1");
         db.SaveChanges();
 
         var metadata = Json(await Tes(db).GetTaskAsync(part.TaskId.ToString(), "FULL", default))["logs"]![0]!["metadata"]!;
 
         Assert.Equal("released", (string?)metadata["phase"]);
+        // The signature's claims carry the result's hash; the key it was made with is shown.
+        Assert.Equal((null, "tre-a:1"), ((string?)metadata["signature"], (string?)metadata["signature_kid"]));
         Assert.Null(metadata["result_sha256"]);
         Assert.Null(metadata["result_key"]);
         Assert.Null(metadata["result_bucket"]);
@@ -705,6 +777,24 @@ public class TesRoutesTests
         {
             Assert.False(string.IsNullOrEmpty((string?)task["tags"]![tag]), tag);
         }
+    }
+
+    // A stored result's notes, for DAAMS to show next to it: the duplicates note when it was pooled from several hospitals.
+    [Theory]
+    [InlineData("tre-a|tre-b", "duplicates_possible")]
+    [InlineData("tre-a", null)]
+    public async Task A_stored_result_names_its_notes_for_DAAMS(string sites, string? notes)
+    {
+        using var db = NewDb();
+        var id = await Submit(db);
+        var version = db.FederatedStudyVersions.Single(v => v.VersionId == id);
+        version.Sites = sites;
+        version.PooledResultSha256 = new string('a', 64);
+        db.SaveChanges();
+
+        var metadata = (JObject)Json(await Tes(db).GetTaskAsync(id.ToString(), "BASIC", default))["logs"]![0]!["metadata"]!;
+
+        Assert.Equal(notes, (string?)metadata["result_notes"]);
     }
 
     [Theory]

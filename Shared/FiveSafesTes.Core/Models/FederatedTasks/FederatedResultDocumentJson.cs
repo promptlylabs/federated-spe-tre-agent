@@ -12,6 +12,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         public bool IsValid => AnalysisDocument != null;
 
         public string? DatasetSha256 => AnalysisDocument?.DatasetSha256;
+
+        /// <summary>
+        /// Lowercase hex SHA-256 of <c>result.acro</c> exactly as the hospital wrote it (its raw JSON text), so anyone can
+        /// recompute it from the released file; null when the result has no ACRO evidence.
+        /// </summary>
+        public string? AcroEvidenceSha256 { get; init; }
     }
 
     public static class FederatedResultDocumentJson
@@ -39,6 +45,8 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>The result document of a code task; UTF-8, no BOM, not indented.</summary>
         public static byte[] SerializeAnalysis(FederatedAnalysisResultDocument doc) =>
             JsonSerializer.SerializeToUtf8Bytes(doc, SerializeOptions);
+
+        public static bool IsSha256Hex(string value) => Sha256Pattern.IsMatch(value);
 
         public static string Sha256Hex(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
@@ -119,10 +127,14 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                 return Invalid("field 'result.n' does not match result.value.n");
             }
 
-            if (result.TryGetProperty("acro", out var acro) && acro.ValueKind != JsonValueKind.Null
-                && FederatedAcroEvidence.Validate(acro) is { } acroProblem)
+            string? acroSha256 = null;
+            if (result.TryGetProperty("acro", out var acro) && acro.ValueKind != JsonValueKind.Null)
             {
-                return Invalid(acroProblem);
+                if (FederatedAcroEvidence.Validate(acro) is { } acroProblem)
+                {
+                    return Invalid(acroProblem);
+                }
+                acroSha256 = Sha256Hex(System.Text.Encoding.UTF8.GetBytes(acro.GetRawText()));
             }
 
             FederatedAnalysisResultDocument? doc;
@@ -171,7 +183,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
                 return Invalid(mismatch);
             }
 
-            return new FederatedResultValidation(doc, null);
+            return new FederatedResultValidation(doc, null) { AcroEvidenceSha256 = acroSha256 };
         }
 
         /// <summary>The first of <paramref name="names"/> that is absent or null in <paramref name="obj"/>.</summary>

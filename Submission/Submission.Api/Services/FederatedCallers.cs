@@ -10,8 +10,14 @@ namespace Submission.Api.Services
     /// </summary>
     public static class FederatedCallers
     {
-        public const string AdminRole = "dare-control-admin";
-        public const string SubmitterRole = "dare-federated-submitter";
+        public const string AdminRole = "orchestrator-admin";
+        public const string SubmitterRole = "federated-submitter";
+
+        /// <summary>Reads every study's trail and views, never a result file, and changes nothing.</summary>
+        public const string AuditorRole = "orchestrator-auditor";
+
+        /// <summary>The admin or the auditor: every study is visible. Only <see cref="IsAdmin"/> decides who acts as the orchestrator.</summary>
+        public static bool SeesEveryStudy(ClaimsPrincipal user) => IsAdmin(user) || user.IsInRole(AuditorRole);
 
         /// <summary>The admin, whatever other roles the token also has.</summary>
         public static bool IsAdmin(ClaimsPrincipal user) => user.IsInRole(AdminRole);
@@ -26,6 +32,10 @@ namespace Submission.Api.Services
             return string.IsNullOrEmpty(sub) ? null : sub;
         }
 
+        /// <summary>
+        /// May act on the version or read its result: the admin, or the submitter that owns it. Never widened by the
+        /// auditor role, so a token that is also an auditor still acts only on its own studies.
+        /// </summary>
         public static bool CanSee(FederatedStudyVersion version, ClaimsPrincipal user)
         {
             if (IsAdmin(user)) return true;
@@ -33,9 +43,14 @@ namespace Submission.Api.Services
             return sub != null && string.Equals(version.SubmitterId, sub, StringComparison.Ordinal);
         }
 
+        /// <summary>May read the version's views (TES GET): <see cref="CanSee"/>, or the auditor, who reads every study.</summary>
+        public static bool CanRead(FederatedStudyVersion version, ClaimsPrincipal user) =>
+            user.IsInRole(AuditorRole) || CanSee(version, user);
+
+        /// <summary>The versions the caller may list (read only): every one for the admin or the auditor.</summary>
         public static IQueryable<FederatedStudyVersion> Visible(IQueryable<FederatedStudyVersion> query, ClaimsPrincipal user)
         {
-            if (IsAdmin(user)) return query;
+            if (SeesEveryStudy(user)) return query;
             var sub = SubjectOf(user);
             return sub == null ? query.Where(_ => false) : query.Where(v => v.SubmitterId != null && v.SubmitterId == sub);
         }

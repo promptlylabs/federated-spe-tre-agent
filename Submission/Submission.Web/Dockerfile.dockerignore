@@ -2,6 +2,9 @@
 *
 
 # Allow specific directories
+!LICENSE
+!NOTICE
+!licenses/
 !rootca.pem
 !Submission/Submission.Web/
 !Shared/FiveSafesTes.Core/
@@ -30,5 +33,4 @@
 **/obj
 **/secrets.dev.yaml
 **/values.dev.yaml
-LICENSE
 README.md

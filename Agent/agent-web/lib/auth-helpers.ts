@@ -18,7 +18,7 @@ export async function getSession() {
 /**
  * Check if user is authenticated and has required role
  * Redirects to sign-in if not authenticated, or forbidden if missing role
- * @param requiredRole - The role required to access the page (e.g., "dare-tre-admin")
+ * @param requiredRole - The role required to access the page (e.g., "tre-admin")
  * @returns The session if user is authenticated and has the required role
  */
 export async function authcheck(requiredRole?: string) {

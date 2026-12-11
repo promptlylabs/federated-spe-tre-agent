@@ -11,7 +11,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             new(FederatedStudyOutcomeReasons.CanceledByResearcher, "the researcher cancelled the study");
 
         /// <summary>
-        /// The orchestrator's own admin (dare-control-admin). Shown as "orchestrator": the admin's username is kept in the audit
+        /// The orchestrator's own admin (orchestrator-admin). Shown as "orchestrator": the admin's username is kept in the audit
         /// entry only, never shown to DAAMS.
         /// </summary>
         public static FederatedStop ByOrchestrator() =>

@@ -12,6 +12,9 @@ namespace Submission.Api.Tests
         private static DaamsSettings Settings(string? baseUrl = "http://daams.test/api") =>
             new() { BaseUrl = baseUrl, ApiKey = "the-key", TimeoutSeconds = 1 };
 
+        private static string Active(string hospitals) =>
+            $"{{\"number\":\"P-1\",\"state\":\"active\",\"valid\":true,\"startDate\":\"2026-03-01\",\"endDate\":\"2027-02-28\",\"hospitals\":{hospitals}}}";
+
         private static DaamsPermitsClient Client(ScriptedHandler handler, DaamsSettings? settings = null, bool realDelays = false) =>
             new(new HttpClient(handler), settings ?? Settings(), realDelays ? null : (_, _) => Task.CompletedTask);
 
@@ -53,6 +56,24 @@ namespace Submission.Api.Tests
             var permit = await Client(new ScriptedHandler(script)).GetAsync("P-1", CancellationToken.None);
 
             Assert.Equal((status, endDate == null ? (DateOnly?)null : DateOnly.Parse(endDate)), (permit.Status, permit.EndDate));
+        }
+
+        // A federated study's permit lists the hospitals (NIF) and datasets (UUID) it covers; other permits have no list. A list
+        // the orchestrator can't read makes the permit unavailable: coverage it can't read is never taken as granted.
+        [Theory]
+        [InlineData("200 active-hospitals", DaamsPermitStatus.Active,
+            "500000001=3ae6111d-b873-4b73-86b1-52bd2c6ece3e;500000002=9c1d2f7e-5a44-4a0b-9d0e-6f2b8a7c1e55")]
+        [InlineData("200 active", DaamsPermitStatus.Active, null)]
+        [InlineData("200 active-empty-hospitals", DaamsPermitStatus.Active, "")]
+        [InlineData("200 active-bad-hospitals", DaamsPermitStatus.Unavailable, null)]
+        [InlineData("200 active-no-tax-number", DaamsPermitStatus.Unavailable, null)]
+        [InlineData("200 active-empty-datasets", DaamsPermitStatus.Unavailable, null)]
+        public async Task Reads_the_hospitals_a_federated_permit_covers(string script, DaamsPermitStatus status, string? expected)
+        {
+            var permit = await Client(new ScriptedHandler(script)).GetAsync("P-1", CancellationToken.None);
+
+            var hospitals = permit.Hospitals?.Select(h => h.TaxNumber + "=" + string.Join(',', h.Datasets));
+            Assert.Equal((status, expected), (permit.Status, hospitals is null ? null : string.Join(';', hospitals)));
         }
 
         [Fact]
@@ -124,6 +145,13 @@ namespace Submission.Api.Tests
                         "active-ends" => "{\"number\":\"P-1\",\"state\":\"active\",\"valid\":true,\"startDate\":\"2026-01-01\",\"endDate\":\"2026-12-31\"}",
                         "active-bad-end" => "{\"number\":\"P-1\",\"state\":\"active\",\"valid\":true,\"startDate\":null,\"endDate\":\"31/12/2026\"}",
                         "expired-ends" => "{\"number\":\"P-1\",\"state\":\"expired\",\"valid\":false,\"startDate\":null,\"endDate\":\"2025-12-31\"}",
+                        // The example of DAAMS's spec (PermitValidity.hospitals, PermitHospital).
+                        "active-hospitals" => Active("[{\"taxNumber\":\"500000001\",\"datasets\":[\"3ae6111d-b873-4b73-86b1-52bd2c6ece3e\"]},"
+                            + "{\"taxNumber\":\"500000002\",\"datasets\":[\"9c1d2f7e-5a44-4a0b-9d0e-6f2b8a7c1e55\"]}]"),
+                        "active-empty-hospitals" => Active("[]"),
+                        "active-bad-hospitals" => Active("{}"),
+                        "active-no-tax-number" => Active("[{\"datasets\":[\"3ae6111d-b873-4b73-86b1-52bd2c6ece3e\"]}]"),
+                        "active-empty-datasets" => Active("[{\"taxNumber\":\"500000001\",\"datasets\":[]}]"),
                         var state => $"{{\"number\":\"P-1\",\"state\":\"{state}\",\"valid\":{(state == "active" ? "true" : "false")},\"startDate\":null,\"endDate\":null}}"
                     };
                     response.Content = new StringContent(body, Encoding.UTF8, "application/json");

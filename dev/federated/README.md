@@ -20,7 +20,7 @@ Vault runs in dev mode: everything is in memory, so each start makes a new signi
 
 On start, three one-shot steps prepare the test data:
 - `seed-tre` registers the TREs `my-tre` and `other-tre` in Submission. `other-tre` has no Agent on this stack, so its part of a study version stays `queued` until the version ends: it shows a study sent to two hospitals, one of which has not answered yet. A study with several hospitals needs at least 2 to release, and most studies here name both; a study that names only `my-tre` is released from its result alone (ANZE-6205). With one Agent, a study that names both hospitals is never ready for aggregation: one `my-tre` rejects ends `incomplete` at the next sweep (every 15 s here), and one it releases stays `open` until its deadline (30 minutes here), then ends `incomplete`;
-- `seed-dataset` uploads `data/cohort.csv` as `dataset/cohort_2024/cohort.csv`, and `data/schema.json` next to it (every task needs it). The demo's synthetic type 2 diabetes cohorts are in `data/demo/` (see its README);
+- `seed-dataset` uploads `data/cohort.csv` as `dataset/cohort_2024/cohort.csv`, and `data/schema.json` next to it (every task needs it). The demo's synthetic diabetes extracts (one per hospital, linking primary care and hospital records) are in `data/demo/` (see its README);
 - `seed-egress-creds` stores the `egress-app` login (realm `tre-test`) in the Egress app, so the app can send decisions back to the Agent.
 
 If the stored login cannot be used (for example it was stored before the Egress app moved to `Shared/FiveSafesTes.Core`, whose encryption format is different, or with another `EncryptionSettings:Key`), the Egress API cannot send decisions to the Agent. Run the step again; it replaces the stored login:
@@ -49,27 +49,33 @@ Keycloak keeps no data: recreating its container (for example after a realm file
 | Fake DAAMS permit API (stands in for DAAMS) | http://localhost:5040/api/permits/PERMIT-DEV-ACTIVE/ | header `X-API-Key: dev-daams-key` |
 | Vault (signs every hospital's task; dev mode) | http://localhost:8200 | root token `dev-root` |
 
-Keycloak users:
+Hospital results are encrypted to the aggregator (crypt4gh). The one-shot `aggregator-keys` makes the aggregator's key pair once (volumes `aggregator-key`, the aggregator's only, and `aggregator-public`, every Agent's; dev passphrase `dev-aggregator-passphrase`) and copies the public key to `dev/federated/.keys/aggregator.pub` (git-ignored) for the integration tests, which release `other-tre`'s result themselves and so need the `crypt4gh` CLI in their container (`pip install --require-hashes -r Agent/Agent.Api/Crypt4gh/requirements.txt`).
+
+Hospitals' Agents and the aggregator log in to Keycloak with their own key, not a client secret (ANZE-6014: `private_key_jwt`). The one-shot `node-keys` runs after Submission and `seed-tre`. It makes a P-256 key for each node once, in that node's own volume (`node-key-my-tre`, `node-key-hospital-a`, `node-key-hospital-b`, `node-key-hospital-c`, `node-key-aggregator`). It registers each public key in Submission's key registry as `orchestrator-admin`, which numbers it `<owner>:1`. Keycloak reads each node's current keys from `http://submission-api:8080/api/FederatedKeys/<owner>/jwks`. `other-tre`'s key goes to `dev/federated/.keys/other-tre.pem` (git-ignored) for the integration tests. If the registry and a key volume no longer match (one of them was deleted), `node-keys` stops and says so. Then start from empty volumes (`down -v`). Submission clears Keycloak's key cache when a key is registered or removed, as the realm user `keycloak-admin` (role `manage-realm` only). Each Agent signs its releases with the same key; the integration tests sign `other-tre`'s with `other-tre.pem` (see "Node keys" in `docs/federated-tasks.md`).
+
+Keycloak users (the `Orchestrator` realm also keeps login and admin events, as `docs/orchestrator-access.md` asks of a deployment):
 
 | Realm | User | Password | Role or group |
 |---|---|---|---|
-| `Dare-Control` | `control-admin` | `ControlAdmin1!` | `dare-control-admin`: can queue tasks |
-| `Dare-Control` | `tre-agent-my-tre` | `TreAgent1!` | `dare-tre-admin`: a TRE human admin. Only for the negative test that it cannot call the Agent endpoints. The Agent uses the client `tre-my-tre`. |
-| `Dare-Control` | client `tre-my-tre` | secret `dev-tre-my-tre-secret` | service account with `dare-tre-admin`: what the Agent uses to call Submission |
-| `Dare-Control` | client `tre-other-tre` | secret `dev-tre-other-tre-secret` | service account with `dare-tre-admin` for `other-tre`, which has no Agent: the integration tests use it to release `other-tre`'s result, so a study pools two hospitals before a second Agent exists (ANZE-6145) |
-| `Dare-Control` | client `federated-aggregator` | secret `dev-federated-aggregator-secret` | service account with `dare-federated-aggregator`: what the aggregator uses to call Submission |
-| `Dare-Control` | client `daams` | secret `dev-daams-secret` | service account with `dare-federated-submitter`: DAAMS's login. Submits, follows, cancels and fetches the pooled result of its own studies only |
-| `Dare-Control` | client `daams-b` | secret `dev-daams-b-secret` | a second submitter, for the integration test that keeps two submitters apart |
+| `Orchestrator` | `orchestrator-admin` | `OrchestratorAdmin1!` | `orchestrator-admin`: can queue tasks |
+| `Orchestrator` | `orchestrator-auditor` | `OrchestratorAuditor1!` | `orchestrator-auditor`: reads every study's audit trail and TES views, never a result file, and changes nothing (`docs/orchestrator-access.md`). On a stack started before this user existed, recreate Keycloak (`docker compose up -d --force-recreate keycloak`, then restart the Agents) |
+| `Orchestrator` | `tre-admin-my-tre` | `TreAgent1!` | `tre-admin`: a TRE human admin. Only for the negative test that it cannot call the Agent endpoints. The Agent uses the client `tre-my-tre`. |
+| `Orchestrator` | client `tre-my-tre` | key `my-tre:1` (no secret) | service account with `tre-admin`: what the Agent uses to call Submission |
+| `Orchestrator` | client `tre-other-tre` | key `other-tre:1` in `dev/federated/.keys/other-tre.pem` (no secret) | service account with `tre-admin` for `other-tre`, which has no Agent: the integration tests use it to release `other-tre`'s result, so a study pools two hospitals before a second Agent exists (ANZE-6145) |
+| `Orchestrator` | client `federated-aggregator` | key `aggregator:1` (no secret) | service account with `federated-aggregator`: what the aggregator uses to call Submission |
+| `Orchestrator` | `keycloak-admin` | `KeycloakAdmin1!` | realm-management `manage-realm` only: Submission's login to clear Keycloak's key cache when a node's key is registered or removed |
+| `Orchestrator` | client `daams` | secret `dev-daams-secret` | service account with `federated-submitter`: DAAMS's login. Submits, follows, cancels and fetches the pooled result of its own studies only |
+| `Orchestrator` | client `daams-b` | secret `dev-daams-b-secret` | a second submitter, for the integration test that keeps two submitters apart |
 | `tre-test` | `uploader` | `uploader123` | group `dataset-upload`: RustFS console upload |
-| `tre-test` | `egress-app` | `EgressApp1!` | `data-egress-admin`: the Egress app's login to the Agent, to send decisions (client `Dare-TRE-API`, secret `dev-dare-tre-api-secret`) |
+| `tre-test` | `egress-app` | `EgressApp1!` | `data-egress-admin`: the Egress app's login to the Agent, to send decisions (client `TRE-API`, secret `dev-tre-api-secret`) |
 | `Data-Egress` | `reviewer` | `Reviewer1!` | `data-egress-admin`: reviews results in the Egress app |
-| `Data-Egress` | client `tre-agent` | secret `dev-tre-agent-egress-secret` | service account with `dare-tre-admin`: what the Agent uses to register results |
+| `Data-Egress` | client `tre-agent` | secret `dev-tre-agent-egress-secret` | service account with `tre-admin`: what the Agent uses to register results |
 
 To call the TES API as DAAMS does:
 
 ```sh
 TOKEN=$(curl -s -d grant_type=client_credentials -d client_id=daams -d client_secret=dev-daams-secret \
-  http://localhost:8180/realms/Dare-Control/protocol/openid-connect/token | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+  http://localhost:8180/realms/Orchestrator/protocol/openid-connect/token | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
 curl -s -H "Authorization: Bearer $TOKEN" 'http://localhost:5034/v1/tasks?view=BASIC'
 ```
 
@@ -85,7 +91,7 @@ When a study is `ready_for_aggregation`, the `aggregator` service (the Agent ima
 
 A task runs a Python file that defines `site_analysis(df)` (see `runner/README.md`) in a locked-down runner container (`federated.local/spms-datalake/federated-runner:<RUNNER_VERSION>`). `task.sh` sends the file inline, with its SHA-256 as `fed.code_sha256`. `code/analysis.py` returns the number of people and their mean age. `code/acro_count_by_sex.py` takes an ACRO session (`site_analysis(df, acro)`) and makes one ACRO table, which the aggregator pools and checks for small numbers (see "Small numbers in the pooled result" in `docs/federated-tasks.md`). The pooled `n` must be at least the aggregator's `SmallNumberMinimum` (10 here), so a study of the 3-row dev cohort is only pooled when the other hospital releases at least 7 people.
 
-Each `enqueue` (and `run`) creates a study version and prints its version ID; the commands that follow one hospital (`get`, `result`, `approve`, `reject`) take that hospital's task ID, which `part` prints. `cancel` takes the version ID. Every call is a new study (`study-<random>`), so runs never wait for each other's open version; set `STUDY_ID` to reuse one. The hospitals are `SITES`, `my-tre|other-tre` by default (`SITES=my-tre` for a study with one hospital). Every study names a data permit, `PERMIT_ID` (default `PERMIT-DEV-ACTIVE`), and a researcher, `REQUESTED_BY` (default `researcher`). Submission checks the permit with the fake DAAMS (`fake-daams/permits.json`): `PERMIT_ID=PERMIT-DEV-EXPIRED`, `PERMIT-DEV-REVOKED`, `PERMIT-DEV-NOT-STARTED` or an unknown ID is refused with `permit_expired`, `permit_revoked`, `permit_not_started` or `permit_missing`, and nothing runs:
+Each `enqueue` (and `run`) creates a study version and prints its version ID; the commands that follow one hospital (`get`, `result`, `approve`, `reject`) take that hospital's task ID, which `part` prints. `cancel` takes the version ID. Every call is a new study (`study-<random>`), so runs never wait for each other's open version; set `STUDY_ID` to reuse one. The hospitals are `SITES`, `my-tre|other-tre` by default (`SITES=my-tre` for a study with one hospital). Every study names a data permit, `PERMIT_ID` (default `PERMIT-DEV-ACTIVE`), and a researcher, `REQUESTED_BY` (default `researcher`). Submission checks the permit with the fake DAAMS (`fake-daams/permits.json`): `PERMIT_ID=PERMIT-DEV-EXPIRED`, `PERMIT-DEV-REVOKED`, `PERMIT-DEV-NOT-STARTED` or an unknown ID is refused with `permit_expired`, `permit_revoked`, `permit_not_started` or `permit_missing`, and nothing runs. The dev permits cover `my-tre` and `other-tre` with `cohort_2024`, and the demo's `hospital-a`/`-b`/`-c` with `t2d_hospital_a`/`_b`/`_c`; a study naming another hospital or dataset, or `PERMIT_ID=PERMIT-DEV-NOT-FEDERATED` (a permit with no `hospitals`), is refused with `permit_mismatch`:
 
 ```bash
 v=$(./task.sh enqueue cohort_2024 code/analysis.py)   # prints the version ID
@@ -149,7 +155,7 @@ docker volume ls --filter label=fed.task-id
 
 ## Three hospitals
 
-The profile `demo` adds three simulated hospitals, `hospital-a`, `hospital-b` and `hospital-c`. Each has its own Agent, its own RustFS with its own synthetic type 2 diabetes dataset (`data/demo/`, uploaded as `t2d_hospital_a`, `_b`, `_c`), its own Egress app (API, page and database) and its own reviewer:
+The profile `demo` adds three simulated hospitals, `hospital-a`, `hospital-b` and `hospital-c`. Each has its own Agent, its own RustFS with its own synthetic diabetes extract (`data/demo/`, uploaded as `t2d_hospital_a`, `_b`, `_c`), its own Egress app (API, page and database) and its own reviewer:
 
 | Hospital | Review page | Egress API | Reviewer |
 |---|---|---|---|
@@ -174,7 +180,7 @@ Notes:
 
 `demo.sh` runs the PoC's demo on the three hospitals, in plain language, for a recorded or live demo:
 
-1. **Main path.** A type 2 diabetes study (`code/t2d_by_age.py`: the number of diabetics, their mean age, and an ACRO table by age band) is submitted through the TES API as DAAMS's client, with one dataset per hospital. Each hospital checks and runs the code on its own data. The reviewers at A and B approve, the reviewer at C rejects. The study is pooled from A and B: 229 people with type 2 diabetes, mean age 64.5. The 18–39 band (7 people) is withheld, and with it the next-smallest band (80+), so the withheld one can't be worked out from the total. The study's audit records C's rejection. The expected numbers are in `data/demo/README.md`.
+1. **Main path.** A study asks whether people with type 2 diabetes whose HbA1c is poorly controlled are admitted to hospital for a complication more often (`code/dm_control_admissions.py`: admissions per HbA1c band, and an ACRO table of admissions by reason). It is submitted through the TES API as DAAMS's client, with one dataset per hospital: each hospital's own extract, linking its primary care and hospital records. Each hospital checks and runs the code on its own data. The reviewers at A and B approve. The reviewer at C blocks its result: its ACRO table has a cell of 2 amputations, and C's own rule is not to release cells under 10. The study is pooled from A and B: 2,399 people, admitted at 6.3%, 7.7%, 11.3% and 18.1% by HbA1c band, so the poorly controlled are admitted 2.9 times as often. The 7 amputations are withheld, and with them the next-smallest reason (diabetic foot), so the withheld count can't be worked out from the total. The study's audit records C's rejection. The expected numbers are in `data/demo/README.md`.
 2. **R1.** Code that opens a network connection (`code/open_socket.py`) is refused by every hospital's code scan, before any data is read.
 
 ```bash
@@ -271,6 +277,7 @@ The Agent image installs Python and a pinned Semgrep (`ScanRules/requirements.tx
 | Hospital input checks (code scan, R1) | code that imports `socket`, on a dataset the hospital holds | `CANCELED`, `rejected_by_input_checks`, `unsafe_code` naming `import-not-allowed line 1`; `scan_rules_version` `2026-12-2`; no result |
 | Submission's task profile | a count task in the shape used before every task ran code, an image Submission does not accept, the old tag names, code that does not match `fed.code_sha256` | Enqueue refused with 400: `invalid_task` for the old task shape and tag names, `image_not_approved` for the image, `code_hash_mismatch` for the code; no task |
 | Data permit (checked with the fake DAAMS) | `PERMIT-DEV-EXPIRED`, `PERMIT-DEV-REVOKED`, `PERMIT-DEV-NOT-STARTED`, an unknown permit | Enqueue refused with 400 `permit_expired`, `permit_revoked`, `permit_not_started`, `permit_missing`; no task |
+| Data permit not covering the study (fake DAAMS `PERMIT-DEV-NOT-FEDERATED`, or a hospital or dataset the dev permits don't list) | a study under that permit | Refused with 400 `permit_mismatch`; no task |
 | Data permit written by hand (fake DAAMS `Pedido Dev 1/2026`, with a space and a slash) | a study under that permit | Accepted: the number reaches DAAMS as one path segment, the slash as `%2F` |
 | Data permit end (fake DAAMS `PERMIT-DEV-ENDS-TOMORROW`, whose `endDate` is tomorrow) | a study under that permit | Accepted; its `permit_ends_at` is midnight after tomorrow in Lisbon, and its `deadline_at` is never later |
 | Output approval | reviewer approves | `COMPLETE`, `released`, result stored with the reviewed SHA-256 |

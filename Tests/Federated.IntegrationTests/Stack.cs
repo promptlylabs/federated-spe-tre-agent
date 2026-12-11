@@ -50,7 +50,7 @@ public sealed class StackSettings
 
     /// <summary>The fake DAAMS's active permit (dev/federated/fake-daams/permits.json).</summary>
     public const string ActivePermit = "PERMIT-DEV-ACTIVE";
-    public const string Image = "federated.local/spms-datalake/federated-runner:2.0.1";
+    public static readonly string Image = DevRunnerImage.Name;
 }
 
 /// <summary>Fetches a password-grant token from the dev Keycloak, and reuses it until shortly before it expires.</summary>
@@ -76,25 +76,108 @@ internal sealed class TokenSource(HttpClient http, Uri keycloak, string realm, s
     }
 }
 
-/// <summary>Fetches a client-credentials token (a TRE Agent's service account), and reuses it until shortly before it expires.</summary>
-internal sealed class ClientTokenSource(HttpClient http, Uri keycloak, string realm, string client, string secret)
+/// <summary>
+/// Fetches a client-credentials token, and reuses it until shortly before it expires. The client logs in with a secret
+/// (DAAMS) or, as a hospital's Agent does, with its own key: an RFC 7523 client assertion signed ES256 (no secret).
+/// </summary>
+internal sealed class ClientTokenSource
 {
+    private readonly HttpClient http;
+    private readonly Uri keycloak;
+    private readonly string realm;
+    private readonly string client;
+    private readonly string? secret;
+    private readonly Func<ECDsa>? key;
+    private readonly string? kid;
     private string? cached;
     private DateTime renewAt;
+
+    public ClientTokenSource(HttpClient http, Uri keycloak, string realm, string client, string secret)
+        => (this.http, this.keycloak, this.realm, this.client, this.secret) = (http, keycloak, realm, client, secret);
+
+    /// <summary><paramref name="key"/> is read when a token is first needed (the stack writes the key file).</summary>
+    public ClientTokenSource(HttpClient http, Uri keycloak, string realm, string client, Func<ECDsa> key, string kid)
+        => (this.http, this.keycloak, this.realm, this.client, this.key, this.kid) = (http, keycloak, realm, client, key, kid);
 
     public async Task<string> GetAsync()
     {
         if (cached != null && DateTime.UtcNow < renewAt) return cached;
-        using var response = await http.PostAsync(new Uri(keycloak, $"/realms/{realm}/protocol/openid-connect/token"),
-            new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["grant_type"] = "client_credentials", ["client_id"] = client, ["client_secret"] = secret
-            }));
+        using var response = await RequestAsync();
         response.EnsureSuccessStatusCode();
         var json = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
         var lifetime = json["expires_in"]?.GetValue<int>() ?? 60;
         renewAt = DateTime.UtcNow.AddSeconds(Math.Max(0, lifetime - 30));
         return cached = json["access_token"]!.GetValue<string>();
+    }
+
+    /// <summary>One token request, never cached: Keycloak's answer as it is.</summary>
+    public async Task<HttpResponseMessage> RequestAsync()
+    {
+        var form = new Dictionary<string, string> { ["grant_type"] = "client_credentials", ["client_id"] = client };
+        if (key != null)
+        {
+            using var signer = key();
+            form["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+            form["client_assertion"] = Assertion(signer, kid!, client, await IssuerAsync());
+        }
+        else
+        {
+            form["client_secret"] = secret!;
+        }
+
+        return await http.PostAsync(new Uri(keycloak, $"/realms/{realm}/protocol/openid-connect/token"), new FormUrlEncodedContent(form));
+    }
+
+    /// <summary>Keycloak's issuer, the assertion's audience; it may differ from the address used here.</summary>
+    private async Task<string> IssuerAsync()
+    {
+        var discovery = JsonNode.Parse(await http.GetStringAsync(new Uri(keycloak, $"/realms/{realm}/.well-known/openid-configuration")))!;
+        return discovery["issuer"]!.GetValue<string>();
+    }
+
+    private static string Assertion(ECDsa signer, string kid, string client, string audience)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var header = new JsonObject { ["alg"] = "ES256", ["typ"] = "JWT", ["kid"] = kid };
+        var payload = new JsonObject
+        {
+            ["iss"] = client, ["sub"] = client, ["aud"] = audience, ["jti"] = Guid.NewGuid().ToString("N"), ["iat"] = now, ["exp"] = now + 60
+        };
+        var input = $"{Base64Url(Encoding.UTF8.GetBytes(header.ToJsonString()))}.{Base64Url(Encoding.UTF8.GetBytes(payload.ToJsonString()))}";
+        return $"{input}.{Base64Url(signer.SignData(Encoding.ASCII.GetBytes(input), HashAlgorithmName.SHA256))}";
+    }
+
+    internal static string Base64Url(byte[] b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+}
+
+/// <summary>other-tre's login key: the stack makes it and registers it as other-tre:1, and copies it to dev/federated/.keys.</summary>
+public static class NodeKeys
+{
+    public const string OtherTreKid = "other-tre:1";
+
+    public static ECDsa OtherTre()
+    {
+        var key = ECDsa.Create();
+        key.ImportFromPem(File.ReadAllText(Crypt4gh.RepoFile("dev/federated/.keys/other-tre.pem")));
+        return key;
+    }
+
+    /// <summary>A compact JWS (ES256) over <paramref name="claims"/>, as a node signs its release.</summary>
+    public static string Sign(JsonObject claims, ECDsa key, string kid)
+    {
+        var header = new JsonObject { ["alg"] = "ES256", ["typ"] = "JWT", ["kid"] = kid };
+        var input = $"{ClientTokenSource.Base64Url(Encoding.UTF8.GetBytes(header.ToJsonString()))}.{ClientTokenSource.Base64Url(Encoding.UTF8.GetBytes(claims.ToJsonString()))}";
+        return $"{input}.{ClientTokenSource.Base64Url(key.SignData(Encoding.ASCII.GetBytes(input), HashAlgorithmName.SHA256))}";
+    }
+
+    /// <summary>A public key as a JWK and its RFC 7638 fingerprint, as the registry takes them.</summary>
+    public static (JsonObject Jwk, string Fingerprint) PublicJwk(ECDsa key)
+    {
+        var q = key.ExportParameters(false).Q;
+        var (x, y) = (ClientTokenSource.Base64Url(q.X!), ClientTokenSource.Base64Url(q.Y!));
+        var canonical = $"{{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"{x}\",\"y\":\"{y}\"}}";
+        return (new JsonObject { ["kty"] = "EC", ["crv"] = "P-256", ["x"] = x, ["y"] = y },
+            "SHA256:" + ClientTokenSource.Base64Url(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))));
     }
 }
 
@@ -112,11 +195,47 @@ public sealed class OtherTreAgent
     {
         this.http = http;
         settings = s;
-        token = new ClientTokenSource(http, s.Keycloak, "Dare-Control", "tre-other-tre", "dev-tre-other-tre-secret");
+        token = new ClientTokenSource(http, s.Keycloak, "Orchestrator", "tre-other-tre", NodeKeys.OtherTre, NodeKeys.OtherTreKid);
     }
 
-    /// <summary>Moves other-tre's part through running and waiting for review, then reports it COMPLETE with <paramref name="value"/>.</summary>
-    public async Task ReleaseAsync(string taskId, string studyId, JsonObject value, JsonObject? acro = null)
+    /// <summary>A fresh token request as other-tre's client, with <paramref name="key"/> or with a client secret.</summary>
+    public Task<HttpResponseMessage> LoginAsync(ECDsa key, string kid) =>
+        new ClientTokenSource(http, settings.Keycloak, "Orchestrator", "tre-other-tre", () => Copy(key), kid).RequestAsync();
+
+    public Task<HttpResponseMessage> LoginAsync(string secret) =>
+        new ClientTokenSource(http, settings.Keycloak, "Orchestrator", "tre-other-tre", secret).RequestAsync();
+
+    /// <summary>The status of other-tre's poll for its tasks (read only), with the token from its own key.</summary>
+    public async Task<int> PollStatusAsync()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(settings.Submission, "/api/FederatedTask/GetPendingTasksForTre"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await token.GetAsync());
+        using var response = await http.SendAsync(request);
+        return (int)response.StatusCode;
+    }
+
+    private static ECDsa Copy(ECDsa key)
+    {
+        var copy = ECDsa.Create();
+        copy.ImportParameters(key.ExportParameters(true));
+        return copy;
+    }
+
+    /// <summary>
+    /// Releases other-tre's result as its Agent would: its part moves through running and waiting for review, then the result
+    /// is reported COMPLETE, encrypted with crypt4gh to the aggregator's public key (the stack copies it to
+    /// dev/federated/.keys), or to <paramref name="publicKey"/>, with the hash of the plaintext, signed with other-tre's key.
+    /// </summary>
+    public async Task ReleaseAsync(string taskId, string studyId, JsonObject value, JsonObject? acro = null, string? publicKey = null)
+    {
+        await ProgressAsync(taskId);
+        using var key = NodeKeys.OtherTre();
+        var (status, errorCode) = await ReportReleaseAsync(taskId, studyId, value, key, NodeKeys.OtherTreKid, acro, publicKey);
+        if (status != 200) throw new InvalidOperationException($"other-tre's release was refused: {status} {errorCode}");
+    }
+
+    /// <summary>Moves other-tre's part through running and waiting for review.</summary>
+    public async Task ProgressAsync(string taskId)
     {
         foreach (var phase in new[] { "running", "waiting_for_output_approval" })
         {
@@ -124,7 +243,12 @@ public sealed class OtherTreAgent
                 new StringContent(new JsonObject { ["task_id"] = taskId, ["phase"] = phase }.ToJsonString(), Encoding.UTF8, "application/json"));
             progress.EnsureSuccessStatusCode();
         }
+    }
 
+    /// <summary>Reports other-tre's result COMPLETE, signed with <paramref name="key"/> as <paramref name="kid"/>; Submission's status and error code.</summary>
+    public async Task<(int Status, string? ErrorCode)> ReportReleaseAsync(string taskId, string studyId, JsonObject value, ECDsa key, string kid,
+        JsonObject? acro = null, string? publicKey = null)
+    {
         var document = new JsonObject
         {
             ["schemaVersion"] = 1, ["taskId"] = taskId, ["tre"] = StackSettings.OtherTre, ["studyId"] = studyId,
@@ -136,14 +260,29 @@ public sealed class OtherTreAgent
         {
             document["result"]!["acro"] = acro.DeepClone();
         }
+        var plain = Encoding.UTF8.GetBytes(document.ToJsonString());
+        var resultSha = Convert.ToHexStringLower(SHA256.HashData(plain));
+        var datasetSha = document["datasetSha256"]!.GetValue<string>();
+        var ciphertext = await Crypt4gh.EncryptAsync(plain, publicKey ?? Crypt4gh.AggregatorPublicKey);
+        // Signed over the hashes it sends, as a hospital's Agent signs a release (docs/node-contract.md).
+        var statement = new JsonObject
+        {
+            ["task_id"] = taskId.ToLowerInvariant(), ["tre"] = StackSettings.OtherTre, ["ciphertext_sha256"] = Convert.ToHexStringLower(SHA256.HashData(ciphertext)),
+            ["result_sha256"] = resultSha, ["dataset_sha256"] = datasetSha, ["iat"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        };
         using var form = new MultipartFormDataContent
         {
             { new StringContent(taskId), "TaskId" },
             { new StringContent("COMPLETE"), "State" },
-            { new ByteArrayContent(Encoding.UTF8.GetBytes(document.ToJsonString())), "result", "result.json" }
+            { new StringContent(resultSha), "ResultSha256" },
+            { new StringContent(datasetSha), "DatasetSha256" },
+            { new StringContent(NodeKeys.Sign(statement, key, kid)), "Signature" },
+            { new ByteArrayContent(ciphertext), "result", "result.c4gh" }
         };
         using var report = await SendAsync(HttpMethod.Post, "/api/FederatedTask/ReportResult", form);
-        report.EnsureSuccessStatusCode();
+        var body = await report.Content.ReadAsStringAsync();
+        var errorCode = report.IsSuccessStatusCode ? null : JsonNode.Parse(body)?["error_code"]?.GetValue<string>();
+        return ((int)report.StatusCode, errorCode);
     }
 
     private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, HttpContent content)
@@ -151,6 +290,62 @@ public sealed class OtherTreAgent
         using var request = new HttpRequestMessage(method, new Uri(settings.Submission, path)) { Content = content };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await token.GetAsync());
         return await http.SendAsync(request);
+    }
+}
+
+/// <summary>
+/// The crypt4gh CLI, for the tests that stand in for a hospital. Installed in the test container (see the ANZE-6226 plan);
+/// the stack copies the aggregator's public key to dev/federated/.keys.
+/// </summary>
+public static class Crypt4gh
+{
+    public static string AggregatorPublicKey => RepoFile("dev/federated/.keys/aggregator.pub");
+
+    internal static string RepoFile(string relative)
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+        {
+            var path = Path.Combine(dir.FullName, relative);
+            if (File.Exists(path)) return path;
+        }
+
+        throw new FileNotFoundException($"{relative} not found: start the stack (it writes the aggregator's public key there)");
+    }
+
+    public static async Task<byte[]> EncryptAsync(byte[] plain, string publicKey)
+    {
+        var (code, output) = await RunAsync(["encrypt", "--recipient_pk", publicKey], plain);
+        if (code != 0) throw new InvalidOperationException("crypt4gh encrypt failed: is the crypt4gh CLI installed in the test container?");
+        return output;
+    }
+
+    /// <summary>A throwaway key pair, without a passphrase; returns the public key's path.</summary>
+    public static async Task<string> OtherPublicKeyAsync()
+    {
+        var dir = Directory.CreateTempSubdirectory("c4gh-other").FullName;
+        var start = new System.Diagnostics.ProcessStartInfo("crypt4gh-keygen") { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var a in new[] { "-f", "--nocrypt", "--sk", Path.Combine(dir, "other.sec"), "--pk", Path.Combine(dir, "other.pub") }) start.ArgumentList.Add(a);
+        using var p = System.Diagnostics.Process.Start(start)!;
+        await p.WaitForExitAsync();
+        return Path.Combine(dir, "other.pub");
+    }
+
+    private static async Task<(int, byte[])> RunAsync(string[] args, byte[] input)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("crypt4gh")
+        {
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false
+        };
+        foreach (var a in args) start.ArgumentList.Add(a);
+        using var p = System.Diagnostics.Process.Start(start)!;
+        using var output = new MemoryStream();
+        var copy = p.StandardOutput.BaseStream.CopyToAsync(output);
+        var error = p.StandardError.ReadToEndAsync();
+        await p.StandardInput.BaseStream.WriteAsync(input);
+        p.StandardInput.Close();
+        await Task.WhenAll(copy, error);
+        await p.WaitForExitAsync();
+        return (p.ExitCode, output.ToArray());
     }
 }
 
@@ -163,22 +358,22 @@ public sealed class SubmissionClient
 
     private readonly Uri keycloak;
 
-    /// <summary>As the orchestrator admin (control-admin).</summary>
+    /// <summary>As the orchestrator admin (orchestrator-admin).</summary>
     internal SubmissionClient(HttpClient http, StackSettings s)
     {
         this.http = http;
         keycloak = s.Keycloak;
         baseUri = s.Submission;
-        token = new TokenSource(http, s.Keycloak, "Dare-Control", "Dare-Control-API", "dev-dare-control-api-secret", "control-admin", "ControlAdmin1!").GetAsync;
+        token = new TokenSource(http, s.Keycloak, "Orchestrator", "Orchestrator-API", "dev-orchestrator-api-secret", "orchestrator-admin", "OrchestratorAdmin1!").GetAsync;
     }
 
-    /// <summary>As a submitter: a client of the Dare-Control realm with the submitter role (client credentials), as DAAMS logs in.</summary>
+    /// <summary>As a submitter: a client of the Orchestrator realm with the submitter role (client credentials), as DAAMS logs in.</summary>
     internal SubmissionClient(HttpClient http, StackSettings s, string client, string secret)
     {
         this.http = http;
         keycloak = s.Keycloak;
         baseUri = s.Submission;
-        token = new ClientTokenSource(http, s.Keycloak, "Dare-Control", client, secret).GetAsync;
+        token = new ClientTokenSource(http, s.Keycloak, "Orchestrator", client, secret).GetAsync;
     }
 
     /// <summary>
@@ -208,7 +403,7 @@ public sealed class SubmissionClient
     /// A code task in the shape FederatedTesProfile.BuildCodeTask builds (see docs/federated-tasks.md, "Code tasks"):
     /// the exact run-analysis command, the code inline, the dataset, the result:// output and the fed.* tags.
     /// </summary>
-    public static JsonObject CodeTask(string dataset, string code, string image = StackSettings.Image, string? sites = null, string? studyId = null)
+    public static JsonObject CodeTask(string dataset, string code, string? image = null, string? sites = null, string? studyId = null)
     {
         var tags = FederationTags(sites, studyId);
         tags["fed.code_sha256"] = CodeSha256(code);
@@ -216,7 +411,7 @@ public sealed class SubmissionClient
         {
             ["executors"] = new JsonArray(new JsonObject
             {
-                ["image"] = image,
+                ["image"] = image ?? StackSettings.Image,
                 ["command"] = new JsonArray("run-analysis", "/code/analysis.py", $"/data/{dataset}", "/outputs/result.json")
             }),
             ["inputs"] = new JsonArray(
@@ -327,10 +522,27 @@ public sealed class SubmissionClient
         return await http.SendAsync(request);
     }
 
-    /// <summary>The status of a GET on the TES routes as another user of the Dare-Control realm (password grant).</summary>
+    /// <summary>Registers <paramref name="key"/>'s public key for <paramref name="owner"/>, as an operator does; returns its kid.</summary>
+    public async Task<string> RegisterKeyAsync(string owner, ECDsa key)
+    {
+        var (jwk, fingerprint) = NodeKeys.PublicJwk(key);
+        var body = new JsonObject { ["owner"] = owner, ["jwk"] = jwk.ToJsonString(), ["fingerprint"] = fingerprint };
+        using var response = await SendAsync(HttpMethod.Post, "/api/FederatedKeys/Register", new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"));
+        response.EnsureSuccessStatusCode();
+        return JsonNode.Parse(await response.Content.ReadAsStringAsync())!["kid"]!.GetValue<string>();
+    }
+
+    public async Task RemoveKeyAsync(string kid, string reason)
+    {
+        var body = new JsonObject { ["kid"] = kid, ["reason"] = reason };
+        using var response = await SendAsync(HttpMethod.Post, "/api/FederatedKeys/Remove", new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"));
+        response.EnsureSuccessStatusCode();
+    }
+
+    /// <summary>The status of a GET on the TES routes as another user of the Orchestrator realm (password grant).</summary>
     public async Task<int> TesStatusAsAsync(string user, string password, string path)
     {
-        var other = new TokenSource(http, keycloak, "Dare-Control", "Dare-Control-API", "dev-dare-control-api-secret", user, password);
+        var other = new TokenSource(http, keycloak, "Orchestrator", "Orchestrator-API", "dev-orchestrator-api-secret", user, password);
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUri, path));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await other.GetAsync());
         using var response = await http.SendAsync(request);

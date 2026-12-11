@@ -136,7 +136,7 @@ public class FederatedTesProfileTests
     public static TheoryData<string, Action<TesTask>, string> Rejections => new()
     {
         { "0 executors", t => t.Executors = [], FederatedTaskErrorCodes.InvalidTask },
-        { "2 executors", t => t.Executors.Add(new TesExecutor { Image = FederatedTesProfile.DevRunnerImage, Command = ["run-analysis"] }), FederatedTaskErrorCodes.InvalidTask },
+        { "2 executors", t => t.Executors.Add(new TesExecutor { Image = FederatedTesProfile.ExampleRunnerImage, Command = ["run-analysis"] }), FederatedTaskErrorCodes.InvalidTask },
         { "0 inputs", t => t.Inputs = [], FederatedTaskErrorCodes.InvalidTask },
         { "s3 input", t => DatasetInput(t).Url = "s3://b/k", FederatedTaskErrorCodes.InvalidTask },
         { "traversal dataset", t => DatasetInput(t).Url = "dataset://../x", FederatedTaskErrorCodes.InvalidDatasetName },

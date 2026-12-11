@@ -30,7 +30,7 @@ namespace Submission.Api.Controllers
 
         }
 
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost("SaveUser")]
         public async Task<User> SaveUser([FromBody] FormData data) 
         {
@@ -244,7 +244,7 @@ namespace Submission.Api.Controllers
             }
         }
        
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost("AddProjectMembership")]
         public async Task<ProjectUser?> AddProjectMembership([FromBody]ProjectUser model)
         {
@@ -293,7 +293,7 @@ namespace Submission.Api.Controllers
 
 
         }
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost("RemoveProjectMembership")]
         public async Task<ProjectUser?> RemoveProjectMembership([FromBody] ProjectUser model)
         {

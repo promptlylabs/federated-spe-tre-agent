@@ -45,7 +45,7 @@ namespace Submission.Api.Tests
             canceling.Phase = FederatedTaskPhase.Canceling;
             db.SaveChanges();
 
-            var failed = FederatedTaskRenames.FailUnfinishedUnderOtherNames(db, 1, "tre-a-2");
+            var failed = FederatedTaskRenames.FailUnfinishedUnderOtherNames(db, 1, "tre-a-2", FederatedActor.User("admin"));
             db.SaveChanges();
 
             Assert.Equal(0, failed);
@@ -62,7 +62,7 @@ namespace Submission.Api.Tests
             var done = Seed(db, 1, "tre-a", TesState.COMPLETEEnum);
             var otherTre = Seed(db, 2, "tre-b", TesState.QUEUEDEnum);
 
-            var failed = FederatedTaskRenames.FailUnfinishedUnderOtherNames(db, 1, "Tre-A-2 ");
+            var failed = FederatedTaskRenames.FailUnfinishedUnderOtherNames(db, 1, "Tre-A-2 ", FederatedActor.User("admin"));
             db.SaveChanges();
 
             Assert.Equal(2, failed);
@@ -92,7 +92,7 @@ namespace Submission.Api.Tests
             task.MoveTo(phase, DateTime.UtcNow);
             db.SaveChanges();
 
-            var failed = FederatedTaskRenames.FailUnfinishedUnderOtherNames(db, 1, "tre-a-2");
+            var failed = FederatedTaskRenames.FailUnfinishedUnderOtherNames(db, 1, "tre-a-2", FederatedActor.User("admin"));
             db.SaveChanges();
 
             Assert.Equal(1, failed);
@@ -111,7 +111,7 @@ namespace Submission.Api.Tests
             using var db = NewDb();
             var task = Seed(db, 1, "tre-a", TesState.QUEUEDEnum);
 
-            var failed = FederatedTaskRenames.FailUnfinishedUnderOtherNames(db, 1, "TRE-A");
+            var failed = FederatedTaskRenames.FailUnfinishedUnderOtherNames(db, 1, "TRE-A", FederatedActor.User("admin"));
             db.SaveChanges();
 
             Assert.Equal(0, failed);
@@ -156,7 +156,7 @@ namespace Submission.Api.Tests
             await using var db = OpenDb(name, AgentReports(name, taskId, FederatedTaskPhase.WaitingForOutputApproval));
             Rename(db, "tre-a-2");
 
-            var failed = await FederatedTaskRenames.SaveWithSweepAsync(db, 1, "tre-a-2");
+            var failed = await FederatedTaskRenames.SaveWithSweepAsync(db, 1, "tre-a-2", FederatedActor.User("admin"));
 
             Assert.Equal(1, failed);
             await using var check = OpenDb(name);
@@ -178,7 +178,7 @@ namespace Submission.Api.Tests
             await using var db = OpenDb(name, AgentReports(name, taskId, FederatedTaskPhase.Released));
             Rename(db, "tre-a-2");
 
-            var failed = await FederatedTaskRenames.SaveWithSweepAsync(db, 1, "tre-a-2");
+            var failed = await FederatedTaskRenames.SaveWithSweepAsync(db, 1, "tre-a-2", FederatedActor.User("admin"));
 
             Assert.Equal(0, failed);
             await using var check = OpenDb(name);

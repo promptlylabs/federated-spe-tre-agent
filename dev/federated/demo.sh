@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # The federated SPE demo on the local dev stack, with three hospitals (start them with --profile demo):
 #
-#   1. Main path: a type 2 diabetes study across hospital-a, hospital-b and hospital-c. The reviewers at A and B
-#      approve, the reviewer at C rejects; one pooled result is stored from A and B, with the small age band withheld,
-#      and the study's audit shows C's rejection.
+#   1. Main path: are people with type 2 diabetes whose HbA1c is poorly controlled admitted to hospital for a
+#      complication more often? Asked of hospital-a, hospital-b and hospital-c, each on its own linked extract. The
+#      reviewers at A and B approve; the reviewer at C blocks its result, whose ACRO table has a cell of 2 amputations.
+#      One pooled result is stored from A and B, with the small amputation count withheld, and the study's audit shows
+#      C's rejection.
 #   2. R1: code that opens a network connection is refused at every hospital's input checks; nothing runs.
 #
 #   ./demo.sh                 live: pauses between scenes, opens each hospital's review page, waits for each decision
@@ -26,11 +28,13 @@ RUN_TIMEOUT=600      # seconds for the code to run and its result to wait for re
 OUTCOME_TIMEOUT=300  # seconds for the study to be pooled once the decisions are in (sweep and aggregator polls)
 REVIEW_TIMEOUT=$(( ${DEMO_REVIEW_MINUTES:-15} * 60 ))   # live: how long to wait for the reviewers
 
-# The pooled result of the main path, from data/demo/check.sh (hospitals A and B; see data/demo/README.md): 229
-# diabetics, mean age 64.5; the 18-39 band (7) is withheld, and with it the smallest released band (80+, 35).
-EXPECTED_N=229
-EXPECTED_MEAN_AGE=64.5
-EXPECTED_BANDS='{"18-39": null, "40-59": 72, "60-79": 115, "80+": null}'
+# The pooled result of the main path, from data/demo/check.sh (hospitals A and B; see data/demo/README.md): 2,399
+# people; admission rates 6.3%, 7.7%, 11.3% and 18.1% by HbA1c band, so the poorly controlled are admitted 2.9 times as
+# often; by reason, amputations (7) are withheld, and with them the smallest released reason (diabetic foot, 39).
+EXPECTED_N=2399
+EXPECTED_RATES='{"<7%": 6.3, "7-8%": 7.7, "8-9%": 11.3, ">=9%": 18.1}'
+EXPECTED_RATIO=2.9
+EXPECTED_REASONS='{"amputation": null, "cardiovascular": 90, "diabetic_foot": null, "hyperglycaemia": 46, "hypoglycaemia": 44}'
 
 FAILURES=0
 SUMMARY=()
@@ -66,7 +70,7 @@ datasets = [pair.split("=", 1) for pair in sys.argv[4:]]
 hospitals = [h for h, _ in datasets]
 raw = open(path, "rb").read()
 print(json.dumps({
-    "name": "Type 2 diabetes by age band",
+    "name": "Diabetes control and complication admissions",
     "executors": [{"image": image,
                    "command": ["run-analysis", "/code/analysis.py", "/data", "/outputs/result.json"]}],
     "inputs": [{"path": "/code/analysis.py", "type": "FILE", "content": raw.decode("utf-8")}]
@@ -142,13 +146,15 @@ decide_at() {
 # --- scenes -----------------------------------------------------------------------------------------------------------
 main_path() {
   local failures_before=$FAILURES
-  heading "1 · Type 2 diabetes across three hospitals"
-  say "The researcher's analysis (code/t2d_by_age.py) runs at each hospital on its own data."
-  say "Only the result leaves, after the hospital's reviewer approves it; then the results are pooled."
+  heading "1 · Diabetes control and admissions for its complications, across three hospitals"
+  say "Are people with type 2 diabetes whose HbA1c is poorly controlled admitted to hospital for a complication more often?"
+  say "Each hospital links its own primary care and hospital records; the researcher's analysis"
+  say "(code/dm_control_admissions.py) runs at each hospital on that extract. Only the result leaves, after the"
+  say "hospital's reviewer approves it; then the results are pooled."
   pause "to submit the study"
 
   local version outcome
-  version=$(submit "$HERE/code/t2d_by_age.py") || { fail "The study was not accepted"; return; }
+  version=$(submit "$HERE/code/dm_control_admissions.py") || { fail "The study was not accepted"; return; }
   ok "Submitted through the TES API as DAAMS" "version $version"
 
   if ! problem=$(wait_parts "$version" $((PICKUP_TIMEOUT + RUN_TIMEOUT)) "Each hospital checks and runs the code…" \
@@ -163,10 +169,10 @@ main_path() {
       say "   $h: ${C}$(egress_ui_url "$h")${X}  ($(reviewer_of "$h") / $(reviewer_password_hint "$h"))"
       open "$(egress_ui_url "$h")" >/dev/null 2>&1 || true
     done
-    say "Approve at hospital-a and hospital-b; reject at hospital-c, with a reason."
+    say "Approve at hospital-a and hospital-b. At hospital-c, reject: its ACRO table has a cell of 2 amputations."
   else
     decide_at hospital-a "$version" 1 && decide_at hospital-b "$version" 1 &&
-      decide_at hospital-c "$version" 2 "The analysis is fine, but this cohort is not part of our agreement" ||
+      decide_at hospital-c "$version" 2 "The ACRO table has a cell of 2 amputations: we don't release cells under 10" ||
       { fail "A decision could not be sent"; return; }
   fi
   if ! problem=$(wait_parts "$version" "$REVIEW_TIMEOUT" "Waiting for the three reviewers…" released rejected_at_output_approval); then
@@ -189,18 +195,22 @@ main_path() {
   local pooled
   pooled=$(curl -sf "${DAAMS_SUBMISSION:-$SUBMISSION}/api/FederatedTask/GetStudyResult?id=$version" -H "Authorization: Bearer $(daams_token)") ||
     { fail "The pooled result could not be read"; return; }
-  if python3 - "$pooled" "$EXPECTED_N" "$EXPECTED_MEAN_AGE" "$EXPECTED_BANDS" <<'PY'
+  if python3 - "$pooled" "$EXPECTED_N" "$EXPECTED_RATES" "$EXPECTED_RATIO" "$EXPECTED_REASONS" <<'PY'
 import json, sys
-doc, n, mean, bands = json.loads(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3]), json.loads(sys.argv[4])
-result = doc["result"]
+doc, n, rates, ratio, reasons = json.loads(sys.argv[1]), int(sys.argv[2]), json.loads(sys.argv[3]), float(sys.argv[4]), json.loads(sys.argv[5])
+result, value = doc["result"], doc["result"]["value"]
 table = result["tables"][0]
 got = {row: cells[0] for row, cells in zip(table["rows"], table["cells"])}
-print(f"   pooled from {doc['sites']} hospitals: {result['value']['n']} people with type 2 diabetes, mean age {result['value']['mean_age']}")
-print("   by age band: " + "  ".join(f"{band} {'withheld' if count is None else count}" for band, count in got.items()))
-sys.exit(0 if (result["value"]["n"], result["value"]["mean_age"], got) == (n, mean, bands) else 1)
+got_rates = {band: b["admission_rate_pct"] for band, b in value["bands"].items()}
+print(f"   pooled from {doc['sites']} hospitals: {value['n']} people with type 2 diabetes")
+print("   admitted for a complication within 12 months, by HbA1c: "
+      + "  ".join(f"{band} {b['admission_rate_pct']}% ({b['admitted']}/{b['people']})" for band, b in value["bands"].items()))
+print(f"   HbA1c 9% or more vs below 7%: admitted {value['poor_vs_good_control']} times as often")
+print("   admissions by reason: " + "  ".join(f"{r} {'withheld' if c is None else c}" for r, c in got.items()))
+sys.exit(0 if (value["n"], got_rates, value["poor_vs_good_control"], got) == (n, rates, ratio, reasons) else 1)
 PY
   then
-    ok "One pooled result from A and B, the small age band withheld"
+    ok "One pooled result from A and B, the small amputation count withheld"
   else
     fail "The pooled result is not the expected one" "see data/demo/README.md"
   fi
@@ -218,7 +228,7 @@ sys.exit(0 if last["phase"] == "rejected_at_output_approval" and last.get("error
   else
     fail "The audit does not show hospital-c's rejection"
   fi
-  [ "$FAILURES" = "$failures_before" ] && SUMMARY+=("main path: pooled from A and B, small band withheld, C's rejection audited")
+  [ "$FAILURES" = "$failures_before" ] && SUMMARY+=("main path: pooled from A and B, the small amputation count withheld, C's rejection audited")
 }
 
 refusal_r1() {

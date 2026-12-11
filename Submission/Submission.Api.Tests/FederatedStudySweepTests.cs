@@ -107,6 +107,13 @@ namespace Submission.Api.Tests
             var stored = Load(versionId);
             Assert.Equal((FederatedStudyOutcome.Incomplete, "timeout_below_minimum"), (stored.Outcome, stored.OutcomeReason));
             Assert.Equal(new[] { FederatedTaskPhase.Released, FederatedTaskPhase.Canceled }, stored.Parts.OrderBy(p => p.Id).Select(p => p.Phase));
+            // The cause is kept on the cancel step, so the audit still says the deadline stopped it if the version is later
+            // stopped otherwise; the part's own error code, which DAAMS reads, stays empty.
+            using var check = Open();
+            var cutId = stored.Parts.OrderBy(p => p.Id).Last().Id;
+            var cut = check.FederatedTasks.Include(t => t.PhaseChanges).Single(t => t.Id == cutId);
+            Assert.Equal(FederatedStudyOutcomes.DeadlineCause, cut.PhaseChanges.Single(c => c.Phase == FederatedTaskPhase.Canceled).ErrorCode);
+            Assert.Null(cut.ErrorCode);
         }
 
         // A version still open when its permit ends is stopped, with nothing pooled, even with enough results released.

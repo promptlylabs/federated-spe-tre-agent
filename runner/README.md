@@ -440,19 +440,18 @@ keep it equal too.
    `jupyter-acro/thresholds.yaml`. Copy the file to `dev/federated/.env`.
    If `safe_threshold` changed, change both `DefaultSmallNumberMinimum`
    constants (the Agent's and Submission's `FederatedTaskSettings`).
-3. Set the runner's new name in the places that can't read that file:
-   `FederatedTesProfile.DevRunnerImage`, the Agent's `appsettings.Development*.json`,
-   `Tests/Federated.IntegrationTests/Stack.cs`,
-   `dev/federated/tes-conformance/proxy.py` and the task example in
-   `docs/federated-tasks.md` (with its copy in Submission's tests).
-   Submission's `RunnerImageVersionsTests` fails until they all match.
-4. Run `images/build.sh`, then `images/list-expected-libraries.sh`, and
+   Nothing else names the version: the dev stack's Compose file gives
+   Submission and the Agents the runner image from `RUNNER_VERSION`, and
+   the tests that run the image read it from `images/versions.env`.
+3. Run `images/build.sh`, then `images/list-expected-libraries.sh`, and
    commit `images/expected-libraries.txt`: `jupyter-acro`'s libraries less
    the removed packages and the installers. Pass the image the SPE runs, by
    digest, to take the list from it instead of the local build.
-5. Run `runner/test.sh`. It fails if a removed package is gone from the new
+4. Run `runner/test.sh`. It fails if a removed package is gone from the new
    tag, if an installer survives, or if the runner's libraries differ from
    `images/expected-libraries.txt`.
+5. After the change is merged, publish the new version (see "Publishing to
+   Harbor").
 
 ### Moving to a new runtime image digest
 
@@ -460,6 +459,62 @@ When a runtime image is published, or republished under the same tag, build
 the runner with `BASE_IMAGE=<name>@sha256:<new digest>` and a new
 `RUNNER_VERSION`, then run `runner/test.sh image` against it. The image's
 library list must still equal `images/expected-libraries.txt`.
+
+### Publishing to Harbor
+
+Sites pull the runner from Promptly's Harbor:
+`registry.promptly.health/promptly/federated-runner:<RUNNER_VERSION>`. Harbor
+accepts pushes only from GitHub's runners, so the GitHub workflow
+`.github/workflows/release-runner.yml` publishes it. It builds the runner from
+`main`, runs `runner/test.sh`, and pushes. It stops if that `RUNNER_VERSION` is
+already published: a published version is never replaced.
+
+To publish:
+
+1. Make sure that `main` has the new `RUNNER_VERSION` in `images/versions.env`.
+2. In GitHub, open Actions > "Release the runner image to Harbor" > Run
+   workflow, on `main`.
+3. When the run ends, copy the name with its digest from the job summary.
+   Sites approve that value (on the trial server, `RUNNER_IMAGE` in
+   `site.env`).
+
+Published versions. A site approves the full name with its digest
+(Submission's `ApprovedRunnerImages`, each Agent's `ApprovedImages`), and
+DAAMS puts the same value in each task's executor `image`:
+
+| Version | Base (SPMS tag) | Name with digest | Published |
+|---|---|---|---|
+| 2.0.1 | `spe-runtime-jupyter-acro` 1.2.1 | `registry.promptly.health/promptly/federated-runner:2.0.1@sha256:e5d407c1afc4fae0cbb68f1ee42dd3fe1aa00f99a99011f866549f56fa1d2cdd` | 9 Dec 2026, release run [48264736808](https://github.com/promptlylabs/federated-spe-tre-agent/actions/runs/48264736808) |
+
+Add a row for each new version, from the job summary.
+
+The workflow needs this setup once, by a repo admin:
+
+1. In this repo, make an environment named `release` (Settings >
+   Environments) and limit it to the `main` branch.
+2. Add the Harbor robot account (in 1Password) to it, as the secrets
+   `HARBOR_USERNAME` and `HARBOR_PASSWORD`.
+3. Give the workflow read access to the private submodule. On your machine,
+   make a key pair:
+
+   ```sh
+   ssh-keygen -t ed25519 -N '' -C 'federated-spe-tre-agent release workflow' -f /tmp/spms-images-deploy
+   ```
+
+4. In `spms-spe-workbench-images`, add `/tmp/spms-images-deploy.pub` as a
+   deploy key (Settings > Deploy keys). Keep "Allow write access" off.
+5. Add the private key to the environment, then remove both files:
+
+   ```sh
+   gh secret set SPMS_IMAGES_DEPLOY_KEY --env release -R promptlylabs/federated-spe-tre-agent < /tmp/spms-images-deploy
+   rm /tmp/spms-images-deploy /tmp/spms-images-deploy.pub
+   ```
+
+6. Make sure that the Ubicloud runner `ubicloud-standard-4` is available to
+   this repo (SRE).
+
+To replace a key or the robot account, do the same steps again with new
+values. Then remove the old deploy key from `spms-spe-workbench-images`.
 
 ### Renamed from `python-runner`
 

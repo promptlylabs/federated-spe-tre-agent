@@ -43,7 +43,7 @@ namespace Submission.Api.Controllers
             _httpContextAccessor = httpContextAccessor;
         }
 
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost("SaveProject")]
         public async Task<Project?> SaveProject([FromBody] FormData data)
         {
@@ -197,7 +197,7 @@ namespace Submission.Api.Controllers
 
         }
 
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost("CheckUserExists")]
         public async Task<ProjectUser?> CheckUserExists(ProjectUser model)
         {
@@ -216,7 +216,7 @@ namespace Submission.Api.Controllers
             return model;
         }
 
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost("AddUserMembership")]
         public async Task<ProjectUser?> AddUserMembership(ProjectUser model)
         {
@@ -260,7 +260,7 @@ namespace Submission.Api.Controllers
 
         
 
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost("RemoveUserMembership")]
         public async Task<ProjectUser?> RemoveUserMembership(ProjectUser model)
         {
@@ -306,7 +306,7 @@ namespace Submission.Api.Controllers
 
         
 
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost("AddTreMembership")]
         public async Task<ProjectTre?> AddTreMembership(ProjectTre model)
         {
@@ -348,7 +348,7 @@ namespace Submission.Api.Controllers
 
         }
 
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost("RemoveTreMembership")]
         public async Task<ProjectTre?> RemoveTreMembership(ProjectTre model)
         {
@@ -607,7 +607,7 @@ namespace Submission.Api.Controllers
 
 
         [HttpGet("GetAllProjectsForTre")]
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         public async Task<List<Project>> GetAllProjectsForTre(CancellationToken cancellationToken)
         {
             try
@@ -662,7 +662,7 @@ namespace Submission.Api.Controllers
         /// deleted, so a live project's buckets can never be removed.
         /// </summary>
         [HttpPost("CleanupBuckets/{submissionProjectId}")]
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         public async Task<BoolReturn> CleanupBuckets(int submissionProjectId)
         {
             try
@@ -712,7 +712,7 @@ namespace Submission.Api.Controllers
 
 
         [HttpPost("SyncTreProjectDecisions")]
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         public BoolReturn SyncTreProjectDecisions([FromBody] List<ProjectTreDecisionsDTO> decisions)
         {
             try
@@ -763,7 +763,7 @@ namespace Submission.Api.Controllers
         }
 
         [HttpPost("SyncTreMembershipDecisions")]
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         public BoolReturn SyncTreMembershipDecisions([FromBody] List<MembershipTreDecisionDTO> decisions)
         {
             try
@@ -945,7 +945,7 @@ namespace Submission.Api.Controllers
         /// Creates the RustFS user/policy on Submission if they do not exist yet.
         /// </summary>
         [HttpGet("GetProjectS3Credentials/{projectId}")]
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         public async Task<ActionResult<ProjectS3AccessKey>> GetProjectS3Credentials(int projectId)
         {
             try
@@ -991,7 +991,7 @@ namespace Submission.Api.Controllers
             }
         }
 
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost("BackfillS3AccessKeys")]
         public async Task<BoolReturn> BackfillS3AccessKeys()
         {
@@ -1032,7 +1032,7 @@ namespace Submission.Api.Controllers
             return result;
         }
 
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetApprovedUsersForProject/{projectName}")]
         public List<string> GetApprovedUsersForProject(string projectName)
         {

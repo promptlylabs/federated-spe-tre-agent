@@ -26,4 +26,7 @@ EXPOSE 8080
 EXPOSE 443
 WORKDIR /app
 COPY --chown=app:app --from=build /app/publish .
+# Licences and notices travel with the image (Apache 2.0, section 4): see NOTICE.
+COPY --chown=app:app LICENSE NOTICE ./
+COPY --chown=app:app licenses ./licenses/
 ENTRYPOINT ["dotnet", "Agent.Web.dll"]

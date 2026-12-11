@@ -30,8 +30,9 @@ public class CodeExecutionTests
     private readonly FakeOutputs _outputs = new();
     private readonly FederatedTaskSettings _settings = new();
     private readonly MutableClock _clock = new(Now);
+    private readonly FakeCleanupRecords _cleanup = new();
 
-    private CodeExecution Execution() => new(_runner, _store, _outputs, _settings, _clock);
+    private CodeExecution Execution() => new(_runner, _store, _outputs, _settings, _clock, _cleanup);
 
     private static string Sha(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
@@ -411,6 +412,64 @@ public class CodeExecutionTests
 
         Assert.Equal([T1], _runner.Removed);
         Assert.False(await execution.HasRunAsync(T1, CancellationToken.None));
+    }
+
+    // Removing a run deletes the hospital's copy of the dataset in it: recorded with the staged dataset's hash, whoever removes
+    // it (the poll or the sweep). A removal with no run records nothing; one that fails is recorded with a fixed reason.
+    [Theory]
+    [InlineData("removed")]
+    [InlineData("no run")]
+    [InlineData("swept")]
+    [InlineData("fails")]
+    public async Task Removing_a_run_records_its_dataset_copy(string how)
+    {
+        if (how != "no run") _runner.States[T1] = new CodeRunState(CodeRunStatus.Exited, Now, Now, 0, false, CsvSha);
+        if (how == "fails") _runner.FailRemove.Add(T1);
+        var execution = Execution();
+
+        if (how == "swept")
+        {
+            _outputs.Saved[T1] = [1];
+            await execution.SweepAsync([], CancellationToken.None);
+        }
+        else if (how == "fails")
+        {
+            await Assert.ThrowsAnyAsync<Exception>(() => execution.RemoveRunAsync(T1, CancellationToken.None));
+        }
+        else
+        {
+            await execution.RemoveRunAsync(T1, CancellationToken.None);
+        }
+
+        if (how == "no run")
+        {
+            Assert.False(_cleanup.Records.ContainsKey(T1));
+            return;
+        }
+        var item = Assert.Single(_cleanup.Records[T1].Items);
+        Assert.Equal(("dataset_copy", how == "fails" ? "failed" : "deleted", CsvSha, Now.UtcDateTime),
+            (item.Item, item.Action, item.Sha256, item.At));
+        Assert.Equal(how == "fails" ? "the container runtime did not answer" : null, item.Reason);
+        Assert.False(_cleanup.Records[T1].Reported);
+    }
+
+    // A removal that failed after the run container was gone leaves the staged data as an orphan; the sweep removes it
+    // and the record, which said failed, now says deleted.
+    [Fact]
+    public async Task A_failed_dataset_copy_removal_finished_by_the_sweep_is_recorded_as_deleted()
+    {
+        _runner.States[T1] = new CodeRunState(CodeRunStatus.Exited, Now, Now, 0, false, CsvSha);
+        _runner.FailRemove.Add(T1);
+        var execution = Execution();
+        await Assert.ThrowsAnyAsync<Exception>(() => execution.RemoveRunAsync(T1, CancellationToken.None));
+
+        _runner.FailRemove.Remove(T1);
+        _runner.States.Remove(T1);
+        _runner.Orphans.Add(T1);
+        await execution.SweepAsync([], CancellationToken.None);
+
+        var item = Assert.Single(_cleanup.Records[T1].Items);
+        Assert.Equal(("dataset_copy", "deleted", CsvSha, (string?)null), (item.Item, item.Action, item.Sha256, item.Reason));
     }
 
     [Fact]

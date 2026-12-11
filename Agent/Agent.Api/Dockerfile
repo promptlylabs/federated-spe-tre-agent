@@ -31,9 +31,18 @@ RUN apt-get update && \
 	/opt/semgrep/bin/pip install --no-cache-dir --require-hashes -r /tmp/semgrep-requirements.txt && \
 	rm -rf /tmp/semgrep-requirements.txt /root/.cache/pip
 
+# crypt4gh (GA4GH) encrypts a released result to the aggregator's key, and decrypts it at the aggregator (Crypt4ghCipher).
+COPY Agent/Agent.Api/Crypt4gh/requirements.txt /tmp/crypt4gh-requirements.txt
+RUN python3 -m venv /opt/crypt4gh && \
+	/opt/crypt4gh/bin/pip install --no-cache-dir --require-hashes -r /tmp/crypt4gh-requirements.txt && \
+	rm -rf /tmp/crypt4gh-requirements.txt /root/.cache/pip
+
 USER app
 EXPOSE 8080
 EXPOSE 443
 WORKDIR /app
 COPY --chown=app:app --from=build /app/publish .
+# Licences and notices travel with the image (Apache 2.0, section 4): see NOTICE.
+COPY --chown=app:app LICENSE NOTICE ./
+COPY --chown=app:app licenses ./licenses/
 ENTRYPOINT ["dotnet", "Agent.Api.dll"]

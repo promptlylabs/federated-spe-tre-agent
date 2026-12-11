@@ -10,14 +10,14 @@ namespace Submission.Api.Models
     {
         public const string SectionName = "FederatedTaskSettings";
 
-        public static readonly IReadOnlyList<string> DefaultRunnerImages = [FederatedTesProfile.DevRunnerImage];
+        /// <summary>The dev stack's registry: it exists only on a developer's machine, so hospitals can't pull from it.</summary>
+        public const string DevRegistry = "federated.local/";
 
         /// <summary>
-        /// Executor images a code task may use. Exact, case-sensitive match. Empty rejects every code task. The default
-        /// lives here, not in appsettings.json: configuration lists merge by index, so a shipped list could never be
-        /// shortened or emptied by an override file or environment variables.
+        /// Executor images a code task may use. Exact, case-sensitive match. Empty (the default) rejects every code task:
+        /// each deployment names its runner image, and the dev stack's Compose file names it from images/versions.env.
         /// </summary>
-        public string[] ApprovedRunnerImages { get; set; } = [.. DefaultRunnerImages];
+        public string[] ApprovedRunnerImages { get; set; } = [];
 
         public long MaxCpuCores { get; set; } = 4;
         public double MaxRamGb { get; set; } = 16;
@@ -47,6 +47,12 @@ namespace Submission.Api.Models
         /// </summary>
         public int AggregationTimeoutMinutes { get; set; } = 1440;
 
+        /// <summary>
+        /// How long audit entries and the hospitals' phase changes are kept, at least: Submission refuses to start below
+        /// 365 (one year). A stated minimum: nothing deletes them, before or after.
+        /// </summary>
+        public int AuditRetentionDays { get; set; } = 365;
+
         /// <summary>TES service-info: this deployment's id, in reverse domain name format. Set it per deployment.</summary>
         public string ServiceId { get; set; } = "local.federated-spe.tes";
 
@@ -59,14 +65,19 @@ namespace Submission.Api.Models
         public string ServiceVersion { get; set; } = "0.1.0";
 
         /// <summary>
-        /// A warning when intake still approves the development runner image outside Development: its registry
-        /// (federated.local) exists only on a developer's machine, so hospitals could not pull tasks that use it. Null otherwise.
+        /// A warning, or null: no runner image is approved (every code task is refused), or outside Development an approved
+        /// image is in the dev registry, which hospitals cannot pull.
         /// </summary>
-        public string? DevRunnerImageProblem(bool isDevelopment) =>
-            !isDevelopment && ApprovedRunnerImages.Contains(FederatedTesProfile.DevRunnerImage, StringComparer.Ordinal)
-                ? $"{SectionName}:{nameof(ApprovedRunnerImages)} approves the development image {FederatedTesProfile.DevRunnerImage}, " +
-                  "which hospitals cannot pull. Set it to the published runner image."
+        public string? RunnerImagesProblem(bool isDevelopment)
+        {
+            if (ApprovedRunnerImages.Length == 0)
+                return $"{SectionName}:{nameof(ApprovedRunnerImages)} is empty, so every code task is refused. Set it to the runner image.";
+            var dev = ApprovedRunnerImages.FirstOrDefault(i => i.StartsWith(DevRegistry, StringComparison.Ordinal));
+            return !isDevelopment && dev != null
+                ? $"{SectionName}:{nameof(ApprovedRunnerImages)} approves the development image {dev}, which hospitals cannot pull. " +
+                  "Set it to the published runner image."
                 : null;
+        }
 
         /// <summary>Settings that would make intake behave wrongly; Submission refuses to start with any.</summary>
         public IReadOnlyList<string> Problems()
@@ -78,6 +89,7 @@ namespace Submission.Api.Models
             if (StudyTimeoutMinutes <= 0) problems.Add($"{SectionName}:{nameof(StudyTimeoutMinutes)} must be more than 0");
             if (StudySweepSeconds <= 0) problems.Add($"{SectionName}:{nameof(StudySweepSeconds)} must be more than 0");
             if (AggregationTimeoutMinutes <= 0) problems.Add($"{SectionName}:{nameof(AggregationTimeoutMinutes)} must be more than 0");
+            if (AuditRetentionDays < 365) problems.Add($"{SectionName}:{nameof(AuditRetentionDays)} must be at least 365");
             return problems;
         }
 
@@ -87,13 +99,8 @@ namespace Submission.Api.Models
 
         public static FederatedTaskSettings FromConfiguration(IConfiguration configuration)
         {
-            var section = configuration.GetSection(SectionName);
-            // The binder adds configured array entries to the ones already there, so start the list empty: configured
-            // images replace the default instead of adding to it.
-            var settings = new FederatedTaskSettings { ApprovedRunnerImages = [] };
-            section.Bind(settings);
-            if (!section.GetSection(nameof(ApprovedRunnerImages)).Exists())
-                settings.ApprovedRunnerImages = [.. DefaultRunnerImages];
+            var settings = new FederatedTaskSettings();
+            configuration.GetSection(SectionName).Bind(settings);
             return settings;
         }
     }

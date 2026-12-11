@@ -56,7 +56,7 @@ namespace Submission.Api.Controllers
             _dispatch = dispatch;
         }
 
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost]
         [Route("Enqueue")]
         [ValidateModelState]
@@ -69,7 +69,7 @@ namespace Submission.Api.Controllers
             return await new FederatedStudyIntake(_DbContext, _settings, _dispatch, _permits, _signer).SubmitAsync(task, User, HttpContext, cancellationToken);
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpGet]
         [Route("GetPendingTasksForTre")]
         [ValidateModelState]
@@ -88,7 +88,7 @@ namespace Submission.Api.Controllers
             return Ok(tasks.Select(x => x.ToTesTask()).ToList());
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        [Authorize(Roles = "tre-admin")]
         [HttpPost]
         [Route("ReportResult")]
         [Consumes("multipart/form-data")]
@@ -175,16 +175,18 @@ namespace Submission.Api.Controllers
                     return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask, "a file must not be sent with an error report");
                 }
 
-                if (form.DatasetSha256 is not null && !Sha256Hex.IsMatch(form.DatasetSha256))
-                {
-                    return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask, "DatasetSha256 must be 64 lowercase hex characters");
-                }
             }
-            else if (files.Count != 1 || files[0].Name != FederatedReportFields.ResultFile || form.DatasetSha256 is not null)
+            else if (files.Count != 1 || files[0].Name != FederatedReportFields.ResultFile)
             {
-                // DatasetSha256 comes from the result document on COMPLETE, so the form field is not accepted.
                 return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask,
-                    $"a COMPLETE report needs exactly one file part named '{FederatedReportFields.ResultFile}' and no DatasetSha256 field");
+                    $"a COMPLETE report needs exactly one file part named '{FederatedReportFields.ResultFile}'");
+            }
+
+            // On any report: the hash of the dataset the code ran on (not a data value), for the audit. On COMPLETE it can't
+            // come from the result, which is encrypted.
+            if (form.DatasetSha256 is not null && !Sha256Hex.IsMatch(form.DatasetSha256))
+            {
+                return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask, "DatasetSha256 must be 64 lowercase hex characters");
             }
 
             if (!Guid.TryParse(form.TaskId, out var taskId))
@@ -217,10 +219,10 @@ namespace Submission.Api.Controllers
             if (state == TesState.COMPLETEEnum)
             {
                 var file = files[0];
-                if (file.Length > FederatedResultLimits.MaxResultBytes)
+                if (file.Length > FederatedResultLimits.MaxEncryptedResultBytes)
                 {
                     return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.ResultTooLarge,
-                        $"the result file must be at most {FederatedResultLimits.MaxResultBytes} bytes");
+                        $"the result file must be at most {FederatedResultLimits.MaxEncryptedResultBytes} bytes");
                 }
 
                 byte[] bytes;
@@ -232,21 +234,43 @@ namespace Submission.Api.Controllers
                 }
 
                 // Length is checked again on the bytes actually read, not only on the length the client declared.
-                if (bytes.Length > FederatedResultLimits.MaxResultBytes)
+                if (bytes.Length > FederatedResultLimits.MaxEncryptedResultBytes)
                 {
                     return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.ResultTooLarge,
-                        $"the result file must be at most {FederatedResultLimits.MaxResultBytes} bytes");
+                        $"the result file must be at most {FederatedResultLimits.MaxEncryptedResultBytes} bytes");
                 }
 
-                var validation = FederatedResultDocumentJson.Validate(bytes, task);
-                if (!validation.IsValid)
+                // The file is the result encrypted to the aggregator's key (crypt4gh): Submission can't read it. The hospital
+                // declares the plaintext's hash, the one its reviewer approved; the aggregator checks it after decrypting.
+                var sha = form.ResultSha256;
+                if (sha is null || !FederatedResultDocumentJson.IsSha256Hex(sha))
                 {
-                    return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidResult, validation.Message!);
+                    return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidResult,
+                        "ResultSha256 must be the SHA-256 (64 lowercase hex) of the result the hospital's reviewer approved");
                 }
 
                 // The client's file name is never used: the key is built only from server-known values.
-                var sha = FederatedResultDocumentJson.Sha256Hex(bytes);
-                var key = FederatedResultKeys.For(task.TreId, task.TaskId, sha);
+                var ciphertextSha = FederatedResultDocumentJson.Sha256Hex(bytes);
+
+                // The hospital signs what it releases with one of its current keys: a release signed by anyone else (another
+                // hospital's key included), or over other hashes than these, is refused and nothing is stored.
+                if (form.Signature?.Length > FederatedResultLimits.MaxSignatureLength)
+                {
+                    return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidSignature,
+                        $"the signature must be at most {FederatedResultLimits.MaxSignatureLength} characters");
+                }
+
+                var expected = ReleaseStatement.Claims(task.TaskId.ToString(), tre.Name, ciphertextSha, sha, form.DatasetSha256, 0);
+                expected.Remove("iat");
+                var problem = ReleaseStatement.Verify(form.Signature, await CurrentKeysAsync(tre.Name, cancellationToken), expected, out var signatureKid);
+                if (problem != null)
+                {
+                    Log.Warning("Federated task {TaskId}: release from TRE {TreId} refused: {Problem}", task.TaskId, task.TreId, problem);
+                    return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidSignature, problem);
+                }
+                // Named by the stored bytes' own hash: each encryption differs, so a resend racing the first release writes
+                // another key and can never overwrite the file the database points to.
+                var key = FederatedResultKeys.For(task.TreId, task.TaskId, ciphertextSha);
                 try
                 {
                     await _resultStore.PutAsync(key, bytes, cancellationToken);
@@ -259,22 +283,24 @@ namespace Submission.Api.Controllers
                 }
 
                 var bucket = _resultStore.Bucket;
-                var datasetSha = validation.DatasetSha256;
-                var n = validation.AnalysisDocument!.Result.N;
                 apply = t =>
                 {
-                    t.MoveTo(FederatedTaskPhase.Released, DateTime.UtcNow);
-                    t.ResultN = n;
+                    // The hospital's n and dataset hash come from the aggregator, which alone reads the result.
+                    t.MoveTo(FederatedTaskPhase.Released, DateTime.UtcNow, FederatedActor.Hospital(t.TreName));
                     t.ResultBucket = bucket;
                     t.ResultKey = key;
                     t.ResultSha256 = sha;
-                    t.DatasetSha256 = datasetSha;
+                    t.ResultCiphertextSha256 = ciphertextSha;
+                    t.ResultSignature = form.Signature;
+                    t.ResultSignatureKid = signatureKid;
+                    t.DatasetSha256 = form.DatasetSha256;
                     t.ScanRulesVersion = form.ScanRulesVersion;
                     t.ScanRulesSha256 = form.ScanRulesSha256;
                 };
                 response.ResultBucket = bucket;
                 response.ResultKey = key;
                 response.ResultSha256 = sha;
+                response.SignatureKid = signatureKid;
 
                 Log.Information("Stored result of federated task {TaskId} for TRE {TreId}: {Bytes} bytes, sha256 {Sha256}",
                     task.TaskId, task.TreId, bytes.Length, sha);
@@ -286,14 +312,14 @@ namespace Submission.Api.Controllers
                 apply = rejectedPhase is { } rejected
                     ? t =>
                     {
-                        t.Reject(rejected, DateTime.UtcNow, errorCode, form.ErrorMessage!);
+                        t.Reject(rejected, DateTime.UtcNow, errorCode, form.ErrorMessage!, FederatedActor.Hospital(t.TreName));
                         t.DatasetSha256 = form.DatasetSha256;
                         t.ScanRulesVersion = form.ScanRulesVersion;
                         t.ScanRulesSha256 = form.ScanRulesSha256;
                     }
                     : t =>
                     {
-                        t.Fail(DateTime.UtcNow, state.Value, errorCode, form.ErrorMessage);
+                        t.Fail(DateTime.UtcNow, state.Value, errorCode, form.ErrorMessage, FederatedActor.Hospital(t.TreName));
                         t.DatasetSha256 = form.DatasetSha256;
                         t.ScanRulesVersion = form.ScanRulesVersion;
                         t.ScanRulesSha256 = form.ScanRulesSha256;
@@ -351,7 +377,65 @@ namespace Submission.Api.Controllers
                 "the task is being updated by other reports, try again");
         }
 
-        [Authorize(Roles = "dare-tre-admin")]
+        /// <summary>
+        /// A TRE Agent reports what it deleted or kept for one of its ended tasks (its copy of the dataset, the result). The
+        /// latest report is kept on the task and shown in GetStudyAudit; each report is also an audit-log entry. A report may
+        /// come again with changed items (a failed deletion that later succeeded).
+        /// </summary>
+        [Authorize(Roles = "tre-admin")]
+        [HttpPost]
+        [Route("ReportCleanup")]
+        [ValidateModelState]
+        [SwaggerOperation("ReportCleanup")]
+        [SwaggerResponse(statusCode: 200, description: "Recorded")]
+        [SwaggerResponse(statusCode: 400, type: typeof(FederatedApiError), description: "")]
+        [SwaggerResponse(statusCode: 403, description: "The caller is not a TRE Agent service account")]
+        [SwaggerResponse(statusCode: 404, type: typeof(FederatedApiError), description: "")]
+        [SwaggerResponse(statusCode: 409, type: typeof(FederatedApiError), description: "")]
+        public virtual async Task<IActionResult> ReportCleanup([FromBody] FederatedCleanupReport report, CancellationToken cancellationToken = default)
+        {
+            var tre = ControllerHelpers.GetAgentTre(User, _DbContext);
+            if (tre == null)
+            {
+                return Forbid();
+            }
+
+            if (!Guid.TryParse(report.TaskId, out var taskId))
+            {
+                return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask, "TaskId must be a GUID");
+            }
+
+            if (FederatedCleanupItem.Problem(report.Items) is { } problem)
+            {
+                return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidTask, "cleanup: " + problem);
+            }
+
+            // A task that belongs to another TRE is indistinguishable from one that doesn't exist.
+            var task = await _DbContext.FederatedTasks.Include(x => x.StudyVersion)
+                .FirstOrDefaultAsync(x => x.TaskId == taskId && x.TreId == tre.Id, cancellationToken);
+            if (task == null)
+            {
+                return TaskNotFound();
+            }
+
+            if (!FederatedTaskPhases.IsFinal(task.Phase))
+            {
+                return Error(StatusCodes.Status409Conflict, FederatedTaskErrorCodes.InvalidTransition,
+                    "a clean-up can be reported only for a task that has ended");
+            }
+
+            var items = report.Items!.Select(i => i!).ToList();
+            task.CleanupJson = JsonConvert.SerializeObject(items);
+            task.CleanupReportedAt = DateTime.UtcNow;
+            FederatedAudit.Add(_DbContext, FiveSafesTes.Core.Models.LogType.FederatedCleanupReported, FederatedActor.Hospital(task.TreName), User, HttpContext,
+                new { versionId = task.StudyVersion?.VersionId, tre = task.TreName, taskId = task.TaskId, items });
+            await _DbContext.SaveChangesAsync(cancellationToken);
+            Log.Information("Federated task {TaskId}: clean-up reported by TRE {Tre}: {Items}", task.TaskId, task.TreName,
+                string.Join(", ", items.Select(i => $"{i.Item} {i.Action}")));
+            return Ok();
+        }
+
+        [Authorize(Roles = "tre-admin")]
         [HttpPost]
         [Route("ReportProgress")]
         [ValidateModelState]
@@ -429,7 +513,7 @@ namespace Submission.Api.Controllers
                     }
                 }
 
-                task.MoveTo(phase, DateTime.UtcNow);
+                task.MoveTo(phase, DateTime.UtcNow, FederatedActor.Hospital(task.TreName));
                 try
                 {
                     await _DbContext.SaveChangesAsync(cancellationToken);
@@ -503,7 +587,7 @@ namespace Submission.Api.Controllers
         /// Cancels a study version. A queued part, which no hospital has picked up, is cancelled at once. A part a hospital
         /// has picked up waits in canceling until that hospital confirms it withdrew the review and removed the result.
         /// </summary>
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost]
         [Route("Cancel")]
         [ValidateModelState]
@@ -518,7 +602,7 @@ namespace Submission.Api.Controllers
         }
 
         /// <summary>A version of a study (the latest unless <paramref name="version"/> is given) with each hospital's progress.</summary>
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = FederatedCallers.AdminRole + "," + FederatedCallers.AuditorRole)]
         [HttpGet]
         [Route("GetStudy")]
         [ValidateModelState]
@@ -549,7 +633,7 @@ namespace Submission.Api.Controllers
         }
 
         /// <summary>One study version by its id, with each hospital's progress.</summary>
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = FederatedCallers.AdminRole + "," + FederatedCallers.AuditorRole)]
         [HttpGet]
         [Route("GetStudyVersion")]
         [ValidateModelState]
@@ -627,12 +711,19 @@ namespace Submission.Api.Controllers
                 return Error(StatusCodes.Status500InternalServerError, FederatedTaskErrorCodes.InternalError, "the stored pooled result does not match its hash");
             }
 
+            if (await RecordReadAsync(FiveSafesTes.Core.Models.LogType.FederatedResultRead,
+                    new { versionId = version.VersionId, studyId = version.StudyId, version = version.Version, sha256 = version.PooledResultSha256 },
+                    cancellationToken) is { } notRecorded)
+            {
+                return notRecorded;
+            }
+
             Response.Headers["X-Content-Type-Options"] = "nosniff";
             return File(bytes, "application/json", $"{versionId}.json");
         }
 
         /// <summary>How a study version's result was produced: submitter, code hash, each hospital's phases, hashes and the pooling.</summary>
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = FederatedCallers.AdminRole + "," + FederatedCallers.AuditorRole)]
         [HttpGet]
         [Route("GetStudyAudit")]
         [SwaggerResponse(statusCode: 200, type: typeof(FederatedStudyAuditView), description: "")]
@@ -653,7 +744,9 @@ namespace Submission.Api.Controllers
                 return StudyNotFound();
             }
 
-            var audit = FederatedStudyVersions.ToAudit(version);
+            var kids = version.Parts.Select(p => p.ResultSignatureKid).OfType<string>().ToList();
+            var keys = await _DbContext.FederatedKeys.AsNoTracking().Where(k => kids.Contains(k.Kid)).ToDictionaryAsync(k => k.Kid, cancellationToken);
+            var audit = FederatedStudyVersions.ToAudit(version, keys);
             var types = FederatedAudit.Types.Keys.ToList();
             var idText = version.VersionId.ToString("D");
             var entries = await _DbContext.AuditLogs
@@ -666,12 +759,14 @@ namespace Submission.Api.Controllers
                 Type = FederatedAudit.Types[x.LogType],
                 User = x.LoggedInUserName,
                 At = DateTime.SpecifyKind(x.Date, DateTimeKind.Utc),
-                Details = x.HistoricFormData
+                Details = x.HistoricFormData,
+                Actor = FederatedAudit.ActorOf(x)
             }).ToList();
+            audit.Trail = FederatedStudyVersions.Trail(version, entries);
             return Ok(audit);
         }
 
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = FederatedCallers.AdminRole + "," + FederatedCallers.AuditorRole)]
         [HttpGet]
         [Route("GetTask")]
         [ValidateModelState]
@@ -698,7 +793,7 @@ namespace Submission.Api.Controllers
         }
 
         // TODO: researcher access scoped by study once study_id → project mapping exists
-        [Authorize(Roles = "dare-control-admin")]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet]
         [Route("GetTaskResult")]
         [ValidateModelState]
@@ -716,6 +811,7 @@ namespace Submission.Api.Controllers
 
             var task = await _DbContext.FederatedTasks
                 .AsNoTracking()
+                .Include(x => x.StudyVersion)
                 .FirstOrDefaultAsync(x => x.TaskId == taskId, cancellationToken);
             if (task == null)
             {
@@ -745,16 +841,45 @@ namespace Submission.Api.Controllers
                 return Error(StatusCodes.Status404NotFound, FederatedTaskErrorCodes.ResultNotFound, "the result file is missing from storage");
             }
 
-            // Never serve bytes that do not match what was validated and recorded at upload.
-            if (FederatedResultDocumentJson.Sha256Hex(bytes) != task.ResultSha256)
+            // Never serve bytes that do not match what was stored at upload: the ciphertext's own hash.
+            if (FederatedResultDocumentJson.Sha256Hex(bytes) != task.ResultCiphertextSha256)
             {
                 Log.Error("The stored result of federated task {TaskId} failed its integrity check", task.TaskId);
                 return Error(StatusCodes.Status500InternalServerError, FederatedTaskErrorCodes.InternalError,
                     "stored result failed its integrity check");
             }
 
+            if (await RecordReadAsync(FiveSafesTes.Core.Models.LogType.FederatedHospitalResultRead,
+                    new { versionId = task.StudyVersion?.VersionId, tre = task.TreName, taskId = task.TaskId, sha256 = task.ResultSha256 },
+                    cancellationToken) is { } notRecorded)
+            {
+                return notRecorded;
+            }
+
+            // Only ever the ciphertext: only the aggregator can read a hospital's result.
             Response.Headers["X-Content-Type-Options"] = "nosniff";
-            return File(bytes, "application/json", $"{task.TaskId}.json");
+            return File(bytes, "application/octet-stream", $"{task.TaskId}.c4gh");
+        }
+
+        /// <summary>
+        /// Records a read of a result before it is served: null when saved, otherwise 503 storage_unavailable, and nothing
+        /// is served (no read without its entry).
+        /// </summary>
+        private async Task<ObjectResult?> RecordReadAsync(FiveSafesTes.Core.Models.LogType type, object details, CancellationToken cancellationToken)
+        {
+            var entry = FederatedAudit.Add(_DbContext, type, User, HttpContext, details);
+            try
+            {
+                await _DbContext.SaveChangesAsync(cancellationToken);
+                return null;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _DbContext.Entry(entry).State = EntityState.Detached;
+                Log.Error(ex, "The read of a federated result could not be recorded ({Type}); it is not served", type);
+                return Error(StatusCodes.Status503ServiceUnavailable, FederatedTaskErrorCodes.StorageUnavailable,
+                    "the read could not be recorded, try again later");
+            }
         }
 
         /// <summary>
@@ -780,6 +905,14 @@ namespace Submission.Api.Controllers
 
         private static ObjectResult Error(int status, string code, string message) =>
             new(new FederatedApiError { ErrorCode = code, ErrorMessage = message }) { StatusCode = status };
+
+        /// <summary>The hospital's keys that are current now (registered and not removed), by kid.</summary>
+        private async Task<Dictionary<string, System.Security.Cryptography.ECDsa>> CurrentKeysAsync(string treName, CancellationToken ct)
+        {
+            var owner = treName.Trim().ToLowerInvariant();
+            var keys = await _DbContext.FederatedKeys.AsNoTracking().Where(k => k.Owner == owner && k.RemovedAt == null).ToListAsync(ct);
+            return keys.ToDictionary(k => k.Kid, k => FederatedKeys.ToEcdsa(FederatedKeys.ReadPublicJwk(k.PublicJwk)!));
+        }
 
         private static ObjectResult TaskNotFound() =>
             Error(StatusCodes.Status404NotFound, FederatedTaskErrorCodes.TaskNotFound, "task not found");

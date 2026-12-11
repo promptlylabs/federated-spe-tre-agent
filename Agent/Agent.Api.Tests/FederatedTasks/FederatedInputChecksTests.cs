@@ -8,7 +8,7 @@ namespace Agent.Api.Tests.FederatedTasks;
 
 public class FederatedInputChecksTests
 {
-    private const string RunnerImage = FederatedTesProfile.DevRunnerImage;
+    private const string RunnerImage = FederatedTesProfile.ExampleRunnerImage;
     private const string Code = "def site_analysis(df):\n    return {}\n";
 
     /// <summary>A dataset with its data file and the schema.json its uploader puts next to it.</summary>

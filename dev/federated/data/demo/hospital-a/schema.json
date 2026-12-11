@@ -1,6 +1,10 @@
 {
   "columns": [
     {
+      "name": "patient_ref",
+      "type": "string"
+    },
+    {
       "name": "age",
       "type": "integer"
     },
@@ -9,16 +13,44 @@
       "type": "string"
     },
     {
-      "name": "t2d",
-      "type": "boolean"
+      "name": "diabetes_years",
+      "type": "integer"
     },
     {
-      "name": "hba1c",
+      "name": "hba1c_last",
       "type": "number"
+    },
+    {
+      "name": "hba1c_months_before",
+      "type": "integer"
     },
     {
       "name": "bmi",
       "type": "number"
+    },
+    {
+      "name": "on_insulin",
+      "type": "boolean"
+    },
+    {
+      "name": "on_sglt2_glp1",
+      "type": "boolean"
+    },
+    {
+      "name": "admitted_12m",
+      "type": "boolean"
+    },
+    {
+      "name": "admission_reason",
+      "type": "string"
+    },
+    {
+      "name": "admission_icd10",
+      "type": "string"
+    },
+    {
+      "name": "days_in_hospital",
+      "type": "integer"
     }
   ]
 }

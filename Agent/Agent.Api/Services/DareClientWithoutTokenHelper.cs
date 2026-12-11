@@ -22,13 +22,14 @@ namespace Agent.Api.Services
             bool useServiceAccount = _keycloakSettings.ConfigInputMethod == ConfigInputMethod.Upload;
             var keycloakDemoMode = KeycloakCommon.ResolveKeycloakDemoMode(_keycloakSettings.KeycloakDemoMode, config["KeycloakDemoMode"]);
 
-            _keycloakTokenHelper = new KeycloakTokenHelper(_keycloakSettings.BaseUrl, _keycloakSettings.ClientId, _keycloakSettings.ClientSecret, _keycloakSettings.Proxy, _keycloakSettings.ProxyAddresURL, keycloakDemoMode, useServiceAccount);
+            _keycloakTokenHelper = new KeycloakTokenHelper(_keycloakSettings.BaseUrl, _keycloakSettings.ClientId, _keycloakSettings.ClientSecret, _keycloakSettings.Proxy, _keycloakSettings.ProxyAddresURL, keycloakDemoMode, useServiceAccount,
+                _keycloakSettings.LoadClientKey());
 
             if (CheckCredsAreAvailable())
             {
                 _username = _keycloakSettings.Username;
                 _password = _keycloakSettings.PasswordEnc;
-                _requiredRole = "dare-tre-admin";
+                _requiredRole = "tre-admin";
             }
             //Log.Information("{Function} Creds are there? {Creds} with username {Username}, Password {Password} and role {Role}", "DareClientWithoutTokenHelper", _username, _password, _requiredRole);
         }

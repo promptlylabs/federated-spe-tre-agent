@@ -1,0 +1,33 @@
+SPMS Federated SPE
+Copyright (c) 2026 Promptly Health
+
+This repository includes software from the projects below. Promptly Health has
+modified it. docs/5s-tes-fork.md describes what comes from each project and
+what changed; the changes are recorded in this repository's git history.
+
+Five Safes TES (5s-Tes)
+  https://github.com/SwanseaUniversityMedical/5s-Tes
+  Copyright Swansea University Medical School and contributors.
+  Licensed under the Apache License, Version 2.0 (licenses/Apache-2.0.txt).
+  This repository is a modified copy of it, last synced at upstream commit
+  217614eab7e9275194d8f3f7da4b2e972f0d10f2 (14 October 2026).
+
+DARE-Control
+  https://github.com/SwanseaUniversityMedical/DARE-Control
+  Copyright Swansea University Medical School and contributors.
+  Licensed under the Apache License, Version 2.0 (licenses/Apache-2.0.txt).
+  The Egress/ directory is a modified copy of its Data Egress app, from
+  upstream commit 573be5fc6295bd91417e69b8ddaaeb594a259be2 (see Egress/NOTICE).
+
+GA4GH TES model classes
+  Copyright (c) Microsoft Corporation.
+  Licensed under the MIT License (licenses/MIT-Microsoft.txt).
+  Included in 5s-Tes. Each of these files keeps its header (most are in
+  Shared/FiveSafesTes.Core/Models/Tes).
+
+Front-end libraries
+  Bootstrap, jQuery, jQuery Validation, DataTables, clipboard.js and Font
+  Awesome, bundled in the web apps' wwwroot folders, each under its own
+  licence (in its folder or file header).
+
+Neither 5s-Tes nor DARE-Control ships a NOTICE file of its own.

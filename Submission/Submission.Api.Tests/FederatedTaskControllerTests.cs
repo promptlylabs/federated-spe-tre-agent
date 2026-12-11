@@ -26,8 +26,30 @@ namespace Submission.Api.Tests
             var db = OpenDb(Guid.NewGuid().ToString());
             db.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
             db.Tres.Add(NewTre(2, "tre-b", "tre-b-admin", "tre-b-client"));
+            RegisterReleaseKeys(db);
             db.SaveChanges();
             return db;
+        }
+
+        // Each hospital's release key (tre-a:1, tre-b:1), as an operator registers it; ReportAs signs releases with tre-a's.
+        private static readonly System.Security.Cryptography.ECDsa TreAKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        private static readonly System.Security.Cryptography.ECDsa TreBKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+
+        private static void RegisterReleaseKeys(ApplicationDbContext db)
+        {
+            foreach (var (owner, key) in new[] { ("tre-a", TreAKey), ("tre-b", TreBKey) })
+            {
+                var q = key.ExportParameters(false).Q;
+                var jwk = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["kty"] = "EC", ["crv"] = "P-256", ["x"] = FederatedKeys.Base64Url(q.X!), ["y"] = FederatedKeys.Base64Url(q.Y!)
+                };
+                db.FederatedKeys.Add(new FederatedKey
+                {
+                    Owner = owner, Number = 1, Kid = owner + ":1", PublicJwk = jwk.ToJsonString(), Fingerprint = FederatedKeys.Thumbprint(jwk),
+                    AddedAt = DateTime.UtcNow.AddDays(-1)
+                });
+            }
         }
 
         // A second context on the same database stands in for a second request.
@@ -53,11 +75,11 @@ namespace Submission.Api.Tests
             FederatedTaskSettings? settings = null, IFederatedTaskDispatch? dispatch = null, FakeDaamsPermits? permits = null,
             FakeTaskSigner? signer = null)
         {
-            // "dare-admin" is the orchestrator admin, as the admin routes' [Authorize] guarantees in production.
-            var identity = new ClaimsIdentity(username == "dare-admin"
-                ? [new Claim("preferred_username", username), new Claim("sub", "admin-sub"), new Claim(ClaimTypes.Role, "dare-control-admin")]
+            // "orchestrator-admin" is the orchestrator admin, as the admin routes' [Authorize] guarantees in production.
+            var identity = new ClaimsIdentity(username == "orchestrator-admin"
+                ? [new Claim("preferred_username", username), new Claim("sub", "admin-sub"), new Claim(ClaimTypes.Role, "orchestrator-admin")]
                 : [new Claim("preferred_username", username)], "test", "preferred_username", ClaimTypes.Role);
-            return new FederatedTaskController(db, store ?? new FakeResultStore(), settings ?? new FederatedTaskSettings(),
+            return new FederatedTaskController(db, store ?? new FakeResultStore(), settings ?? IntakeSettings.Default(),
                 dispatch ?? new AgentPollDispatch(), permits ?? new FakeDaamsPermits(), signer ?? new FakeTaskSigner())
             {
                 ControllerContext = new ControllerContext
@@ -74,7 +96,7 @@ namespace Submission.Api.Tests
             ControllerWithClaims(db, null, claims);
 
         private static FederatedTaskController ControllerWithClaims(ApplicationDbContext db, FakeResultStore? store, params Claim[] claims) =>
-            new(db, store ?? new FakeResultStore(), new FederatedTaskSettings(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
+            new(db, store ?? new FakeResultStore(), IntakeSettings.Default(), new AgentPollDispatch(), new FakeDaamsPermits(), new FakeTaskSigner())
             {
                 ControllerContext = new ControllerContext
                 {
@@ -106,6 +128,66 @@ namespace Submission.Api.Tests
                 SubmittedAt = DateTime.UtcNow,
                 DeadlineAt = DateTime.UtcNow.AddDays(7)
             };
+
+        private static FederatedCleanupItem CleanupItem(string item, string action, string? reason = null) =>
+            new() { Item = item, Action = action, Sha256 = new string('d', 64), At = new DateTime(2026, 12, 9, 10, 0, 0, DateTimeKind.Utc), Reason = reason };
+
+        // A hospital reports what it deleted or kept once its part has ended: only for its own tasks, and only well-formed items.
+        [Theory]
+        [InlineData("accepted", 200, null)]
+        [InlineData("empty", 200, null)]
+        [InlineData("other tre", 404, "task_not_found")]
+        [InlineData("not ended", 409, "invalid_transition")]
+        [InlineData("bad item", 400, "invalid_task")]
+        [InlineData("reason without failed", 400, "invalid_task")]
+        public async Task ReportCleanup_answers(string what, int status, string? code)
+        {
+            using var db = NewDb();
+            var task = SeedTask(db, what == "other tre" ? 2 : 1, what == "not ended" ? TesState.RUNNINGEnum : TesState.COMPLETEEnum);
+            if (what == "not ended") task.Phase = FederatedTaskPhase.Running;
+            db.SaveChanges();
+            List<FederatedCleanupItem> items = what switch
+            {
+                "empty" => [],
+                "bad item" => [CleanupItem("dataset", "deleted")],
+                "reason without failed" => [CleanupItem("result", "deleted", "the TRE storage did not answer")],
+                _ => [CleanupItem("dataset_copy", "deleted"), CleanupItem("result", "kept")]
+            };
+
+            var result = await AgentControllerFor(db, "tre-a-client")
+                .ReportCleanup(new FederatedCleanupReport { TaskId = task.TaskId.ToString(), Items = items });
+
+            if (code is null)
+            {
+                Assert.True(result is OkResult or OkObjectResult, result.GetType().Name);
+                Assert.Equal(items.Count, JsonConvert.DeserializeObject<List<FederatedCleanupItem>>(Reload(db, task.TaskId).CleanupJson!)!.Count);
+            }
+            else
+            {
+                AssertError(result, status, code);
+                Assert.Null(Reload(db, task.TaskId).CleanupJson);
+            }
+        }
+
+        // A deletion that failed and then succeeded is reported again: the part keeps the latest list, the audit log both.
+        [Fact]
+        public async Task A_later_cleanup_report_replaces_the_earlier_one()
+        {
+            using var db = NewDb();
+            var task = SeedTask(db, 1, TesState.EXECUTORERROREnum);
+            db.SaveChanges();
+            var agent = AgentControllerFor(db, "tre-a-client");
+
+            await agent.ReportCleanup(new FederatedCleanupReport
+                { TaskId = task.TaskId.ToString(), Items = [CleanupItem("result", "failed", "the TRE storage did not answer")] });
+            await agent.ReportCleanup(new FederatedCleanupReport { TaskId = task.TaskId.ToString(), Items = [CleanupItem("result", "deleted")] });
+
+            var stored = JsonConvert.DeserializeObject<List<FederatedCleanupItem>>(Reload(db, task.TaskId).CleanupJson!)!;
+            Assert.Equal(("result", "deleted"), (Assert.Single(stored).Item, stored[0].Action));
+            var entries = db.AuditLogs.Where(a => a.LogType == FiveSafesTes.Core.Models.LogType.FederatedCleanupReported).ToList();
+            Assert.Equal(2, entries.Count);
+            Assert.All(entries, e => Assert.Contains(task.StudyVersion!.VersionId.ToString(), e.HistoricFormData));
+        }
 
         private static FederatedTask SeedTask(ApplicationDbContext db, int treId, TesState state, TesTask? task = null, string? treName = null, FederatedStudyVersion? version = null)
         {
@@ -154,7 +236,7 @@ namespace Submission.Api.Tests
             task.Tags!.Remove("fed.sites");
             task.Tags[sitesKey] = "tre-a|tre-b";
 
-            var versionId = EnqueuedVersionId(await ControllerFor(db, "dare-admin").Enqueue(task));
+            var versionId = EnqueuedVersionId(await ControllerFor(db, "orchestrator-admin").Enqueue(task));
 
             var version = db.FederatedStudyVersions.Include(v => v.Parts).Single();
             Assert.Equal(versionId, version.VersionId);
@@ -187,7 +269,7 @@ namespace Submission.Api.Tests
             // A submitter's value never counts: the orchestrator sets it, in every spelling.
             task.Tags["FED.HOSPITALS"] = "7";
 
-            await ControllerFor(db, "dare-admin").Enqueue(task);
+            await ControllerFor(db, "orchestrator-admin").Enqueue(task);
 
             foreach (var part in db.FederatedTasks)
             {
@@ -209,7 +291,7 @@ namespace Submission.Api.Tests
             var task = CodeTask(code: code);
             task.Tags!["fed.sites"] = "tre-a";
 
-            Assert.IsType<OkObjectResult>(await ControllerFor(db, "dare-admin").Enqueue(task));
+            Assert.IsType<OkObjectResult>(await ControllerFor(db, "orchestrator-admin").Enqueue(task));
             Assert.Single(db.FederatedTasks);
         }
 
@@ -221,7 +303,7 @@ namespace Submission.Api.Tests
         {
             using var db = NewDb();
 
-            var error = AssertError(await ControllerFor(db, "dare-admin").Enqueue(CodeTask(code: code)), 400, FederatedTaskErrorCodes.AggregateMissing);
+            var error = AssertError(await ControllerFor(db, "orchestrator-admin").Enqueue(CodeTask(code: code)), 400, FederatedTaskErrorCodes.AggregateMissing);
 
             Assert.Contains("aggregate(results)", error.ErrorMessage);
             Assert.Contains("more than one hospital", error.ErrorMessage);
@@ -237,20 +319,20 @@ namespace Submission.Api.Tests
             using var db = NewDb();
             var code = aggregate + "\n\ndef site_analysis(df):\n    return {'n': len(df)}\n";
 
-            Assert.IsType<OkObjectResult>(await ControllerFor(db, "dare-admin").Enqueue(CodeTask(code: code)));
+            Assert.IsType<OkObjectResult>(await ControllerFor(db, "orchestrator-admin").Enqueue(CodeTask(code: code)));
         }
 
         [Fact]
         public async Task Enqueue_sets_the_deadline_from_settings()
         {
             using var db = NewDb();
-            var settings = new FederatedTaskSettings { StudyTimeoutMinutes = 90 };
+            var settings = IntakeSettings.Default(); settings.StudyTimeoutMinutes = 90;
 
-            var versionId = EnqueuedVersionId(await ControllerFor(db, "dare-admin", settings: settings).Enqueue(TwoSiteTask()));
+            var versionId = EnqueuedVersionId(await ControllerFor(db, "orchestrator-admin", settings: settings).Enqueue(TwoSiteTask()));
 
             var version = db.FederatedStudyVersions.Single();
             Assert.Equal(version.SubmittedAt.AddMinutes(90), version.DeadlineAt);
-            var view = ViewOf(await ControllerFor(db, "dare-admin").GetStudyVersion(versionId.ToString()));
+            var view = ViewOf(await ControllerFor(db, "orchestrator-admin").GetStudyVersion(versionId.ToString()));
             Assert.Equal(("open", null), (view.State, view.Outcome));
             Assert.EndsWith("Z\"", JsonConvert.SerializeObject(view.DeadlineAt));
         }
@@ -262,7 +344,7 @@ namespace Submission.Api.Tests
             var task = AnalysisTask();
             task.Tags!["fed.sites"] = "tre-a|nope";
 
-            var result = await ControllerFor(db, "dare-admin").Enqueue(task);
+            var result = await ControllerFor(db, "orchestrator-admin").Enqueue(task);
 
             var error = AssertError(result, 400, FederatedTaskErrorCodes.UnknownHospital);
             Assert.Equal("a hospital in this study is not part of the federation", error.ErrorMessage);
@@ -274,9 +356,9 @@ namespace Submission.Api.Tests
         public async Task Enqueue_OpenVersion_Refused()
         {
             using var db = NewDb();
-            var first = EnqueuedVersionId(await ControllerFor(db, "dare-admin").Enqueue(TwoSiteTask()));
+            var first = EnqueuedVersionId(await ControllerFor(db, "orchestrator-admin").Enqueue(TwoSiteTask()));
 
-            var result = await ControllerFor(db, "dare-admin").Enqueue(AnalysisTask());
+            var result = await ControllerFor(db, "orchestrator-admin").Enqueue(AnalysisTask());
 
             var error = AssertError(result, 409, FederatedTaskErrorCodes.StudyVersionOpen);
             Assert.Equal(first, error.VersionId);
@@ -308,7 +390,7 @@ namespace Submission.Api.Tests
                 }
             }
 
-            var versionId = EnqueuedVersionId(await ControllerFor(db, "dare-admin").Enqueue(AnalysisTask()));
+            var versionId = EnqueuedVersionId(await ControllerFor(db, "orchestrator-admin").Enqueue(AnalysisTask()));
 
             Assert.Equal(expected, db.FederatedStudyVersions.Single(v => v.VersionId == versionId).Version);
         }
@@ -320,6 +402,7 @@ namespace Submission.Api.Tests
             var root = new Microsoft.EntityFrameworkCore.Storage.InMemoryDatabaseRoot();
             using var setup = OpenDb(name, root);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.Tres.Add(NewTre(2, "tre-b", "tre-b-admin", "tre-b-client"));
             setup.SaveChanges();
             // Another submission saves an open v1 first; the in-memory provider has no unique index, so the collision
@@ -333,7 +416,7 @@ namespace Submission.Api.Tests
             using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
                 .UseInMemoryDatabase(name, root).AddInterceptors(interceptor).Options);
 
-            var result = await ControllerFor(db, "dare-admin").Enqueue(AnalysisTask());
+            var result = await ControllerFor(db, "orchestrator-admin").Enqueue(AnalysisTask());
 
             AssertError(result, 409, FederatedTaskErrorCodes.StudyVersionOpen);
             using var check = OpenDb(name, root);
@@ -350,6 +433,7 @@ namespace Submission.Api.Tests
             var root = new Microsoft.EntityFrameworkCore.Storage.InMemoryDatabaseRoot();
             using var setup = OpenDb(name, root);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.Tres.Add(NewTre(2, "tre-b", "tre-b-admin", "tre-b-client"));
             setup.SaveChanges();
             var interceptor = new BeforeFirstSave(() => throw new DbUpdateException("insert or update violates foreign key constraint",
@@ -357,7 +441,7 @@ namespace Submission.Api.Tests
             using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
                 .UseInMemoryDatabase(name, root).AddInterceptors(interceptor).Options);
 
-            await Assert.ThrowsAsync<DbUpdateException>(() => ControllerFor(db, "dare-admin").Enqueue(AnalysisTask()));
+            await Assert.ThrowsAsync<DbUpdateException>(() => ControllerFor(db, "orchestrator-admin").Enqueue(AnalysisTask()));
         }
 
         private sealed class RecordingDispatch : IFederatedTaskDispatch
@@ -377,7 +461,7 @@ namespace Submission.Api.Tests
             using var db = NewDb();
             var dispatch = new RecordingDispatch();
 
-            await ControllerFor(db, "dare-admin", dispatch: dispatch).Enqueue(TwoSiteTask());
+            await ControllerFor(db, "orchestrator-admin", dispatch: dispatch).Enqueue(TwoSiteTask());
 
             Assert.Equal(db.FederatedTasks.Select(t => t.TaskId).ToList().Order(), dispatch.Sent.Order());
         }
@@ -386,7 +470,7 @@ namespace Submission.Api.Tests
         public async Task Fanout_HospitalsSeeOnlyTheirOwnPart()
         {
             using var db = NewDb();
-            await ControllerFor(db, "dare-admin").Enqueue(TwoSiteTask());
+            await ControllerFor(db, "orchestrator-admin").Enqueue(TwoSiteTask());
             var partA = db.FederatedTasks.Single(t => t.TreName == "tre-a");
             var partB = db.FederatedTasks.Single(t => t.TreName == "tre-b");
 
@@ -406,7 +490,7 @@ namespace Submission.Api.Tests
             [
                 new TesExecutor
                 {
-                    Image = FederatedTesProfile.DevRunnerImage,
+                    Image = FederatedTesProfile.ExampleRunnerImage,
                     Command = ["run-analysis", "/code/analysis.py", "/data/cohort_2024", "/outputs/result.json"]
                 }
             ],
@@ -456,7 +540,7 @@ namespace Submission.Api.Tests
             using var db = NewDb();
             requestId = requestId switch { null => new string('a', 129), "128" => new string('a', 128), _ => requestId };
 
-            var result = await ControllerFor(db, "dare-admin").Enqueue(WithRequestId(CodeTask(), requestId));
+            var result = await ControllerFor(db, "orchestrator-admin").Enqueue(WithRequestId(CodeTask(), requestId));
 
             if (accepted)
             {
@@ -480,7 +564,7 @@ namespace Submission.Api.Tests
             var task = CodeTask();
             task.Tags!["FED.SIGNATURE"] = "forged";
 
-            Assert.IsType<OkObjectResult>(await ControllerFor(db, "dare-admin", signer: signer).Enqueue(task));
+            Assert.IsType<OkObjectResult>(await ControllerFor(db, "orchestrator-admin", signer: signer).Enqueue(task));
 
             Assert.Equal(2, db.FederatedTasks.Count());
             foreach (var part in db.FederatedTasks.ToList())
@@ -500,7 +584,7 @@ namespace Submission.Api.Tests
         {
             using var db = NewDb();
 
-            var result = await ControllerFor(db, "dare-admin", signer: new FakeTaskSigner { Fail = true }).Enqueue(CodeTask());
+            var result = await ControllerFor(db, "orchestrator-admin", signer: new FakeTaskSigner { Fail = true }).Enqueue(CodeTask());
 
             AssertError(result, 503, FederatedTaskErrorCodes.SigningUnavailable);
             Assert.Empty(db.FederatedStudyVersions);
@@ -517,7 +601,7 @@ namespace Submission.Api.Tests
             var task = CodeTask();
             task.Tags!.Remove(missingTag);
 
-            var result = await ControllerFor(db, "dare-admin", permits: permits).Enqueue(task);
+            var result = await ControllerFor(db, "orchestrator-admin", permits: permits).Enqueue(task);
 
             Assert.Contains(missingTag, AssertError(result, 400, FederatedTaskErrorCodes.InvalidTask).ErrorMessage);
             Assert.Empty(db.FederatedStudyVersions);
@@ -536,7 +620,7 @@ namespace Submission.Api.Tests
             using var db = NewDb();
             var dispatch = new RecordingDispatch();
 
-            var result = await ControllerFor(db, "dare-admin", dispatch: dispatch, permits: new FakeDaamsPermits(status)).Enqueue(CodeTask());
+            var result = await ControllerFor(db, "orchestrator-admin", dispatch: dispatch, permits: new FakeDaamsPermits(status)).Enqueue(CodeTask());
 
             Assert.DoesNotContain("PERMIT-1", AssertError(result, httpStatus, code).ErrorMessage);
             Assert.Empty(db.FederatedStudyVersions);
@@ -550,12 +634,12 @@ namespace Submission.Api.Tests
             using var db = NewDb();
             var permits = new FakeDaamsPermits();
 
-            var versionId = EnqueuedVersionId(await ControllerFor(db, "dare-admin", permits: permits).Enqueue(CodeTask()));
+            var versionId = EnqueuedVersionId(await ControllerFor(db, "orchestrator-admin", permits: permits).Enqueue(CodeTask()));
 
             Assert.Equal(["PERMIT-1"], permits.Lookups);
             var version = db.FederatedStudyVersions.Single();
             Assert.Equal(("PERMIT-1", "ana.silva"), (version.PermitId, version.RequestedBy));
-            var json = JsonConvert.SerializeObject(ViewOf(await ControllerFor(db, "dare-admin").GetStudyVersion(versionId.ToString())));
+            var json = JsonConvert.SerializeObject(ViewOf(await ControllerFor(db, "orchestrator-admin").GetStudyVersion(versionId.ToString())));
             Assert.Contains("\"permit_id\":\"PERMIT-1\"", json);
             Assert.Contains("\"requested_by\":\"ana.silva\"", json);
             var audit = db.AuditLogs.Single(a => a.LogType == FiveSafesTes.Core.Models.LogType.FederatedStudySubmitted).HistoricFormData;
@@ -573,9 +657,9 @@ namespace Submission.Api.Tests
             using var db = NewDb();
             var permits = new FakeDaamsPermits();
 
-            var first = EnqueuedVersionId(await ControllerFor(db, "dare-admin", permits: permits).Enqueue(WithRequestId(CodeTask(), "r1")));
+            var first = EnqueuedVersionId(await ControllerFor(db, "orchestrator-admin", permits: permits).Enqueue(WithRequestId(CodeTask(), "r1")));
             permits.Status = DaamsPermitStatus.Revoked;
-            var again = EnqueuedVersionId(await ControllerFor(db, "dare-admin", permits: permits).Enqueue(WithRequestId(CodeTask(), "r1")));
+            var again = EnqueuedVersionId(await ControllerFor(db, "orchestrator-admin", permits: permits).Enqueue(WithRequestId(CodeTask(), "r1")));
 
             Assert.Equal(first, again);
             Assert.Single(permits.Lookups);
@@ -588,8 +672,8 @@ namespace Submission.Api.Tests
         {
             using var db = NewDb();
 
-            var first = EnqueuedVersionId(await ControllerFor(db, "dare-admin").Enqueue(WithRequestId(CodeTask(), "r1")));
-            var again = EnqueuedVersionId(await ControllerFor(db, "dare-admin").Enqueue(WithRequestId(CodeTask(), "r1")));
+            var first = EnqueuedVersionId(await ControllerFor(db, "orchestrator-admin").Enqueue(WithRequestId(CodeTask(), "r1")));
+            var again = EnqueuedVersionId(await ControllerFor(db, "orchestrator-admin").Enqueue(WithRequestId(CodeTask(), "r1")));
 
             Assert.Equal(first, again);
             Assert.Single(db.FederatedStudyVersions);
@@ -602,7 +686,7 @@ namespace Submission.Api.Tests
         public async Task Stored_task_leaves_unset_tes_1_1_fields_out()
         {
             using var db = NewDb();
-            Assert.IsType<OkObjectResult>(await ControllerFor(db, "dare-admin").Enqueue(CodeTask()));
+            Assert.IsType<OkObjectResult>(await ControllerFor(db, "orchestrator-admin").Enqueue(CodeTask()));
 
             var stored = db.FederatedStudyVersions.Single().TesTaskJson;
             foreach (var field in new[] { "ignore_error", "streamable", "path_prefix" })
@@ -623,7 +707,7 @@ namespace Submission.Api.Tests
             using var db = NewDb();
             db.Tres.Add(NewTre(3, "tre-c", "tre-c-admin", "tre-c-client"));
             db.SaveChanges();
-            Assert.IsType<OkObjectResult>(await ControllerFor(db, "dare-admin").Enqueue(WithRequestId(CodeTask(), "r1")));
+            Assert.IsType<OkObjectResult>(await ControllerFor(db, "orchestrator-admin").Enqueue(WithRequestId(CodeTask(), "r1")));
 
             var other = what == "code"
                 ? CodeTask(code: Code + "\n# changed\n")
@@ -634,7 +718,7 @@ namespace Submission.Api.Tests
             if (what == "dataset") other = DatasetTask("cohort_2025");
             if (what == "resources") other = CodeTask(ramGb: 4);
 
-            AssertError(await ControllerFor(db, "dare-admin").Enqueue(WithRequestId(other, "r1")), 409, FederatedTaskErrorCodes.RequestIdConflict);
+            AssertError(await ControllerFor(db, "orchestrator-admin").Enqueue(WithRequestId(other, "r1")), 409, FederatedTaskErrorCodes.RequestIdConflict);
             Assert.Single(db.FederatedStudyVersions);
         }
 
@@ -642,7 +726,7 @@ namespace Submission.Api.Tests
         public async Task Enqueue_valid_code_task_is_stored_queued()
         {
             using var db = NewDb();
-            var result = await ControllerFor(db, "dare-admin").Enqueue(CodeTask());
+            var result = await ControllerFor(db, "orchestrator-admin").Enqueue(CodeTask());
 
             Assert.IsType<OkObjectResult>(result);
             var row = db.FederatedTasks.Single(t => t.TreName == "tre-a");
@@ -661,7 +745,7 @@ namespace Submission.Api.Tests
         public async Task Agent_of_the_addressed_tre_receives_the_code_unchanged()
         {
             using var db = NewDb();
-            Assert.IsType<OkObjectResult>(await ControllerFor(db, "dare-admin").Enqueue(CodeTask(code: AwkwardCode)));
+            Assert.IsType<OkObjectResult>(await ControllerFor(db, "orchestrator-admin").Enqueue(CodeTask(code: AwkwardCode)));
 
             var result = await AgentControllerFor(db, "tre-a-client").GetPendingTasksForTre();
 
@@ -677,7 +761,7 @@ namespace Submission.Api.Tests
         public async Task Stored_task_cannot_be_changed_after_intake()
         {
             using var db = NewDb();
-            Assert.IsType<OkObjectResult>(await ControllerFor(db, "dare-admin").Enqueue(CodeTask()));
+            Assert.IsType<OkObjectResult>(await ControllerFor(db, "orchestrator-admin").Enqueue(CodeTask()));
             var row = db.FederatedTasks.Single(t => t.TreName == "tre-a");
 
             // Init-only stops plain assignments; this is the route EF would still allow.
@@ -693,7 +777,7 @@ namespace Submission.Api.Tests
             using var db = NewDb();
             var settings = new FederatedTaskSettings { ApprovedRunnerImages = ["federated.local/spms-datalake/federated-runner:0.0.0"] };
 
-            var result = await ControllerFor(db, "dare-admin", settings: settings).Enqueue(CodeTask());
+            var result = await ControllerFor(db, "orchestrator-admin", settings: settings).Enqueue(CodeTask());
 
             AssertError(result, StatusCodes.Status400BadRequest, "image_not_approved");
             Assert.Empty(db.FederatedTasks);
@@ -704,7 +788,7 @@ namespace Submission.Api.Tests
         {
             using var db = NewDb();
 
-            var result = await ControllerFor(db, "dare-admin").Enqueue(CodeTask(ramGb: 32));
+            var result = await ControllerFor(db, "orchestrator-admin").Enqueue(CodeTask(ramGb: 32));
 
             var error = AssertError(result, StatusCodes.Status400BadRequest, "invalid_task");
             Assert.Contains("resources.ram_gb", error.ErrorMessage);
@@ -719,7 +803,7 @@ namespace Submission.Api.Tests
         {
             using var db = NewDb();
 
-            var result = await ControllerFor(db, "dare-admin").Enqueue(CodeTask(ram, cpu, disk));
+            var result = await ControllerFor(db, "orchestrator-admin").Enqueue(CodeTask(ram, cpu, disk));
 
             AssertError(result, StatusCodes.Status400BadRequest, "invalid_task");
             Assert.Empty(db.FederatedTasks);
@@ -732,7 +816,7 @@ namespace Submission.Api.Tests
 
             foreach (var settings in new[] { new FederatedTaskSettings(), FederatedTaskSettings.FromConfiguration(empty) })
             {
-                Assert.Equal([FederatedTesProfile.DevRunnerImage], settings.ApprovedRunnerImages);
+                Assert.Empty(settings.ApprovedRunnerImages);
                 Assert.Equal(4, settings.MaxCpuCores);
                 Assert.Equal(16, settings.MaxRamGb);
                 Assert.Equal(20, settings.MaxDiskGb);
@@ -757,27 +841,11 @@ namespace Submission.Api.Tests
         }
 
         [Fact]
-        public void An_override_with_an_empty_list_refuses_every_runner_image()
-        {
-            var settings = SettingsWithOverride("{\"FederatedTaskSettings\":{\"ApprovedRunnerImages\":[]}}");
-
-            Assert.Empty(settings.ApprovedRunnerImages);
-        }
-
-        [Fact]
-        public void An_override_list_replaces_the_shipped_one_whatever_its_length()
-        {
-            var settings = SettingsWithOverride("{\"FederatedTaskSettings\":{\"ApprovedRunnerImages\":[\"federated.local/spms-datalake/federated-runner:2.0.1\"]}}");
-
-            Assert.Equal(["federated.local/spms-datalake/federated-runner:2.0.1"], settings.ApprovedRunnerImages);
-        }
-
-        [Fact]
-        public void Without_an_override_the_default_runner_image_is_approved()
+        public void Without_an_override_no_runner_image_is_approved()
         {
             var settings = SettingsWithOverride("{}");
 
-            Assert.Equal([FederatedTesProfile.DevRunnerImage], settings.ApprovedRunnerImages);
+            Assert.Empty(settings.ApprovedRunnerImages);
         }
 
         [Fact]
@@ -793,32 +861,33 @@ namespace Submission.Api.Tests
         [InlineData(4L, 16.0, 20.0, "FederatedTaskSettings:StudyTimeoutMinutes must be more than 0", 0)]
         [InlineData(4L, 16.0, 20.0, "FederatedTaskSettings:StudySweepSeconds must be more than 0", 10080, 0)]
         [InlineData(4L, 16.0, 20.0, "FederatedTaskSettings:AggregationTimeoutMinutes must be more than 0", 10080, 300, 0)]
-        public void Non_positive_maximums_are_problems(long cpu, double ram, double disk, string problem, int timeoutMinutes = 10080,
-            int sweepSeconds = 300, int aggregationMinutes = 1440)
+        [InlineData(4L, 16.0, 20.0, "FederatedTaskSettings:AuditRetentionDays must be at least 365", 10080, 300, 1440, 364)]
+        public void Wrong_settings_are_problems(long cpu, double ram, double disk, string problem, int timeoutMinutes = 10080,
+            int sweepSeconds = 300, int aggregationMinutes = 1440, int retentionDays = 365)
         {
             var settings = new FederatedTaskSettings
             {
                 MaxCpuCores = cpu, MaxRamGb = ram, MaxDiskGb = disk, StudyTimeoutMinutes = timeoutMinutes, StudySweepSeconds = sweepSeconds,
-                AggregationTimeoutMinutes = aggregationMinutes
+                AggregationTimeoutMinutes = aggregationMinutes, AuditRetentionDays = retentionDays
             };
 
             Assert.Equal([problem], settings.Problems());
         }
 
         [Fact]
-        public void Configured_runner_images_replace_the_default()
+        public void Configured_runner_images_are_approved()
         {
             var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    ["FederatedTaskSettings:ApprovedRunnerImages:0"] = "federated.local/spms-datalake/federated-runner:2.0.1",
+                    ["FederatedTaskSettings:ApprovedRunnerImages:0"] = "registry.example/spms-datalake/federated-runner:1.0.0",
                     ["FederatedTaskSettings:MaxRamGb"] = "32"
                 })
                 .Build();
 
             var settings = FederatedTaskSettings.FromConfiguration(config);
 
-            Assert.Equal(["federated.local/spms-datalake/federated-runner:2.0.1"], settings.ApprovedRunnerImages);
+            Assert.Equal(["registry.example/spms-datalake/federated-runner:1.0.0"], settings.ApprovedRunnerImages);
             Assert.Equal(32, settings.MaxRamGb);
             Assert.Equal(4, settings.MaxCpuCores);
         }
@@ -827,7 +896,7 @@ namespace Submission.Api.Tests
         public async Task Enqueue_records_queued_phase()
         {
             using var db = NewDb();
-            await ControllerFor(db, "dare-admin").Enqueue(AnalysisTask());
+            await ControllerFor(db, "orchestrator-admin").Enqueue(AnalysisTask());
 
             var row = db.FederatedTasks.Include(x => x.PhaseChanges).Single(t => t.TreName == "tre-a");
             Assert.Equal(FederatedTaskPhase.Queued, row.Phase);
@@ -840,7 +909,7 @@ namespace Submission.Api.Tests
         public async Task GetTask_queued_task_shows_phase_and_queued_at()
         {
             using var db = NewDb();
-            await ControllerFor(db, "dare-admin").Enqueue(AnalysisTask());
+            await ControllerFor(db, "orchestrator-admin").Enqueue(AnalysisTask());
             var id = db.FederatedTasks.Single(t => t.TreName == "tre-a").TaskId;
 
             var task = await GetTask(db, id);
@@ -892,7 +961,7 @@ namespace Submission.Api.Tests
             var task = AnalysisTask();
             task.State = TesState.COMPLETEEnum;
 
-            await ControllerFor(db, "dare-admin").Enqueue(task);
+            await ControllerFor(db, "orchestrator-admin").Enqueue(task);
 
             Assert.Contains("\"state\":\"UNKNOWN\"", db.FederatedTasks.Single(t => t.TreName == "tre-a").TesTaskJson);
         }
@@ -927,7 +996,7 @@ namespace Submission.Api.Tests
         public async Task Enqueue_RejectsOutsideProfile(TesTask task, string code)
         {
             using var db = NewDb();
-            var result = await ControllerFor(db, "dare-admin").Enqueue(task);
+            var result = await ControllerFor(db, "orchestrator-admin").Enqueue(task);
 
             AssertError(result, 400, code);
             Assert.Equal(0, db.FederatedTasks.Count());
@@ -940,7 +1009,7 @@ namespace Submission.Api.Tests
             var task = AnalysisTask();
             task.Tags = new Dictionary<string, string> { ["tres"] = "tre-a", ["study_id"] = "study-1" };
 
-            var result = await ControllerFor(db, "dare-admin").Enqueue(task);
+            var result = await ControllerFor(db, "orchestrator-admin").Enqueue(task);
 
             var error = AssertError(result, 400, FederatedTaskErrorCodes.InvalidTask);
             Assert.Contains("fed.sites", error.ErrorMessage);
@@ -954,7 +1023,7 @@ namespace Submission.Api.Tests
             var task = AnalysisTask();
             task.Tags!["daams.request"] = "r-42";
 
-            await ControllerFor(db, "dare-admin").Enqueue(task);
+            await ControllerFor(db, "orchestrator-admin").Enqueue(task);
 
             var stored = JsonConvert.DeserializeObject<TesTask>(db.FederatedTasks.Single(t => t.TreName == "tre-a").TesTaskJson)!;
             Assert.Equal("r-42", stored.Tags!["daams.request"]);
@@ -966,7 +1035,7 @@ namespace Submission.Api.Tests
             using var db = NewDb();
             var task = AnalysisTask();
             task.Tags!["fed.sites"] = "TRE-A|tre-b";
-            var result = await ControllerFor(db, "dare-admin").Enqueue(task);
+            var result = await ControllerFor(db, "orchestrator-admin").Enqueue(task);
 
             Assert.IsType<OkObjectResult>(result);
             Assert.Equal(1, db.FederatedTasks.Single(t => t.TreName == "tre-a").TreId);
@@ -982,7 +1051,7 @@ namespace Submission.Api.Tests
             task.CreationTime = DateTimeOffset.UtcNow.AddDays(-1);
             task.Logs = [new TesTaskLog { Metadata = new Dictionary<string, string> { ["value"] = "999" } }];
 
-            await ControllerFor(db, "dare-admin").Enqueue(task);
+            await ControllerFor(db, "orchestrator-admin").Enqueue(task);
 
             var pending = Assert.IsType<OkObjectResult>(
                 await AgentControllerFor(db, "tre-a-client").GetPendingTasksForTre());
@@ -1122,39 +1191,37 @@ namespace Submission.Api.Tests
                 DatasetSha256 = fields.GetValueOrDefault(FederatedReportFields.DatasetSha256),
                 RejectedAt = fields.GetValueOrDefault(FederatedReportFields.RejectedAt),
                 ScanRulesVersion = fields.GetValueOrDefault(FederatedReportFields.ScanRulesVersion),
-                ScanRulesSha256 = fields.GetValueOrDefault(FederatedReportFields.ScanRulesSha256)
+                ScanRulesSha256 = fields.GetValueOrDefault(FederatedReportFields.ScanRulesSha256),
+                ResultSha256 = fields.GetValueOrDefault(FederatedReportFields.ResultSha256),
+                Signature = fields.GetValueOrDefault(FederatedReportFields.Signature) is { Length: > 0 } jws ? jws : null
             };
+            // A release is signed as tre-a's Agent signs it, unless the test sets the signature (empty: none).
+            if (form.State == "COMPLETE" && form.Signature == null && !fields.ContainsKey(FederatedReportFields.Signature)
+                && files.Length == 1 && Guid.TryParse(form.TaskId, out _))
+            {
+                form.Signature = ReleaseStatement.Sign(ReleaseStatement.Claims(form.TaskId!, "tre-a", FederatedResultDocumentJson.Sha256Hex(files[0].Content),
+                    form.ResultSha256 ?? "", form.DatasetSha256, 1_765_000_000), TreAKey, "tre-a:1");
+            }
             return controller.ReportResult(form);
         }
 
-        private static Task<IActionResult> ReportComplete(FederatedTaskController controller, FederatedTask task, byte[]? content = null, string fileName = "result.json") =>
-            ReportAs(controller, Fields(task.TaskId, "COMPLETE"), (FederatedReportFields.ResultFile, fileName, content ?? ValidResult(task)));
+        /// <summary>
+        /// A release as the Agent sends it: the file (the ciphertext; Submission doesn't read it, so any bytes stand in) and the
+        /// approved plaintext's hash, by default the file's own hash.
+        /// </summary>
+        private static Task<IActionResult> ReportComplete(FederatedTaskController controller, FederatedTask task, byte[]? content = null, string fileName = "result.json",
+            string? approvedSha = null)
+        {
+            var bytes = content ?? ValidResult(task);
+            var fields = Fields(task.TaskId, "COMPLETE");
+            fields[FederatedReportFields.ResultSha256] = approvedSha ?? FederatedResultDocumentJson.Sha256Hex(bytes);
+            return ReportAs(controller, fields, (FederatedReportFields.ResultFile, fileName, bytes));
+        }
 
         private static async Task<TesTask> GetTask(ApplicationDbContext db, Guid id)
         {
-            var result = await ControllerFor(db, "dare-admin").GetTask(id.ToString());
+            var result = await ControllerFor(db, "orchestrator-admin").GetTask(id.ToString());
             return Assert.IsType<TesTask>(Assert.IsType<OkObjectResult>(result).Value);
-        }
-
-        [Fact]
-        public async Task Report_complete_of_code_task_releases_analysis_result_with_dataset_hash()
-        {
-            using var db = NewDb();
-            var seeded = SeededTask(db);
-            seeded.Operation = "run-analysis";
-            db.SaveChanges();
-            const string datasetSha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-            var json = "{\"schemaVersion\":1,\"taskId\":\"" + seeded.TaskId.ToString("D") + "\",\"tre\":\"tre-a\"," +
-                "\"studyId\":\"study-1\",\"operation\":\"run-analysis\",\"dataset\":\"cohort_2024\"," +
-                "\"datasetSha256\":\"" + datasetSha + "\",\"completedAt\":\"2026-11-04T10:00:00+00:00\"," +
-                "\"result\":{\"kind\":\"analysis\",\"n\":3,\"value\":{\"mean_age\":40.0,\"n\":3}}}";
-
-            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client"), seeded, System.Text.Encoding.UTF8.GetBytes(json));
-
-            Assert.IsType<OkObjectResult>(result);
-            var row = db.FederatedTasks.AsNoTracking().Single();
-            Assert.Equal(FederatedTaskPhase.Released, row.Phase);
-            Assert.Equal(datasetSha, row.DatasetSha256);
         }
 
         [Fact]
@@ -1163,13 +1230,19 @@ namespace Submission.Api.Tests
             using var db = NewDb();
             var store = new FakeResultStore();
             var seeded = SeededTask(db);
-            var bytes = ValidResult(seeded);
-            var sha = FederatedResultDocumentJson.Sha256Hex(bytes);
+            // The ciphertext is stored as sent; Submission can't read it and doesn't try (not even that it's JSON).
+            var bytes = System.Text.Encoding.UTF8.GetBytes("crypt4gh\u0001 not readable here");
+            var sha = new string('e', 64);
 
-            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, bytes);
+            var fields = Fields(seeded.TaskId, "COMPLETE");
+            fields[FederatedReportFields.ResultSha256] = sha;
+            fields[FederatedReportFields.DatasetSha256] = new string('b', 64);
+
+            var result = await ReportAs(AgentControllerFor(db, "tre-a-client", store), fields, (FederatedReportFields.ResultFile, "result.json", bytes));
 
             var response = Assert.IsType<FederatedReportResponse>(Assert.IsType<OkObjectResult>(result).Value);
-            var key = $"1/{seeded.TaskId}/{sha}.json";
+            // Named by the stored bytes' own hash: a resend (other ciphertext, same plaintext) can never overwrite it.
+            var key = $"1/{seeded.TaskId}/{FederatedResultDocumentJson.Sha256Hex(bytes)}.c4gh";
             Assert.True(response.Result);
             Assert.Equal("federated-results", response.ResultBucket);
             Assert.Equal(key, response.ResultKey);
@@ -1182,9 +1255,10 @@ namespace Submission.Api.Tests
             Assert.Equal("federated-results", row.ResultBucket);
             Assert.Equal(key, row.ResultKey);
             Assert.Equal(sha, row.ResultSha256);
+            Assert.Equal(FederatedResultDocumentJson.Sha256Hex(bytes), row.ResultCiphertextSha256);
+            // The dataset hash comes with the release, as with an error report; the n only from the aggregator.
+            Assert.Null(row.ResultN);
             Assert.Equal(new string('b', 64), row.DatasetSha256);
-            // The hospital's n, kept for the SPMS reviewer (the study's metadata shows it once released).
-            Assert.Equal(2, row.ResultN);
             Assert.NotNull(row.CompletedAt);
         }
 
@@ -1202,7 +1276,6 @@ namespace Submission.Api.Tests
             var metadata = task.Logs![0].Metadata;
             Assert.Equal("federated-results", metadata["result_bucket"]);
             Assert.Equal(FederatedResultDocumentJson.Sha256Hex(bytes), metadata["result_sha256"]);
-            Assert.Equal(new string('b', 64), metadata["dataset_sha256"]);
         }
 
         [Fact]
@@ -1244,39 +1317,119 @@ namespace Submission.Api.Tests
             var store = new FakeResultStore();
             var seeded = SeededTask(db);
 
-            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, new byte[FederatedResultLimits.MaxResultBytes + 1]);
+            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, new byte[FederatedResultLimits.MaxEncryptedResultBytes + 1]);
 
             AssertError(result, 400, FederatedTaskErrorCodes.ResultTooLarge);
             Assert.Empty(store.Objects);
             Assert.Equal(TesState.QUEUEDEnum, db.FederatedTasks.AsNoTracking().Single().State);
         }
 
-        [Fact]
-        public async Task Report_complete_invalid_document_returns_invalid_result()
+        // A release must say which result its reviewer approved: the hash travels with the ciphertext.
+        [Theory]
+        [InlineData(null)]
+        [InlineData("abc")]
+        [InlineData("EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE")]
+        public async Task A_release_without_the_approved_hash_is_invalid_result(string? approvedSha)
         {
             using var db = NewDb();
             var store = new FakeResultStore();
             var seeded = SeededTask(db);
+            var fields = Fields(seeded.TaskId, "COMPLETE");
+            if (approvedSha != null) fields[FederatedReportFields.ResultSha256] = approvedSha;
 
-            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, "{}"u8.ToArray());
+            var result = await ReportAs(AgentControllerFor(db, "tre-a-client", store), fields, (FederatedReportFields.ResultFile, "result.json", ValidResult(seeded)));
 
             AssertError(result, 400, FederatedTaskErrorCodes.InvalidResult);
             Assert.Empty(store.Objects);
-            Assert.Equal(TesState.QUEUEDEnum, db.FederatedTasks.AsNoTracking().Single().State);
         }
 
+        // Encrypting twice gives other bytes: a release resent after a lost answer is known by the approved hash, so the
+        // Agent gets the same hash back and marks its copy released.
         [Fact]
-        public async Task Report_complete_identity_mismatch_returns_invalid_result()
+        public async Task A_resent_release_is_answered_with_the_same_hash()
         {
             using var db = NewDb();
             var store = new FakeResultStore();
             var seeded = SeededTask(db);
-            var bytes = ValidResult(seeded, d => d.TaskId = Guid.NewGuid().ToString());
+            var sha = new string('e', 64);
+            await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, "crypt4gh-first"u8.ToArray(), approvedSha: sha);
 
-            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, bytes);
+            var again = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, "crypt4gh-second"u8.ToArray(), approvedSha: sha);
 
-            AssertError(result, 400, FederatedTaskErrorCodes.InvalidResult);
+            var error = Assert.IsType<FederatedApiError>(Assert.IsType<ObjectResult>(again).Value);
+            Assert.Equal((FederatedTaskErrorCodes.TaskAlreadyReported, sha), (error.ErrorCode, error.ResultSha256));
+            Assert.Single(store.Objects);
+            // The resend carries a new signature (another ciphertext); the first one stays with the stored result.
+            var row = db.FederatedTasks.AsNoTracking().Single();
+            Assert.True(ReleaseStatement.Verify(row.ResultSignature, new Dictionary<string, System.Security.Cryptography.ECDsa> { ["tre-a:1"] = TreAKey },
+                new System.Text.Json.Nodes.JsonObject { ["ciphertext_sha256"] = FederatedResultDocumentJson.Sha256Hex("crypt4gh-first"u8.ToArray()) }, out _) == null);
+        }
+
+        private static string SignedJws(string header, string payload)
+        {
+            var input = Jws(header, payload);
+            return input + "." + FederatedKeys.Base64Url(TreAKey.SignData(System.Text.Encoding.ASCII.GetBytes(input),
+                System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
+        }
+
+        private static string Jws(string header, string payload) =>
+            $"{FederatedKeys.Base64Url(System.Text.Encoding.UTF8.GetBytes(header))}.{FederatedKeys.Base64Url(System.Text.Encoding.UTF8.GetBytes(payload))}";
+
+        // A release is stored only with a valid signature by a current key of the hospital that sends it, over the hashes it sends.
+        [Theory]
+        [InlineData("valid")]
+        [InlineData("missing")]
+        [InlineData("unknown_kid")]
+        [InlineData("other_hospital")]
+        [InlineData("removed_key")]
+        [InlineData("other_ciphertext")]
+        [InlineData("other_result")]
+        [InlineData("alg_hs256")]
+        [InlineData("unreadable")]
+        [InlineData("duplicate_claims")]
+        [InlineData("too_long")]
+        public async Task A_release_signature_is_checked(string variant)
+        {
+            using var db = NewDb();
+            var store = new FakeResultStore();
+            var seeded = SeededTask(db);
+            var bytes = "crypt4gh-bytes"u8.ToArray();
+            var sha = new string('e', 64);
+            var claims = ReleaseStatement.Claims(seeded.TaskId.ToString(), "tre-a", FederatedResultDocumentJson.Sha256Hex(bytes), sha, null, 1_765_000_000);
+            var (key, kid) = (TreAKey, "tre-a:1");
+            switch (variant)
+            {
+                case "unknown_kid": kid = "tre-a:9"; break;
+                case "other_hospital": (key, kid) = (TreBKey, "tre-b:1"); break; // verifies, but it isn't tre-a's key
+                case "removed_key": db.FederatedKeys.Single(k => k.Kid == "tre-a:1").RemovedAt = DateTime.UtcNow.AddMinutes(-1); db.SaveChanges(); break;
+                case "other_ciphertext": claims["ciphertext_sha256"] = new string('0', 64); break;
+                case "other_result": claims["result_sha256"] = new string('0', 64); break;
+            }
+            var fields = Fields(seeded.TaskId, "COMPLETE");
+            fields[FederatedReportFields.ResultSha256] = sha;
+            fields[FederatedReportFields.Signature] = variant switch
+            {
+                "missing" => "",
+                // A JWS that names another algorithm, can't be read, repeats a claim, or is far longer than any real one.
+                "alg_hs256" => Jws("{\"alg\":\"HS256\",\"kid\":\"tre-a:1\"}", claims.ToJsonString()) + ".c2ln",
+                "unreadable" => "a.b.c",
+                "duplicate_claims" => SignedJws("{\"alg\":\"ES256\",\"kid\":\"tre-a:1\"}", "{\"tre\":\"tre-a\",\"tre\":\"tre-a\"}"),
+                "too_long" => ReleaseStatement.Sign(claims, key, kid) + new string('A', FederatedResultLimits.MaxSignatureLength),
+                _ => ReleaseStatement.Sign(claims, key, kid)
+            };
+
+            var result = await ReportAs(AgentControllerFor(db, "tre-a-client", store), fields, (FederatedReportFields.ResultFile, "result.json", bytes));
+
+            var row = db.FederatedTasks.AsNoTracking().Single();
+            if (variant == "valid")
+            {
+                Assert.Equal("tre-a:1", Assert.IsType<FederatedReportResponse>(Assert.IsType<OkObjectResult>(result).Value).SignatureKid);
+                Assert.Equal((fields[FederatedReportFields.Signature], "tre-a:1"), (row.ResultSignature, row.ResultSignatureKid));
+                return;
+            }
+            AssertError(result, 400, FederatedTaskErrorCodes.InvalidSignature);
             Assert.Empty(store.Objects);
+            Assert.Equal((TesState.QUEUEDEnum, null), (row.State, row.ResultSignature));
         }
 
         [Fact]
@@ -1319,19 +1472,6 @@ namespace Submission.Api.Tests
         }
 
         [Fact]
-        public async Task Report_complete_with_dataset_sha_field_is_invalid_task()
-        {
-            using var db = NewDb();
-            var seeded = SeededTask(db);
-
-            var result = await ReportAs(AgentControllerFor(db, "tre-a-client"),
-                Fields(seeded.TaskId, "COMPLETE", datasetSha256: new string('c', 64)),
-                (FederatedReportFields.ResultFile, "result.json", ValidResult(seeded)));
-
-            AssertError(result, 400, FederatedTaskErrorCodes.InvalidTask);
-        }
-
-        [Fact]
         public async Task Report_complete_ignores_client_file_name()
         {
             using var db = NewDb();
@@ -1342,7 +1482,7 @@ namespace Submission.Api.Tests
             var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded, bytes, "../../evil.json");
 
             Assert.IsType<OkObjectResult>(result);
-            Assert.Equal($"1/{seeded.TaskId}/{FederatedResultDocumentJson.Sha256Hex(bytes)}.json", Assert.Single(store.Objects).Key);
+            Assert.Equal($"1/{seeded.TaskId}/{FederatedResultDocumentJson.Sha256Hex(bytes)}.c4gh", Assert.Single(store.Objects).Key);
         }
 
         [Fact]
@@ -1498,6 +1638,7 @@ namespace Submission.Api.Tests
             var name = Guid.NewGuid().ToString();
             using var setup = OpenDb(name);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.SaveChanges();
             var seeded = SeedTask(setup, 1, TesState.QUEUEDEnum);
 
@@ -1526,6 +1667,7 @@ namespace Submission.Api.Tests
             var name = Guid.NewGuid().ToString();
             using var setup = OpenDb(name);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.SaveChanges();
             var seeded = SeedTask(setup, 1, TesState.QUEUEDEnum);
             using var dbA = OpenDb(name);
@@ -1625,7 +1767,7 @@ namespace Submission.Api.Tests
         public async Task GetTask_Unknown_Returns404()
         {
             using var db = NewDb();
-            var result = await ControllerFor(db, "dare-admin").GetTask(Guid.NewGuid().ToString());
+            var result = await ControllerFor(db, "orchestrator-admin").GetTask(Guid.NewGuid().ToString());
             AssertError(result, 404, FederatedTaskErrorCodes.TaskNotFound);
         }
 
@@ -1643,13 +1785,14 @@ namespace Submission.Api.Tests
         {
             using var db = NewDb();
             var (task, store, bytes) = await CompletedTask(db);
-            var controller = ControllerFor(db, "dare-admin", store);
+            var controller = ControllerFor(db, "orchestrator-admin", store);
 
             var result = await controller.GetTaskResult(task.TaskId.ToString());
 
             var file = Assert.IsType<FileContentResult>(result);
-            Assert.Equal("application/json", file.ContentType);
-            Assert.Equal($"{task.TaskId}.json", file.FileDownloadName);
+            // Only ever the ciphertext: no route serves a hospital's result in clear.
+            Assert.Equal("application/octet-stream", file.ContentType);
+            Assert.Equal($"{task.TaskId}.c4gh", file.FileDownloadName);
             Assert.Equal(bytes, file.FileContents);
             Assert.Equal("nosniff", controller.Response.Headers["X-Content-Type-Options"].ToString());
         }
@@ -1663,7 +1806,7 @@ namespace Submission.Api.Tests
             row.ResultBucket = "old-results";
             db.SaveChanges();
 
-            await ControllerFor(db, "dare-admin", store).GetTaskResult(task.TaskId.ToString());
+            await ControllerFor(db, "orchestrator-admin", store).GetTaskResult(task.TaskId.ToString());
 
             Assert.Equal("old-results", store.LastGetBucket);
         }
@@ -1672,8 +1815,8 @@ namespace Submission.Api.Tests
         public async Task GetTaskResult_unknown_task_404_task_not_found()
         {
             using var db = NewDb();
-            AssertError(await ControllerFor(db, "dare-admin").GetTaskResult(Guid.NewGuid().ToString()), 404, FederatedTaskErrorCodes.TaskNotFound);
-            AssertError(await ControllerFor(db, "dare-admin").GetTaskResult("not-a-guid"), 404, FederatedTaskErrorCodes.TaskNotFound);
+            AssertError(await ControllerFor(db, "orchestrator-admin").GetTaskResult(Guid.NewGuid().ToString()), 404, FederatedTaskErrorCodes.TaskNotFound);
+            AssertError(await ControllerFor(db, "orchestrator-admin").GetTaskResult("not-a-guid"), 404, FederatedTaskErrorCodes.TaskNotFound);
         }
 
         [Fact]
@@ -1682,7 +1825,7 @@ namespace Submission.Api.Tests
             using var db = NewDb();
             var seeded = SeedTask(db, 1, TesState.EXECUTORERROREnum);
 
-            var result = await ControllerFor(db, "dare-admin").GetTaskResult(seeded.TaskId.ToString());
+            var result = await ControllerFor(db, "orchestrator-admin").GetTaskResult(seeded.TaskId.ToString());
 
             AssertError(result, 404, FederatedTaskErrorCodes.ResultNotFound);
         }
@@ -1694,7 +1837,7 @@ namespace Submission.Api.Tests
             var (task, store, _) = await CompletedTask(db);
             store.FailGets = true;
 
-            var result = await ControllerFor(db, "dare-admin", store).GetTaskResult(task.TaskId.ToString());
+            var result = await ControllerFor(db, "orchestrator-admin", store).GetTaskResult(task.TaskId.ToString());
 
             AssertError(result, 503, FederatedTaskErrorCodes.StorageUnavailable);
         }
@@ -1706,7 +1849,7 @@ namespace Submission.Api.Tests
             var (task, store, _) = await CompletedTask(db);
             store.Objects.Clear();
 
-            var result = await ControllerFor(db, "dare-admin", store).GetTaskResult(task.TaskId.ToString());
+            var result = await ControllerFor(db, "orchestrator-admin", store).GetTaskResult(task.TaskId.ToString());
 
             AssertError(result, 404, FederatedTaskErrorCodes.ResultNotFound);
         }
@@ -1718,7 +1861,7 @@ namespace Submission.Api.Tests
             var (task, store, bytes) = await CompletedTask(db);
             store.Objects[task.ResultKey!] = [.. bytes, (byte)' '];
 
-            var result = await ControllerFor(db, "dare-admin", store).GetTaskResult(task.TaskId.ToString());
+            var result = await ControllerFor(db, "orchestrator-admin", store).GetTaskResult(task.TaskId.ToString());
 
             AssertError(result, 500, FederatedTaskErrorCodes.InternalError);
             Assert.IsNotType<FileContentResult>(result);
@@ -1756,7 +1899,7 @@ namespace Submission.Api.Tests
         }
 
         private static Task<IActionResult> Cancel(ApplicationDbContext db, Guid versionId) =>
-            ControllerFor(db, "dare-admin").Cancel(versionId.ToString());
+            ControllerFor(db, "orchestrator-admin").Cancel(versionId.ToString());
 
         private static FederatedStudyVersion NewTwoSiteVersion(ApplicationDbContext db)
         {
@@ -1779,7 +1922,7 @@ namespace Submission.Api.Tests
             released.ScanRulesVersion = "2026.11.1";
             db.SaveChanges();
 
-            var view = ViewOf(await ControllerFor(db, "dare-admin").GetStudy("study-1"));
+            var view = ViewOf(await ControllerFor(db, "orchestrator-admin").GetStudy("study-1"));
             Assert.Equal("2026.11.1", view.Hospitals[0].ScanRulesVersion);
 
             Assert.Equal("open", view.State);
@@ -1800,7 +1943,7 @@ namespace Submission.Api.Tests
             var second = NewTwoSiteVersion(db);
             second.Version = 2;
             SeedAtPhase(db, FederatedTaskPhase.Running, version: second);
-            var controller = ControllerFor(db, "dare-admin");
+            var controller = ControllerFor(db, "orchestrator-admin");
 
             var byNumber = ViewOf(await controller.GetStudy("study-1", 1));
             var byId = ViewOf(await controller.GetStudyVersion(first.VersionId.ToString()));
@@ -1816,7 +1959,7 @@ namespace Submission.Api.Tests
         public async Task GetStudy_Unknown_404()
         {
             using var db = NewDb();
-            var controller = ControllerFor(db, "dare-admin");
+            var controller = ControllerFor(db, "orchestrator-admin");
             SeedAtPhase(db, FederatedTaskPhase.Queued);
 
             AssertError(await controller.GetStudy("nope"), 404, FederatedTaskErrorCodes.StudyNotFound);
@@ -1832,7 +1975,7 @@ namespace Submission.Api.Tests
             var version = NewTwoSiteVersion(db);
             SeedAtPhase(db, FederatedTaskPhase.Queued, version: version);
 
-            AssertError(await ControllerFor(db, "dare-admin").GetTask(version.VersionId.ToString()), 404, FederatedTaskErrorCodes.TaskNotFound);
+            AssertError(await ControllerFor(db, "orchestrator-admin").GetTask(version.VersionId.ToString()), 404, FederatedTaskErrorCodes.TaskNotFound);
         }
 
         [Fact]
@@ -1848,7 +1991,7 @@ namespace Submission.Api.Tests
 
             Assert.Equal("canceling", view.State);
             Assert.Equal(("canceled", "canceled_by_orchestrator", "orchestrator"), (view.Outcome, view.OutcomeReason, view.StoppedBy));
-            Assert.Equal("dare-admin", db.AuditLogs.Single(a => a.LogType == FiveSafesTes.Core.Models.LogType.FederatedStudyCanceled).LoggedInUserName);
+            Assert.Equal("orchestrator-admin", db.AuditLogs.Single(a => a.LogType == FiveSafesTes.Core.Models.LogType.FederatedStudyCanceled).LoggedInUserName);
             Assert.NotNull(view.CanceledAt);
             Assert.Equal(view.OutcomeAt, view.CanceledAt);
             Assert.Equal(FederatedTaskPhase.Released, Reload(db, released.TaskId).Phase);
@@ -1858,7 +2001,7 @@ namespace Submission.Api.Tests
             await AgentControllerFor(db, "tre-b-client").ReportProgress(
                 new FederatedTaskProgressReport { TaskId = running.TaskId.ToString(), Phase = "canceled" });
 
-            Assert.Equal("ended", ViewOf(await ControllerFor(db, "dare-admin").GetStudyVersion(version.VersionId.ToString())).State);
+            Assert.Equal("ended", ViewOf(await ControllerFor(db, "orchestrator-admin").GetStudyVersion(version.VersionId.ToString())).State);
         }
 
         [Theory]
@@ -1923,7 +2066,7 @@ namespace Submission.Api.Tests
             var authorize = typeof(FederatedTaskController).GetMethod(nameof(FederatedTaskController.Cancel))!
                 .GetCustomAttribute<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>();
 
-            Assert.Equal("dare-control-admin", authorize?.Roles);
+            Assert.Equal("orchestrator-admin", authorize?.Roles);
         }
 
         [Fact]
@@ -2054,6 +2197,7 @@ namespace Submission.Api.Tests
             var fields = Fields(seeded.TaskId, state);
             fields[FederatedReportFields.ScanRulesVersion] = "2026.11.1";
             fields[FederatedReportFields.ScanRulesSha256] = new string('c', 64);
+            if (state == "COMPLETE") fields[FederatedReportFields.ResultSha256] = FederatedResultDocumentJson.Sha256Hex(ValidResult(seeded));
             var files = new List<(string, string, byte[])>();
             if (state == "COMPLETE")
             {
@@ -2218,6 +2362,7 @@ namespace Submission.Api.Tests
             using (var setup = OpenDb(name))
             {
                 setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+                RegisterReleaseKeys(setup);
                 setup.SaveChanges();
                 SeedAtPhase(setup, FederatedTaskPhase.Running);
             }
@@ -2276,6 +2421,7 @@ namespace Submission.Api.Tests
             var name = Guid.NewGuid().ToString();
             using var setup = OpenDb(name);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.SaveChanges();
             var seeded = SeedAtPhase(setup, FederatedTaskPhase.WaitingForOutputApproval);
 
@@ -2352,6 +2498,7 @@ namespace Submission.Api.Tests
             var name = Guid.NewGuid().ToString();
             using var setup = OpenDb(name);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.SaveChanges();
             var seeded = SeedAtPhase(setup, FederatedTaskPhase.Queued);
 
@@ -2492,7 +2639,7 @@ namespace Submission.Api.Tests
             using var db = NewDb();
             var seeded = SeededTask(db);
 
-            var result = await Progress(ControllerFor(db, "dare-admin"), seeded.TaskId, "running");
+            var result = await Progress(ControllerFor(db, "orchestrator-admin"), seeded.TaskId, "running");
 
             Assert.IsType<ForbidResult>(result);
         }
@@ -2503,6 +2650,7 @@ namespace Submission.Api.Tests
             var name = Guid.NewGuid().ToString();
             using var setup = OpenDb(name);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.SaveChanges();
             var seeded = SeedTask(setup, 1, TesState.QUEUEDEnum);
 
@@ -2546,6 +2694,7 @@ namespace Submission.Api.Tests
             using (var setup = OpenDb(name))
             {
                 setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+                RegisterReleaseKeys(setup);
                 setup.SaveChanges();
                 var seeded = SeedAtPhase(setup, FederatedTaskPhase.Queued);
                 var racing = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
@@ -2618,6 +2767,7 @@ namespace Submission.Api.Tests
             var root = new Microsoft.EntityFrameworkCore.Storage.InMemoryDatabaseRoot();
             using var setup = OpenDb(name, root);
             setup.Tres.Add(NewTre(1, "tre-a", "tre-a-admin", "tre-a-client"));
+            RegisterReleaseKeys(setup);
             setup.SaveChanges();
             var seeded = SeedAtPhase(setup, FederatedTaskPhase.Queued);
             using var racing = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()

@@ -11,7 +11,8 @@ git -C "$work/suite" checkout -q bc3eb911e877521409348e0225852d072d4de196
 # hour each, so they are cut to a few minutes (the suite counts neither a pass nor a fail for them; see README.md).
 sed -i.bak -e 's/polling_timeout_value: 3600/polling_timeout_value: 60/' -e 's/timeout: 3600/timeout: 180/' "$work"/suite/tests/*.yml
 mkdir -p "$work/out"
-docker run --rm -v "$work/suite:/suite" -v "$here:/harness:ro" -v "$work/out:/out" python:3.11-slim sh -c '
+. "$here/../../../images/versions.env"
+docker run --rm -e RUNNER_VERSION="$RUNNER_VERSION" -v "$work/suite:/suite" -v "$here:/harness:ro" -v "$work/out:/out" python:3.11-slim sh -c '
   pip install -q /suite >/dev/null 2>&1
   cd /suite
   for mode in stock federated; do
