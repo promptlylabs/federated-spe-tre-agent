@@ -1404,7 +1404,7 @@ namespace Submission.Api.Tests
         {
             using var db = NewDb();
             var store = new FakeResultStore();
-            var seeded = SeededTask(db);
+            var seeded = SeedTask(db, 1, TesState.QUEUEDEnum, version: NewVersion(db));
             var bytes = "crypt4gh-bytes"u8.ToArray();
             var sha = new string('e', 64);
             var claims = ReleaseStatement.Claims(seeded.TaskId.ToString(), "tre-a", FederatedResultDocumentJson.Sha256Hex(bytes), null, 1_765_000_000);
@@ -1448,6 +1448,8 @@ namespace Submission.Api.Tests
             // Spec TC-02: the refused attempt is in the audit log, with the hospital, the task and the reason.
             var entry = Assert.Single(db.AuditLogs, a => a.LogType == LogType.FederatedReleaseRefused);
             Assert.Contains(seeded.TaskId.ToString(), entry.HistoricFormData);
+            // The version's ID, by which the study's audit trail finds its entries.
+            Assert.Contains(seeded.StudyVersion!.VersionId.ToString("D"), entry.HistoricFormData);
             Assert.Contains("\"tre\":\"tre-a\"", entry.HistoricFormData);
             Assert.Contains("\"reason\":", entry.HistoricFormData);
         }

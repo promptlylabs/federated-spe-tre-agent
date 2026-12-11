@@ -924,7 +924,12 @@ namespace Submission.Api.Controllers
         {
             Log.Warning("Federated task {TaskId}: release from TRE {TreId} refused: {Problem}", task.TaskId, task.TreId, reason);
             FederatedAudit.Add(_DbContext, FiveSafesTes.Core.Models.LogType.FederatedReleaseRefused, FederatedActor.Hospital(treName), User, HttpContext,
-                new { taskId = task.TaskId, tre = treName, error_code = FederatedTaskErrorCodes.InvalidSignature, reason });
+                new
+                {
+                    // The version's ID and study let the study's audit trail (GetStudyAudit) find this entry.
+                    versionId = task.StudyVersion?.VersionId, studyId = task.StudyId, version = task.StudyVersion?.Version,
+                    taskId = task.TaskId, tre = treName, error_code = FederatedTaskErrorCodes.InvalidSignature, reason
+                });
             await _DbContext.SaveChangesAsync(ct);
             return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidSignature, reason);
         }
