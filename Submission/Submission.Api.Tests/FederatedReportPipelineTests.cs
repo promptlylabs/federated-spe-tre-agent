@@ -118,7 +118,8 @@ namespace Submission.Api.Tests
                 {
                     StudyVersion = new FederatedStudyVersion
                     {
-                        VersionId = Guid.NewGuid(), StudyId = "study-1", Version = 1, TesTaskJson = "{}", SubmittedAt = DateTime.UtcNow
+                        VersionId = Guid.NewGuid(), StudyId = "study-1", Version = 1, TesTaskJson = "{}", SubmittedAt = DateTime.UtcNow,
+                        DeadlineAt = DateTime.UtcNow.AddDays(1)
                     },
                     TaskId = taskId,
                     TreId = 1,

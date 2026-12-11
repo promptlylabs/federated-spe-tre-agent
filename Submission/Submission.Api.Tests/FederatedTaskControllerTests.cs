@@ -2083,6 +2083,26 @@ namespace Submission.Api.Tests
             AssertUnchanged(db, seeded);
         }
 
+        // Past the deadline the sweep cancels every unfinished part: a release that arrives before the sweep runs must not
+        // count, or the study would pool a result the hospital sent too late.
+        [Fact]
+        public async Task Report_complete_after_the_deadline_is_refused_and_stores_no_file()
+        {
+            using var db = NewDb();
+            var version = NewVersion(db);
+            version.DeadlineAt = DateTime.UtcNow.AddMinutes(-1);
+            db.FederatedStudyVersions.Add(version);
+            db.SaveChanges();
+            var seeded = SeedAtPhase(db, FederatedTaskPhase.WaitingForOutputApproval, version: version);
+            var store = new FakeResultStore();
+
+            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded);
+
+            AssertError(result, 409, FederatedTaskErrorCodes.TaskCanceling);
+            Assert.Empty(store.Objects);
+            AssertUnchanged(db, seeded);
+        }
+
         [Fact]
         public async Task Report_error_on_a_canceling_task_is_refused()
         {

@@ -197,6 +197,7 @@ namespace Submission.Api.Controllers
             // A task that belongs to another TRE is indistinguishable from one that doesn't exist.
             var task = await _DbContext.FederatedTasks
                 .Include(x => x.PhaseChanges)
+                .Include(x => x.StudyVersion)
                 .FirstOrDefaultAsync(x => x.TaskId == taskId && x.TreId == tre.Id, cancellationToken);
             if (task == null)
             {
@@ -208,8 +209,11 @@ namespace Submission.Api.Controllers
                 return AlreadyReported(task);
             }
 
-            // Checked before any file is written: a cancelled task never releases a result, whatever was decided.
-            if (task.Phase == FederatedTaskPhase.Canceling)
+            // Checked before any file is written: a cancelled task never releases a result, whatever was decided. Past the
+            // version's deadline (never later than its permit's end) the sweep cancels every unfinished part, so a release
+            // that arrives before the sweep runs is refused the same way and never counts.
+            if (task.Phase == FederatedTaskPhase.Canceling
+                || (state == TesState.COMPLETEEnum && task.StudyVersion is { } version && DateTime.UtcNow.Ticks >= version.DeadlineAt.Ticks))
             {
                 return TaskCanceling();
             }
