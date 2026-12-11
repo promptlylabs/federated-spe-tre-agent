@@ -78,7 +78,8 @@ Through SPMS's own identity and access process:
 - Who holds each role and each access is reviewed periodically, by someone who does not operate the orchestrator.
 - A hospital's service account is created when the hospital joins and disabled when it leaves. An operator registers
   the hospital's public key when it joins, with the fingerprint the hospital gave, and removes it as `rotated` when the
-  hospital changes its key, or as `compromised`, the same day, if the private key may have been copied. Keys are
+  hospital changes its key, or as `compromised`, the same day, if the private key may have been copied. Each key expires
+  after a year (`expires_at`); the orchestrator flags it 30 days before, and removes it as `expired` on the day. Keys are
   removed, never deleted.
 
 ## 4. Logs
@@ -86,7 +87,7 @@ Through SPMS's own identity and access process:
 | Log | Records | Where |
 |---|---|---|
 | The audit trail | Every study's events with their actor: submission, each hospital's phases and clean-up, the orchestrator's decisions, the pooling, each read of a result, cancels and halts | `GetStudyAudit`; `AuditLogs` and the phase changes in Postgres |
-| Keycloak events | Logins, failed logins and each token issued, including service accounts' (events), and every change to roles, users and clients (admin events). Not each API call a token is used for | Keycloak, realm `Orchestrator` |
+| Keycloak events | Logins, failed logins with the reason, and each token issued, including the nodes' key logins (events), and every change to roles, users and clients (admin events). Not each API call a token is used for | Keycloak, realm `Orchestrator`: Events in the admin console, or `GET /admin/realms/Orchestrator/events` |
 | Vault's audit device | Every request to Vault, including each signature | Vault |
 | Postgres | Connections and statements by anyone but Submission | Postgres logs |
 | The result bucket | Every read and write | The bucket's access log |
@@ -116,7 +117,8 @@ As `orchestrator-auditor`:
    its review and clean-up records must match the trail's phases and `cleanup`.
 4. Read the key registry: `GET /api/FederatedKeys/List`. Each key's fingerprint must be the one its hospital published
    (its participation agreement), and each registration and removal names its operator. A key removed as
-   `compromised` marks the results it signed before then for review.
+   `compromised` marks the results it signed before then for review. A key removed as `expired` was removed by the
+   orchestrator on its `expires_at`.
 5. Read the logs in section 4 for the same period: who logged in, who changed roles or clients, who used the database,
    the bucket or Vault outside Submission.
 6. Check the access review (section 3): every holder of each role and access is named and still needs it.

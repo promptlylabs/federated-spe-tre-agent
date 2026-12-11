@@ -47,7 +47,7 @@ namespace Submission.Api.Tests
                 db.FederatedKeys.Add(new FederatedKey
                 {
                     Owner = owner, Number = 1, Kid = owner + ":1", PublicJwk = jwk.ToJsonString(), Fingerprint = FederatedKeys.Thumbprint(jwk),
-                    AddedAt = DateTime.UtcNow.AddDays(-1)
+                    AddedAt = DateTime.UtcNow.AddDays(-1), ExpiresAt = DateTime.UtcNow.AddDays(300)
                 });
             }
         }
@@ -1393,6 +1393,7 @@ namespace Submission.Api.Tests
         [InlineData("unknown_kid")]
         [InlineData("other_hospital")]
         [InlineData("removed_key")]
+        [InlineData("expired_key")]
         [InlineData("other_ciphertext")]
         [InlineData("plaintext_hash")]
         [InlineData("alg_hs256")]
@@ -1413,6 +1414,8 @@ namespace Submission.Api.Tests
                 case "unknown_kid": kid = "tre-a:9"; break;
                 case "other_hospital": (key, kid) = (TreBKey, "tre-b:1"); break; // verifies, but it isn't tre-a's key
                 case "removed_key": db.FederatedKeys.Single(k => k.Kid == "tre-a:1").RemovedAt = DateTime.UtcNow.AddMinutes(-1); db.SaveChanges(); break;
+                // Past its date, before the sweep removes it.
+                case "expired_key": db.FederatedKeys.Single(k => k.Kid == "tre-a:1").ExpiresAt = DateTime.UtcNow.AddMinutes(-1); db.SaveChanges(); break;
                 case "other_ciphertext": claims["ciphertext_sha256"] = new string('0', 64); break;
                 // The old statement, with the plaintext's hash in it: refused, so the stored seal never reveals it.
                 case "plaintext_hash": claims["result_sha256"] = sha; break;
@@ -1442,6 +1445,11 @@ namespace Submission.Api.Tests
             AssertError(result, 400, FederatedTaskErrorCodes.InvalidSignature);
             Assert.Empty(store.Objects);
             Assert.Equal((TesState.QUEUEDEnum, null), (row.State, row.ResultSignature));
+            // Spec TC-02: the refused attempt is in the audit log, with the hospital, the task and the reason.
+            var entry = Assert.Single(db.AuditLogs, a => a.LogType == LogType.FederatedReleaseRefused);
+            Assert.Contains(seeded.TaskId.ToString(), entry.HistoricFormData);
+            Assert.Contains("\"tre\":\"tre-a\"", entry.HistoricFormData);
+            Assert.Contains("\"reason\":", entry.HistoricFormData);
         }
 
         [Fact]

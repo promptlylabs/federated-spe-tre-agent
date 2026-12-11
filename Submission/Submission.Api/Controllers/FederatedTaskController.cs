@@ -260,8 +260,8 @@ namespace Submission.Api.Controllers
                 // hospital's key included), or over other hashes than these, is refused and nothing is stored.
                 if (form.Signature?.Length > FederatedResultLimits.MaxSignatureLength)
                 {
-                    return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidSignature,
-                        $"the signature must be at most {FederatedResultLimits.MaxSignatureLength} characters");
+                    return await ReleaseRefusedAsync(task, tre.Name,
+                        $"the signature must be at most {FederatedResultLimits.MaxSignatureLength} characters", cancellationToken);
                 }
 
                 var expected = ReleaseStatement.Claims(task.TaskId.ToString(), tre.Name, ciphertextSha, form.DatasetSha256, 0);
@@ -269,8 +269,7 @@ namespace Submission.Api.Controllers
                 var problem = ReleaseStatement.Verify(form.Signature, await CurrentKeysAsync(tre.Name, cancellationToken), expected, out var signatureKid);
                 if (problem != null)
                 {
-                    Log.Warning("Federated task {TaskId}: release from TRE {TreId} refused: {Problem}", task.TaskId, task.TreId, problem);
-                    return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidSignature, problem);
+                    return await ReleaseRefusedAsync(task, tre.Name, problem, cancellationToken);
                 }
                 // Named by the stored bytes' own hash: each encryption differs, so a resend racing the first release writes
                 // another key and can never overwrite the file the database points to.
@@ -917,11 +916,25 @@ namespace Submission.Api.Controllers
         private static ObjectResult Error(int status, string code, string message) =>
             new(new FederatedApiError { ErrorCode = code, ErrorMessage = message }) { StatusCode = status };
 
-        /// <summary>The hospital's keys that are current now (registered and not removed), by kid.</summary>
+        /// <summary>
+        /// Refuses a release whose signature doesn't hold (invalid_signature) and records the attempt, with the hospital, the
+        /// task and the reason, in the audit log (spec TC-02). Nothing of the release is stored.
+        /// </summary>
+        private async Task<IActionResult> ReleaseRefusedAsync(FederatedTask task, string treName, string reason, CancellationToken ct)
+        {
+            Log.Warning("Federated task {TaskId}: release from TRE {TreId} refused: {Problem}", task.TaskId, task.TreId, reason);
+            FederatedAudit.Add(_DbContext, FiveSafesTes.Core.Models.LogType.FederatedReleaseRefused, FederatedActor.Hospital(treName), User, HttpContext,
+                new { taskId = task.TaskId, tre = treName, error_code = FederatedTaskErrorCodes.InvalidSignature, reason });
+            await _DbContext.SaveChangesAsync(ct);
+            return Error(StatusCodes.Status400BadRequest, FederatedTaskErrorCodes.InvalidSignature, reason);
+        }
+
+        /// <summary>The hospital's keys that are current now (registered, not removed and not past their expiry date), by kid.</summary>
         private async Task<Dictionary<string, System.Security.Cryptography.ECDsa>> CurrentKeysAsync(string treName, CancellationToken ct)
         {
             var owner = treName.Trim().ToLowerInvariant();
-            var keys = await _DbContext.FederatedKeys.AsNoTracking().Where(k => k.Owner == owner && k.RemovedAt == null).ToListAsync(ct);
+            var now = DateTime.UtcNow;
+            var keys = await _DbContext.FederatedKeys.AsNoTracking().Where(k => k.Owner == owner && k.RemovedAt == null && k.ExpiresAt > now).ToListAsync(ct);
             return keys.ToDictionary(k => k.Kid, k => FederatedKeys.ToEcdsa(FederatedKeys.ReadPublicJwk(k.PublicJwk)!));
         }
 

@@ -30,6 +30,28 @@ public record StudyView(int Version, string State, IReadOnlyList<HospitalPart> H
     public string PhaseOf(string tre) => Hospitals.Single(h => h.Tre == tre).Phase;
 }
 
+/// <summary>The login events Keycloak keeps for the Orchestrator realm, read as the dev stack's master admin (admin/admin).</summary>
+public static class KeycloakEvents
+{
+    /// <summary>The newest events of <paramref name="type"/> (CLIENT_LOGIN, CLIENT_LOGIN_ERROR) for a client, newest first.</summary>
+    public static async Task<JsonArray> ForClientAsync(StackSettings s, string clientId, string type)
+    {
+        using var http = new HttpClient();
+        using var tokenResponse = await http.PostAsync(new Uri(s.Keycloak, "/realms/master/protocol/openid-connect/token"),
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["grant_type"] = "password", ["client_id"] = "admin-cli", ["username"] = "admin", ["password"] = "admin"
+            }));
+        tokenResponse.EnsureSuccessStatusCode();
+        var token = JsonNode.Parse(await tokenResponse.Content.ReadAsStringAsync())!["access_token"]!.GetValue<string>();
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(s.Keycloak, $"/admin/realms/Orchestrator/events?client={Uri.EscapeDataString(clientId)}&type={type}&max=20"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await http.SendAsync(request);
+        response.EnsureSuccessStatusCode();
+        return JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsArray();
+    }
+}
+
 /// <summary>Addresses and dev logins of the stack in dev/federated (see its README). The host can be overridden.</summary>
 public sealed class StackSettings
 {
@@ -523,10 +545,11 @@ public sealed class SubmissionClient
     }
 
     /// <summary>Registers <paramref name="key"/>'s public key for <paramref name="owner"/>, as an operator does; returns its kid.</summary>
-    public async Task<string> RegisterKeyAsync(string owner, ECDsa key)
+    public async Task<string> RegisterKeyAsync(string owner, ECDsa key, DateTime? expiresAt = null)
     {
         var (jwk, fingerprint) = NodeKeys.PublicJwk(key);
         var body = new JsonObject { ["owner"] = owner, ["jwk"] = jwk.ToJsonString(), ["fingerprint"] = fingerprint };
+        if (expiresAt is { } at) body["expires_at"] = at.ToUniversalTime().ToString("O");
         using var response = await SendAsync(HttpMethod.Post, "/api/FederatedKeys/Register", new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"));
         response.EnsureSuccessStatusCode();
         return JsonNode.Parse(await response.Content.ReadAsStringAsync())!["kid"]!.GetValue<string>();

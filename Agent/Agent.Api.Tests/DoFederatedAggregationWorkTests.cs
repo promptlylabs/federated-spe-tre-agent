@@ -390,6 +390,12 @@ public class DoFederatedAggregationWorkTests
         // M (4) is withheld, then F (11) with it, so M is not the pooled n minus F.
         Assert.Equal("[[null],[null]]", result.GetProperty("tables")[0].GetProperty("cells").GetRawText());
         Assert.Equal(2, result.GetProperty("checks").GetProperty("withheldCells").GetInt32());
+
+        // Pooled again from the same releases: the same result, cell for cell (spec TC-22).
+        Exited(job, "{\"status\":\"ok\",\"n\":4,\"result\":{\"n\":4}}");
+        await Work().Execute();
+
+        Assert.Equal(result.GetRawText(), JsonDocument.Parse(_client.Reports[^1].File!).RootElement.GetProperty("result").GetRawText());
     }
 
     [Theory]

@@ -4,7 +4,8 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 {
     /// <summary>
     /// A public key a hospital (or the aggregator) logs in and signs with. Registered by an operator, never replaced or
-    /// deleted: removal sets RemovedAt, RemovedBy and the reason ("rotated" or "compromised").
+    /// deleted: removal sets RemovedAt, RemovedBy and the reason ("rotated" or "compromised", or "expired" when the
+    /// orchestrator removed it at its expiry date).
     /// </summary>
     public class FederatedKey
     {
@@ -27,6 +28,10 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         public DateTime AddedAt { get; set; }
         public string? AddedBy { get; set; }
+
+        /// <summary>From then on the key no longer logs in or releases, as an expired certificate wouldn't.</summary>
+        public DateTime ExpiresAt { get; set; }
+
         public DateTime? RemovedAt { get; set; }
         public string? RemovedBy { get; set; }
         public string? RemovalReason { get; set; }
@@ -41,6 +46,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         /// <summary>The fingerprint the hospital gave: "SHA256:&lt;base64url&gt;".</summary>
         [JsonProperty("fingerprint")] public string? Fingerprint { get; set; }
+
+        /// <summary>Optional: an earlier expiry than the default validity (FederatedTaskSettings:KeyValidityDays). Must be in the future.</summary>
+        [JsonProperty("expires_at")] public DateTime? ExpiresAt { get; set; }
     }
 
     public sealed class FederatedKeyRemoval
@@ -58,6 +66,11 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         [JsonProperty("fingerprint")] public string Fingerprint { get; set; } = string.Empty;
         [JsonProperty("added_at")] public DateTime AddedAt { get; set; }
         [JsonProperty("added_by")] public string? AddedBy { get; set; }
+        [JsonProperty("expires_at")] public DateTime ExpiresAt { get; set; }
+
+        /// <summary>A current key within FederatedTaskSettings:KeyWarnDays of its expiry: register its replacement.</summary>
+        [JsonProperty("expiring")] public bool Expiring { get; set; }
+
         [JsonProperty("removed_at")] public DateTime? RemovedAt { get; set; }
         [JsonProperty("removed_by")] public string? RemovedBy { get; set; }
         [JsonProperty("removal_reason")] public string? RemovalReason { get; set; }
@@ -65,10 +78,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         /// <summary>On Register and Remove: false when Keycloak's key cache could not be cleared, so Keycloak may still use its old list; clear it again.</summary>
         [JsonProperty("keycloak_cache_cleared", NullValueHandling = NullValueHandling.Ignore)] public bool? KeycloakCacheCleared { get; set; }
 
-        public static FederatedKeyView Of(FederatedKey k) => new()
+        public static FederatedKeyView Of(FederatedKey k, int warnDays) => new()
         {
             Kid = k.Kid, Owner = k.Owner, Fingerprint = k.Fingerprint,
             AddedAt = DateTime.SpecifyKind(k.AddedAt, DateTimeKind.Utc), AddedBy = k.AddedBy,
+            ExpiresAt = DateTime.SpecifyKind(k.ExpiresAt, DateTimeKind.Utc),
+            Expiring = k.RemovedAt == null && k.ExpiresAt.Ticks <= DateTime.UtcNow.AddDays(warnDays).Ticks,
             RemovedAt = k.RemovedAt is { } r ? DateTime.SpecifyKind(r, DateTimeKind.Utc) : null, RemovedBy = k.RemovedBy,
             RemovalReason = k.RemovalReason
         };
