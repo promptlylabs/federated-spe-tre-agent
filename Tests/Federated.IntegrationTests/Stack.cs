@@ -268,7 +268,7 @@ public sealed class OtherTreAgent
         var statement = new JsonObject
         {
             ["task_id"] = taskId.ToLowerInvariant(), ["tre"] = StackSettings.OtherTre, ["ciphertext_sha256"] = Convert.ToHexStringLower(SHA256.HashData(ciphertext)),
-            ["result_sha256"] = resultSha, ["dataset_sha256"] = datasetSha, ["iat"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+            ["dataset_sha256"] = datasetSha, ["iat"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
         };
         using var form = new MultipartFormDataContent
         {

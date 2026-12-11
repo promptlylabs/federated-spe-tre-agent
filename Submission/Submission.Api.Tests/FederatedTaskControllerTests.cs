@@ -1202,7 +1202,7 @@ namespace Submission.Api.Tests
                 && files.Length == 1 && Guid.TryParse(form.TaskId, out _))
             {
                 form.Signature = ReleaseStatement.Sign(ReleaseStatement.Claims(form.TaskId!, "tre-a", FederatedResultDocumentJson.Sha256Hex(files[0].Content),
-                    form.ResultSha256 ?? "", form.DatasetSha256, 1_765_000_000), TreAKey, "tre-a:1");
+                    form.DatasetSha256, 1_765_000_000), TreAKey, "tre-a:1");
             }
             return controller.ReportResult(form);
         }
@@ -1278,9 +1278,13 @@ namespace Submission.Api.Tests
             Assert.Equal(TesState.COMPLETEEnum, task.State);
             var metadata = task.Logs![0].Metadata;
             Assert.Equal("federated-results", metadata["result_bucket"]);
-            // The stored file's hash, not the plaintext's: a small result could be guessed from it, as from the signature's claims.
+            // The stored file's hash, not the plaintext's: a small result could be guessed from it. The signature never carries it.
             Assert.Equal(FederatedResultDocumentJson.Sha256Hex(bytes), metadata["result_ciphertext_sha256"]);
-            Assert.DoesNotContain(metadata, kv => kv.Value == approved || kv.Key is "result_sha256" or "signature");
+            Assert.DoesNotContain(metadata, kv => kv.Value == approved || kv.Key == "result_sha256");
+            var encoded = metadata["signature"].Split('.')[1].Replace('-', '+').Replace('_', '/');
+            var payload = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(encoded.PadRight(encoded.Length + (4 - encoded.Length % 4) % 4, '=')));
+            Assert.DoesNotContain("result_sha256", payload);
+            Assert.DoesNotContain(approved, payload);
         }
 
         [Fact]
@@ -1366,8 +1370,10 @@ namespace Submission.Api.Tests
             Assert.Single(store.Objects);
             // The resend carries a new signature (another ciphertext); the first one stays with the stored result.
             var row = db.FederatedTasks.AsNoTracking().Single();
-            Assert.True(ReleaseStatement.Verify(row.ResultSignature, new Dictionary<string, System.Security.Cryptography.ECDsa> { ["tre-a:1"] = TreAKey },
-                new System.Text.Json.Nodes.JsonObject { ["ciphertext_sha256"] = FederatedResultDocumentJson.Sha256Hex("crypt4gh-first"u8.ToArray()) }, out _) == null);
+            var first = ReleaseStatement.Claims(seeded.TaskId.ToString(), "tre-a", FederatedResultDocumentJson.Sha256Hex("crypt4gh-first"u8.ToArray()), null, 0);
+            first.Remove("iat");
+            Assert.Null(ReleaseStatement.Verify(row.ResultSignature, new Dictionary<string, System.Security.Cryptography.ECDsa> { ["tre-a:1"] = TreAKey },
+                first, out _));
         }
 
         private static string SignedJws(string header, string payload)
@@ -1388,7 +1394,7 @@ namespace Submission.Api.Tests
         [InlineData("other_hospital")]
         [InlineData("removed_key")]
         [InlineData("other_ciphertext")]
-        [InlineData("other_result")]
+        [InlineData("plaintext_hash")]
         [InlineData("alg_hs256")]
         [InlineData("unreadable")]
         [InlineData("duplicate_claims")]
@@ -1400,7 +1406,7 @@ namespace Submission.Api.Tests
             var seeded = SeededTask(db);
             var bytes = "crypt4gh-bytes"u8.ToArray();
             var sha = new string('e', 64);
-            var claims = ReleaseStatement.Claims(seeded.TaskId.ToString(), "tre-a", FederatedResultDocumentJson.Sha256Hex(bytes), sha, null, 1_765_000_000);
+            var claims = ReleaseStatement.Claims(seeded.TaskId.ToString(), "tre-a", FederatedResultDocumentJson.Sha256Hex(bytes), null, 1_765_000_000);
             var (key, kid) = (TreAKey, "tre-a:1");
             switch (variant)
             {
@@ -1408,7 +1414,8 @@ namespace Submission.Api.Tests
                 case "other_hospital": (key, kid) = (TreBKey, "tre-b:1"); break; // verifies, but it isn't tre-a's key
                 case "removed_key": db.FederatedKeys.Single(k => k.Kid == "tre-a:1").RemovedAt = DateTime.UtcNow.AddMinutes(-1); db.SaveChanges(); break;
                 case "other_ciphertext": claims["ciphertext_sha256"] = new string('0', 64); break;
-                case "other_result": claims["result_sha256"] = new string('0', 64); break;
+                // The old statement, with the plaintext's hash in it: refused, so the stored seal never reveals it.
+                case "plaintext_hash": claims["result_sha256"] = sha; break;
             }
             var fields = Fields(seeded.TaskId, "COMPLETE");
             fields[FederatedReportFields.ResultSha256] = sha;

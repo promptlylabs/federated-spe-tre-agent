@@ -63,12 +63,14 @@ public class FederatedTaskTests
         entity.ResultBucket = "federated-results";
         entity.ResultKey = "1/key.json";
         entity.ResultSha256 = new string('a', 64);
+        entity.ResultCiphertextSha256 = new string('c', 64);
 
         var log = Assert.Single(entity.ToTesTask().Logs!);
 
         Assert.Equal("federated-results", log.Metadata!["result_bucket"]);
         Assert.Equal("1/key.json", log.Metadata["result_key"]);
-        Assert.Equal(new string('a', 64), log.Metadata["result_sha256"]);
+        Assert.Equal(new string('c', 64), log.Metadata["result_ciphertext_sha256"]);
+        Assert.False(log.Metadata.ContainsKey("result_sha256"));
         Assert.False(log.Metadata.ContainsKey("value"));
         Assert.Equal("released", log.Metadata["phase"]);
     }

@@ -81,11 +81,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         [JsonProperty("not_contributed_reason", NullValueHandling = NullValueHandling.Ignore)] public string? NotContributedReason { get; set; }
 
         /// <summary>
-        /// The key the hospital signed its release with (the orchestrator verified the signature before storing the result),
-        /// that key's fingerprint, and when and why the key was removed, if it was (a key removed as compromised: results it
-        /// signed before then are for the reader to judge). Absent without a release. The signature itself is not shown: its
-        /// claims carry the plaintext's hash.
+        /// The hospital's signature on its release (a compact JWS over the ciphertext's and the dataset's hashes, never the
+        /// plaintext's; docs/node-contract.md), the key it was made with and that key's fingerprint, and when and why the key
+        /// was removed, if it was (a key removed as compromised: results it signed before then are for the reader to judge).
+        /// Absent without a release.
         /// </summary>
+        [JsonProperty("signature", NullValueHandling = NullValueHandling.Ignore)] public string? Signature { get; set; }
         [JsonProperty("signature_kid", NullValueHandling = NullValueHandling.Ignore)] public string? SignatureKid { get; set; }
         [JsonProperty("key_fingerprint", NullValueHandling = NullValueHandling.Ignore)] public string? KeyFingerprint { get; set; }
         [JsonProperty("key_removed_at", NullValueHandling = NullValueHandling.Ignore)] public DateTime? KeyRemovedAt { get; set; }

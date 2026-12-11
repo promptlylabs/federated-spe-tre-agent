@@ -294,8 +294,8 @@ namespace Submission.Api.Tests
             var audit = Assert.IsType<FederatedStudyAuditView>(Assert.IsType<OkObjectResult>(await Studies().GetStudyAudit(version.VersionId.ToString())).Value);
 
             var hospital = audit.Hospitals.Single(h => h.Tre == "tre-a");
-            Assert.Equal(("tre-a:1", "SHA256:fp-a", (DateTime?)At.AddDays(1), FederatedKeys.Compromised),
-                (hospital.SignatureKid, hospital.KeyFingerprint, hospital.KeyRemovedAt, hospital.KeyRemovalReason));
+            Assert.Equal(("jws-a", "tre-a:1", "SHA256:fp-a", (DateTime?)At.AddDays(1), FederatedKeys.Compromised),
+                (hospital.Signature, hospital.SignatureKid, hospital.KeyFingerprint, hospital.KeyRemovedAt, hospital.KeyRemovalReason));
             Assert.Null(audit.Hospitals.Single(h => h.Tre == "tre-b").SignatureKid);
         }
 
@@ -524,13 +524,11 @@ namespace Submission.Api.Tests
             Assert.Equal(new[] { "tre-a", "tre-b" }, audit.Hospitals.Select(h => h.Tre));
             Assert.Equal(new[] { "queued", "running", "released" }, audit.Hospitals[0].Phases.Select(p => p.Phase));
             Assert.Equal(At.AddMinutes(2), audit.Hospitals[0].Phases[2].At);
-            // The stored file's hash only: a small result could be guessed from its plaintext hash, and the signature's
-            // and the ACRO evidence's hashes would give it away just the same.
+            // The stored file's hash only: a small result could be guessed from its plaintext hash or its ACRO evidence's.
             Assert.Equal(new string('c', 64), audit.Hospitals[0].ResultCiphertextSha256);
             var json = Newtonsoft.Json.JsonConvert.SerializeObject(audit);
             Assert.DoesNotContain(new string('a', 64), json);
             Assert.DoesNotContain(new string('e', 64), json);
-            Assert.DoesNotContain("\"signature\"", json);
             Assert.DoesNotContain("acro_evidence_sha256", json);
             Assert.EndsWith("Z\"", Newtonsoft.Json.JsonConvert.SerializeObject(audit.SubmittedAt));
         }

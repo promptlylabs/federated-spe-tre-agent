@@ -245,6 +245,7 @@ namespace Submission.Api.Services
                         var (contributed, reason) = Contribution(p, version);
                         return new FederatedHospitalAudit
                         {
+                        Signature = p.Phase == FederatedTaskPhase.Released ? p.ResultSignature : null,
                         SignatureKid = p.Phase == FederatedTaskPhase.Released ? p.ResultSignatureKid : null,
                         KeyFingerprint = KeyOf(p)?.Fingerprint,
                         KeyRemovedAt = Utc(KeyOf(p)?.RemovedAt),

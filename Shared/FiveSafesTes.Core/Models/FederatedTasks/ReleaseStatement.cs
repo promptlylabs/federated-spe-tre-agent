@@ -8,19 +8,18 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
     /// <summary>
     /// A hospital's signature on what it released (form field Signature): a compact JWS, ES256, signed with the key the
     /// hospital's Agent logs in with (kid <c>&lt;tre&gt;:&lt;n&gt;</c>). It covers the ciphertext's hash, not its bytes, so
-    /// anyone can check a stored result without reading it. Same encoding as <see cref="TaskSignature"/>; the claims are
-    /// carried in the JWS (docs/node-contract.md states the format).
+    /// anyone can check a stored result without reading it. It never carries the plaintext's hash: a small result could be
+    /// guessed from it, and the ciphertext (authenticated encryption) already fixes the plaintext. Same encoding as
+    /// <see cref="TaskSignature"/>; the claims are carried in the JWS (docs/node-contract.md states the format).
     /// </summary>
     public static class ReleaseStatement
     {
-        public static JsonObject Claims(string taskId, string tre, string ciphertextSha256, string resultSha256, string? datasetSha256,
-            long issuedAt) =>
+        public static JsonObject Claims(string taskId, string tre, string ciphertextSha256, string? datasetSha256, long issuedAt) =>
             new()
             {
                 ["task_id"] = taskId.ToLowerInvariant(),
                 ["tre"] = tre.ToLowerInvariant(),
                 ["ciphertext_sha256"] = ciphertextSha256,
-                ["result_sha256"] = resultSha256,
                 ["dataset_sha256"] = datasetSha256,
                 ["iat"] = issuedAt
             };
@@ -33,8 +32,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         }
 
         /// <summary>
-        /// Null when <paramref name="jws"/> is an ES256 signature by one of <paramref name="keys"/> (by kid) and every claim
-        /// in <paramref name="expected"/> equals the signed one; otherwise which check failed (never the request's values).
+        /// Null when <paramref name="jws"/> is an ES256 signature by one of <paramref name="keys"/> (by kid), every claim in
+        /// <paramref name="expected"/> equals the signed one, and it signs no other claim than those and <c>iat</c> (so a
+        /// statement that still carries the plaintext's hash is refused); otherwise which check failed (never the request's values).
         /// <paramref name="kid"/> is the signature's key once it is known.
         /// </summary>
         public static string? Verify(string? jws, IReadOnlyDictionary<string, ECDsa> keys, JsonObject expected, out string? kid)
@@ -73,6 +73,9 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             {
                 if (!JsonNode.DeepEquals(value, signed[name])) return $"the signed {name} is not the release's";
             }
+
+            if (signed.Select(c => c.Key).FirstOrDefault(name => name != "iat" && !expected.ContainsKey(name)) is { } extra)
+                return $"the signed statement has a claim it must not have: {extra}";
 
             kid = signedKid;
             return null;

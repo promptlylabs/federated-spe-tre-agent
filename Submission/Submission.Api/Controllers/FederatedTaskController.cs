@@ -264,7 +264,7 @@ namespace Submission.Api.Controllers
                         $"the signature must be at most {FederatedResultLimits.MaxSignatureLength} characters");
                 }
 
-                var expected = ReleaseStatement.Claims(task.TaskId.ToString(), tre.Name, ciphertextSha, sha, form.DatasetSha256, 0);
+                var expected = ReleaseStatement.Claims(task.TaskId.ToString(), tre.Name, ciphertextSha, form.DatasetSha256, 0);
                 expected.Remove("iat");
                 var problem = ReleaseStatement.Verify(form.Signature, await CurrentKeysAsync(tre.Name, cancellationToken), expected, out var signatureKid);
                 if (problem != null)

@@ -226,11 +226,12 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
             {
                 metadata["result_bucket"] = ResultBucket ?? "";
                 metadata["result_key"] = ResultKey ?? "";
-                // The stored file's hash, never the plaintext's: a small result could be guessed from it. The signature is
-                // not shown either, as its claims carry the plaintext's hash; only the key it was made with.
+                // The stored file's hash, never the plaintext's: a small result could be guessed from it.
                 metadata["result_ciphertext_sha256"] = ResultCiphertextSha256 ?? "";
                 if (ResultSignatureKid is not null)
                 {
+                    // The hospital's signature on its release and its key (docs/node-contract.md: verifying a result).
+                    metadata["signature"] = ResultSignature ?? "";
                     metadata["signature_kid"] = ResultSignatureKid;
                 }
             }
