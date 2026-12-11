@@ -1,5 +1,7 @@
 # Shared helpers for the local federated stack (dev/federated/docker-compose.yml).
 # Sourced by task.sh and demo.sh; defines functions and URLs only.
+# FEDERATED_ENV=<file> targets a deployed stack instead: that shell file is sourced last and overrides the URLs, logins and
+# functions below (deploy/single-server/demo.env.example). It holds secrets: keep it out of the repo.
 
 # The runner's version, from the one place it is set.
 . "$(dirname "$0")/../../images/versions.env"
@@ -35,7 +37,12 @@ cached_login() {
   tail -n 1 <<<"$fresh"
 }
 
-token() { cached_login submission "$KEYCLOAK" Orchestrator-API dev-orchestrator-api-secret orchestrator-admin 'OrchestratorAdmin1!'; }
+# The orchestrator's admin login (orchestrator-admin), and DAAMS's client and the permit its studies name.
+ADMIN_CLIENT_SECRET=dev-orchestrator-api-secret ADMIN_USER=orchestrator-admin ADMIN_PASSWORD='OrchestratorAdmin1!'
+DAAMS_CLIENT_SECRET=dev-daams-secret DAAMS_PERMIT_ID=PERMIT-DEV-ACTIVE
+# The runner image studies name: the dev stack's build. A deployment names the image its sites approve.
+RUNNER_IMAGE=federated.local/spms-datalake/federated-runner:$RUNNER_VERSION
+token() { cached_login submission "$KEYCLOAK" Orchestrator-API "$ADMIN_CLIENT_SECRET" "$ADMIN_USER" "$ADMIN_PASSWORD"; }
 
 # Prints the TES body of a code task: the Python file inline, fed.code_sha256 the SHA-256 of its bytes.
 # The hospitals are $SITES (default "my-tre|other-tre"; "my-tre" alone for a study with one hospital). The study is $STUDY_ID, by default a
@@ -168,10 +175,12 @@ wait_while() {
 }
 
 
-# The Egress app's token as $EGRESS_REVIEWER (default reviewer; a demo hospital's is reviewer-a, -b or -c).
+# The Egress app's token as $EGRESS_REVIEWER (default reviewer; a demo hospital's is reviewer-a, -b or -c), in realm
+# $EGRESS_KEYCLOAK with $EGRESS_SECRET and $EGRESS_PASSWORD (the dev values by default).
 egress_token() {
   local user=${EGRESS_REVIEWER:-reviewer}
-  cached_login "egress-$user" "$EGRESS_KEYCLOAK" Data-Egress-API dev-data-egress-api-secret "$user" 'Reviewer1!'
+  cached_login "egress-$user" "$EGRESS_KEYCLOAK" Data-Egress-API "${EGRESS_SECRET:-dev-data-egress-api-secret}" "$user" \
+    "${EGRESS_PASSWORD:-Reviewer1!}"
 }
 
 # Prints the id of the task's undecided Egress request, or nothing if there is none (yet).
@@ -245,6 +254,18 @@ compose() { docker compose ${COMPOSE_PROJECT:+-p "$COMPOSE_PROJECT"} -f "$(dirna
 # A hospital's Egress page and API on the host: hospital-a 5281 and 5284, hospital-b 5282 and 5285, hospital-c 5283 and 5286.
 egress_ui_port()  { case $1 in hospital-a) echo 5281 ;; hospital-b) echo 5282 ;; hospital-c) echo 5283 ;; esac; }
 egress_api_port() { case $1 in hospital-a) echo 5284 ;; hospital-b) echo 5285 ;; hospital-c) echo 5286 ;; esac; }
+egress_ui_url()  { echo "http://localhost:$(egress_ui_port "$1")"; }
+egress_api_url() { echo "http://localhost:$(egress_api_port "$1")"; }
+# A hospital's reviewer, the realm and Egress API secret they log in with, their password, and how the live demo shows it.
+reviewer_of()          { echo "reviewer-${1#hospital-}"; }
+reviewer_realm()       { echo "$EGRESS_KEYCLOAK"; }
+reviewer_secret()      { echo dev-data-egress-api-secret; }
+reviewer_password()    { echo 'Reviewer1!'; }
+reviewer_password_hint() { reviewer_password "$1"; }
+# A hospital's dataset in the demo study.
+dataset_of() { echo "t2d_$(echo "$1" | tr - _)"; }
+# my-tre's services, not in the demo: stopped while it runs, to free memory.
+DEV_TRE_SERVICES="agent-api egress-api egress-ui"
 
 # Prints what is missing for a demo hospital and returns 1, or returns 0 when it is ready: its dataset was uploaded, its
 # Agent runs and has polled Submission, and its Egress API answers.
@@ -261,8 +282,8 @@ hospital_problem() {
       asked && /Received HTTP response headers/ { status = $NF; asked = 0 }
       END { print status }')" = 200 ] \
     || { echo "$h: its Agent has not polled Submission yet (it polls once a minute; see docker compose logs agent-$h)"; return 1; }
-  curl -sf "http://localhost:$(egress_api_port "$h")/health" >/dev/null \
-    || { echo "$h: its Egress API does not answer on port $(egress_api_port "$h")"; return 1; }
+  curl -sf "$(egress_api_url "$h")/health" >/dev/null \
+    || { echo "$h: its Egress API does not answer at $(egress_api_url "$h")"; return 1; }
 }
 
 # Returns 1, printing what is missing, unless the three demo hospitals are ready.
@@ -272,3 +293,8 @@ demo_preflight() {
     problem=$(hospital_problem "$h") || { echo "$problem" >&2; return 1; }
   done
 }
+
+# A deployed stack: its URLs, logins and functions replace the dev ones above.
+if [ -n "${FEDERATED_ENV:-}" ]; then
+  . "$FEDERATED_ENV"
+fi

@@ -51,7 +51,7 @@ daams_token() {
   local file=$TOKEN_CACHE/daams
   if [ -s "$file" ] && [ "$(head -n 1 "$file")" -gt "$(date +%s)" ]; then tail -n 1 "$file"; return 0; fi
   curl -sf "$KEYCLOAK/protocol/openid-connect/token" -d grant_type=client_credentials -d client_id=daams \
-    -d client_secret=dev-daams-secret |
+    --data-urlencode "client_secret=$DAAMS_CLIENT_SECRET" |
     python3 -c 'import sys, json, time; t = json.load(sys.stdin); print(int(time.time()) + int(t.get("expires_in", 60)) - 30); print(t["access_token"])' \
     > "$file" || return 1
   tail -n 1 "$file"
@@ -60,20 +60,24 @@ daams_token() {
 # The study as DAAMS sends it: the code inline, one dataset input per hospital (its name is the hospital), the command
 # naming /data. study_body <code.py> <hospital>...
 study_body() {
-  python3 - "$RUNNER_VERSION" "$@" <<'PY'
+  local path=$1 h pairs=()
+  shift
+  for h in "$@"; do pairs+=("$h=$(dataset_of "$h")"); done
+  python3 - "$RUNNER_IMAGE" "$DAAMS_PERMIT_ID" "$path" "${pairs[@]}" <<'PY'
 import hashlib, json, sys, uuid
-version, path, hospitals = sys.argv[1], sys.argv[2], sys.argv[3:]
+image, permit, path = sys.argv[1:4]
+datasets = [pair.split("=", 1) for pair in sys.argv[4:]]
+hospitals = [h for h, _ in datasets]
 raw = open(path, "rb").read()
-datasets = [(h, "t2d_" + h.replace("-", "_")) for h in hospitals]
 print(json.dumps({
     "name": "Diabetes control and complication admissions",
-    "executors": [{"image": f"federated.local/spms-datalake/federated-runner:{version}",
+    "executors": [{"image": image,
                    "command": ["run-analysis", "/code/analysis.py", "/data", "/outputs/result.json"]}],
     "inputs": [{"path": "/code/analysis.py", "type": "FILE", "content": raw.decode("utf-8")}]
               + [{"name": h, "url": f"dataset://{d}", "path": f"/data/{d}", "type": "DIRECTORY"} for h, d in datasets],
     "outputs": [{"path": "/outputs/result.json", "url": "result://", "type": "FILE"}],
     "tags": {"fed.sites": "|".join(hospitals), "fed.study_id": f"demo-{uuid.uuid4().hex[:8]}",
-             "fed.code_sha256": hashlib.sha256(raw).hexdigest(), "fed.permit_id": "PERMIT-DEV-ACTIVE",
+             "fed.code_sha256": hashlib.sha256(raw).hexdigest(), "fed.permit_id": permit,
              "fed.requested_by": "researcher"},
 }))
 PY
@@ -83,7 +87,7 @@ PY
 submit() {
   local body response code
   body=$(study_body "$1" $DEMO_HOSPITALS) || return 1
-  response=$(curl -s -w '\n%{http_code}' -X POST "$SUBMISSION/v1/tasks" -H "Authorization: Bearer $(daams_token)" \
+  response=$(curl -s -w '\n%{http_code}' -X POST "${DAAMS_SUBMISSION:-$SUBMISSION}/v1/tasks" -H "Authorization: Bearer $(daams_token)" \
     -H 'Content-Type: application/json' -d "$body")
   code=${response##*$'\n'}; response=${response%$'\n'*}
   [ "$code" = 200 ] || { echo "the study was refused (HTTP $code): $response" >&2; return 1; }
@@ -92,7 +96,7 @@ submit() {
 
 # meta <version-id> <key>: one value of the study's TES metadata (empty when absent).
 meta() {
-  curl -sf "$SUBMISSION/v1/tasks/$1?view=BASIC" -H "Authorization: Bearer $(daams_token)" |
+  curl -sf "${DAAMS_SUBMISSION:-$SUBMISSION}/v1/tasks/$1?view=BASIC" -H "Authorization: Bearer $(daams_token)" |
     python3 -c 'import sys, json; print((json.load(sys.stdin).get("logs") or [{}])[0].get("metadata", {}).get(sys.argv[1], ""))' "$2" 2>/dev/null
 }
 
@@ -135,7 +139,8 @@ print(m.get("error_code", ""), m.get("error_message", ""))' 2>/dev/null)"
 decide_at() {
   local h=$1 task
   task=$(meta "$2" "hospital.$h.task_id")
-  EGRESS="http://localhost:$(egress_api_port "$h")" EGRESS_REVIEWER="reviewer-${h#hospital-}" decide "$task" "$3" "${4:-}"
+  EGRESS=$(egress_api_url "$h") EGRESS_REVIEWER=$(reviewer_of "$h") EGRESS_KEYCLOAK=$(reviewer_realm "$h") \
+    EGRESS_SECRET=$(reviewer_secret "$h") EGRESS_PASSWORD=$(reviewer_password "$h") decide "$task" "$3" "${4:-}"
 }
 
 # --- scenes -----------------------------------------------------------------------------------------------------------
@@ -161,8 +166,8 @@ main_path() {
   if [ "$MODE" = live ]; then
     say "Review pages (open each in its own browser profile or private window):"
     for h in $DEMO_HOSPITALS; do
-      say "   $h: ${C}http://localhost:$(egress_ui_port "$h")${X}  (reviewer-${h#hospital-} / Reviewer1!)"
-      open "http://localhost:$(egress_ui_port "$h")" >/dev/null 2>&1 || true
+      say "   $h: ${C}$(egress_ui_url "$h")${X}  ($(reviewer_of "$h") / $(reviewer_password_hint "$h"))"
+      open "$(egress_ui_url "$h")" >/dev/null 2>&1 || true
     done
     say "Approve at hospital-a and hospital-b. At hospital-c, reject: its ACRO table has a cell of 2 amputations."
   else
@@ -188,7 +193,7 @@ main_path() {
 
   printf '\r\033[K'
   local pooled
-  pooled=$(curl -sf "$SUBMISSION/api/FederatedTask/GetStudyResult?id=$version" -H "Authorization: Bearer $(daams_token)") ||
+  pooled=$(curl -sf "${DAAMS_SUBMISSION:-$SUBMISSION}/api/FederatedTask/GetStudyResult?id=$version" -H "Authorization: Bearer $(daams_token)") ||
     { fail "The pooled result could not be read"; return; }
   if python3 - "$pooled" "$EXPECTED_N" "$EXPECTED_RATES" "$EXPECTED_RATIO" "$EXPECTED_REASONS" <<'PY'
 import json, sys
@@ -259,8 +264,10 @@ if ! problem=$(demo_preflight 2>&1); then
 fi
 
 # my-tre's Agent and Egress app are not in the demo; they are stopped while it runs to free memory, and always started again.
-compose stop agent-api egress-api egress-ui >/dev/null 2>&1
-trap 'compose start agent-api egress-api egress-ui >/dev/null 2>&1; rm -rf "$TOKEN_CACHE"' EXIT
+if [ -n "$DEV_TRE_SERVICES" ]; then
+  compose stop $DEV_TRE_SERVICES >/dev/null 2>&1
+  trap 'compose start $DEV_TRE_SERVICES >/dev/null 2>&1; rm -rf "$TOKEN_CACHE"' EXIT
+fi
 
 heading "Federated SPE demo · three hospitals"
 say "Each hospital keeps its data, runs the researcher's code itself, and decides what leaves."
