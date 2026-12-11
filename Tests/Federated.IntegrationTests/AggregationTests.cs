@@ -94,7 +94,8 @@ public class AggregationTests
         Assert.Equal(new[] { StackSettings.Tre, StackSettings.OtherTre }, hospitals.Select(h => h!["tre"]!.GetValue<string>()));
         Assert.All(hospitals, h =>
         {
-            Assert.Matches("^[0-9a-f]{64}$", h!["result_sha256"]!.GetValue<string>());
+            Assert.Matches("^[0-9a-f]{64}$", h!["result_ciphertext_sha256"]!.GetValue<string>());
+            Assert.Null(h["result_sha256"]);
             Assert.Equal("released", h["phases"]!.AsArray().Last()!["phase"]!.GetValue<string>());
         });
 

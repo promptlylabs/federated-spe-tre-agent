@@ -118,7 +118,8 @@ namespace Submission.Api.Tests
                 {
                     StudyVersion = new FederatedStudyVersion
                     {
-                        VersionId = Guid.NewGuid(), StudyId = "study-1", Version = 1, TesTaskJson = "{}", SubmittedAt = DateTime.UtcNow
+                        VersionId = Guid.NewGuid(), StudyId = "study-1", Version = 1, TesTaskJson = "{}", SubmittedAt = DateTime.UtcNow,
+                        DeadlineAt = DateTime.UtcNow.AddDays(1)
                     },
                     TaskId = taskId,
                     TreId = 1,
@@ -158,7 +159,7 @@ namespace Submission.Api.Tests
                 { new StringContent(FederatedResultDocumentJson.Sha256Hex(result)), FederatedReportFields.ResultSha256 },
                 {
                     new StringContent(ReleaseStatement.Sign(ReleaseStatement.Claims(taskId.ToString(), "tre-a", FederatedResultDocumentJson.Sha256Hex(result),
-                        FederatedResultDocumentJson.Sha256Hex(result), null, 0), ReleaseKey, "tre-a:1")), FederatedReportFields.Signature
+                        null, 0), ReleaseKey, "tre-a:1")), FederatedReportFields.Signature
                 }
             };
             var file = new ByteArrayContent(result);

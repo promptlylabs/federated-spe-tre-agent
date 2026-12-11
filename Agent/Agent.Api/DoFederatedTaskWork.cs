@@ -614,7 +614,7 @@ namespace Agent.Api
             // can later check the stored ciphertext against this signature. Without a key nothing is sent; tried again later.
             var datasetSha = DatasetShaFrom(bytes);
             var signature = _signer.Sign(ReleaseStatement.Claims(taskId, _config["TreName"] ?? string.Empty,
-                FederatedResultDocumentJson.Sha256Hex(encrypted), sha, datasetSha, _clock.GetUtcNow().ToUnixTimeSeconds()));
+                FederatedResultDocumentJson.Sha256Hex(encrypted), datasetSha, _clock.GetUtcNow().ToUnixTimeSeconds()));
             if (signature == null)
             {
                 Log.Error("Federated tasks: the result of task {TaskId} is approved but not released: the Agent has no key to sign it (SubmissionKeyCloakSettings PrivateKeyPath and KeyId)", taskId);

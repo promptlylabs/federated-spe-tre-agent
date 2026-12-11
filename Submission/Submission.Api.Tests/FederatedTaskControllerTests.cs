@@ -187,6 +187,8 @@ namespace Submission.Api.Tests
             var entries = db.AuditLogs.Where(a => a.LogType == FiveSafesTes.Core.Models.LogType.FederatedCleanupReported).ToList();
             Assert.Equal(2, entries.Count);
             Assert.All(entries, e => Assert.Contains(task.StudyVersion!.VersionId.ToString(), e.HistoricFormData));
+            // The result's hash is its plaintext's: the trail shows the entries, so they don't carry it.
+            Assert.All(entries, e => Assert.DoesNotContain(new string('d', 64), e.HistoricFormData));
         }
 
         private static FederatedTask SeedTask(ApplicationDbContext db, int treId, TesState state, TesTask? task = null, string? treName = null, FederatedStudyVersion? version = null)
@@ -1200,7 +1202,7 @@ namespace Submission.Api.Tests
                 && files.Length == 1 && Guid.TryParse(form.TaskId, out _))
             {
                 form.Signature = ReleaseStatement.Sign(ReleaseStatement.Claims(form.TaskId!, "tre-a", FederatedResultDocumentJson.Sha256Hex(files[0].Content),
-                    form.ResultSha256 ?? "", form.DatasetSha256, 1_765_000_000), TreAKey, "tre-a:1");
+                    form.DatasetSha256, 1_765_000_000), TreAKey, "tre-a:1");
             }
             return controller.ReportResult(form);
         }
@@ -1269,13 +1271,20 @@ namespace Submission.Api.Tests
             var seeded = SeededTask(db);
             var bytes = ValidResult(seeded);
 
-            await ReportComplete(AgentControllerFor(db, "tre-a-client"), seeded, bytes);
+            var approved = new string('a', 64);
+            await ReportComplete(AgentControllerFor(db, "tre-a-client"), seeded, bytes, approvedSha: approved);
 
             var task = await GetTask(db, seeded.TaskId);
             Assert.Equal(TesState.COMPLETEEnum, task.State);
             var metadata = task.Logs![0].Metadata;
             Assert.Equal("federated-results", metadata["result_bucket"]);
-            Assert.Equal(FederatedResultDocumentJson.Sha256Hex(bytes), metadata["result_sha256"]);
+            // The stored file's hash, not the plaintext's: a small result could be guessed from it. The signature never carries it.
+            Assert.Equal(FederatedResultDocumentJson.Sha256Hex(bytes), metadata["result_ciphertext_sha256"]);
+            Assert.DoesNotContain(metadata, kv => kv.Value == approved || kv.Key == "result_sha256");
+            var encoded = metadata["signature"].Split('.')[1].Replace('-', '+').Replace('_', '/');
+            var payload = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(encoded.PadRight(encoded.Length + (4 - encoded.Length % 4) % 4, '=')));
+            Assert.DoesNotContain("result_sha256", payload);
+            Assert.DoesNotContain(approved, payload);
         }
 
         [Fact]
@@ -1361,8 +1370,10 @@ namespace Submission.Api.Tests
             Assert.Single(store.Objects);
             // The resend carries a new signature (another ciphertext); the first one stays with the stored result.
             var row = db.FederatedTasks.AsNoTracking().Single();
-            Assert.True(ReleaseStatement.Verify(row.ResultSignature, new Dictionary<string, System.Security.Cryptography.ECDsa> { ["tre-a:1"] = TreAKey },
-                new System.Text.Json.Nodes.JsonObject { ["ciphertext_sha256"] = FederatedResultDocumentJson.Sha256Hex("crypt4gh-first"u8.ToArray()) }, out _) == null);
+            var first = ReleaseStatement.Claims(seeded.TaskId.ToString(), "tre-a", FederatedResultDocumentJson.Sha256Hex("crypt4gh-first"u8.ToArray()), null, 0);
+            first.Remove("iat");
+            Assert.Null(ReleaseStatement.Verify(row.ResultSignature, new Dictionary<string, System.Security.Cryptography.ECDsa> { ["tre-a:1"] = TreAKey },
+                first, out _));
         }
 
         private static string SignedJws(string header, string payload)
@@ -1383,7 +1394,7 @@ namespace Submission.Api.Tests
         [InlineData("other_hospital")]
         [InlineData("removed_key")]
         [InlineData("other_ciphertext")]
-        [InlineData("other_result")]
+        [InlineData("plaintext_hash")]
         [InlineData("alg_hs256")]
         [InlineData("unreadable")]
         [InlineData("duplicate_claims")]
@@ -1395,7 +1406,7 @@ namespace Submission.Api.Tests
             var seeded = SeededTask(db);
             var bytes = "crypt4gh-bytes"u8.ToArray();
             var sha = new string('e', 64);
-            var claims = ReleaseStatement.Claims(seeded.TaskId.ToString(), "tre-a", FederatedResultDocumentJson.Sha256Hex(bytes), sha, null, 1_765_000_000);
+            var claims = ReleaseStatement.Claims(seeded.TaskId.ToString(), "tre-a", FederatedResultDocumentJson.Sha256Hex(bytes), null, 1_765_000_000);
             var (key, kid) = (TreAKey, "tre-a:1");
             switch (variant)
             {
@@ -1403,7 +1414,8 @@ namespace Submission.Api.Tests
                 case "other_hospital": (key, kid) = (TreBKey, "tre-b:1"); break; // verifies, but it isn't tre-a's key
                 case "removed_key": db.FederatedKeys.Single(k => k.Kid == "tre-a:1").RemovedAt = DateTime.UtcNow.AddMinutes(-1); db.SaveChanges(); break;
                 case "other_ciphertext": claims["ciphertext_sha256"] = new string('0', 64); break;
-                case "other_result": claims["result_sha256"] = new string('0', 64); break;
+                // The old statement, with the plaintext's hash in it: refused, so the stored seal never reveals it.
+                case "plaintext_hash": claims["result_sha256"] = sha; break;
             }
             var fields = Fields(seeded.TaskId, "COMPLETE");
             fields[FederatedReportFields.ResultSha256] = sha;
@@ -1929,8 +1941,8 @@ namespace Submission.Api.Tests
             Assert.Equal(new[] { 1 }, view.Versions);
             Assert.Equal(new[] { "tre-a", "tre-b" }, view.Hospitals.Select(h => h.Tre).ToArray());
             Assert.Equal(new[] { "released", "waiting_for_output_approval" }, view.Hospitals.Select(h => h.Phase).ToArray());
-            Assert.Equal(new string('a', 64), view.Hospitals[0].ResultSha256);
-            Assert.Null(view.Hospitals[1].ResultSha256);
+            // No hospital's result hash for DAAMS: a small result could be guessed from it.
+            Assert.DoesNotContain(new string('a', 64), JsonConvert.SerializeObject(view));
             Assert.True(view.Hospitals[1].Times.ContainsKey("waiting_for_output_approval_at"));
         }
 
@@ -2074,6 +2086,26 @@ namespace Submission.Api.Tests
         {
             using var db = NewDb();
             var seeded = SeedAtPhase(db, FederatedTaskPhase.Canceling);
+            var store = new FakeResultStore();
+
+            var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded);
+
+            AssertError(result, 409, FederatedTaskErrorCodes.TaskCanceling);
+            Assert.Empty(store.Objects);
+            AssertUnchanged(db, seeded);
+        }
+
+        // Past the deadline the sweep cancels every unfinished part: a release that arrives before the sweep runs must not
+        // count, or the study would pool a result the hospital sent too late.
+        [Fact]
+        public async Task Report_complete_after_the_deadline_is_refused_and_stores_no_file()
+        {
+            using var db = NewDb();
+            var version = NewVersion(db);
+            version.DeadlineAt = DateTime.UtcNow.AddMinutes(-1);
+            db.FederatedStudyVersions.Add(version);
+            db.SaveChanges();
+            var seeded = SeedAtPhase(db, FederatedTaskPhase.WaitingForOutputApproval, version: version);
             var store = new FakeResultStore();
 
             var result = await ReportComplete(AgentControllerFor(db, "tre-a-client", store), seeded);

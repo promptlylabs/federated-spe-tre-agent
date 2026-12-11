@@ -65,6 +65,13 @@ namespace Agent.Api.Models
         public int EgressUnreachableGiveUpMinutes { get; set; } = 1440;
 
         /// <summary>
+        /// The username of the Egress app's account in this TRE's realm (the one it logs in with to send review decisions).
+        /// Only this account may record a decision; any other account, even with data-egress-admin, gets 403. Required when
+        /// Role is Hospital: there is no default, so the Agent refuses to start without it.
+        /// </summary>
+        public string? EgressAccount { get; set; }
+
+        /// <summary>
         /// Executor images this TRE has approved. A task whose image is not listed is rejected by the input checks with
         /// image_not_approved. There is no default: approving an image is the site's decision. When the list is missing
         /// or empty, a task that fails the profile is still rejected, but no other new task is checked, run or
@@ -165,6 +172,7 @@ namespace Agent.Api.Models
         public string? RoleProblem() =>
             Role is not (HospitalRole or AggregatorRole) ? "FederatedTaskSettings:Role must be Hospital or Aggregator"
             : IsAggregator && ApprovedImages.Length == 0 ? "FederatedTaskSettings:ApprovedImages must list the image aggregate() runs in when Role is Aggregator"
+            : !IsAggregator && string.IsNullOrWhiteSpace(EgressAccount) ? "FederatedTaskSettings:EgressAccount must name the Egress app's account in this TRE's realm when Role is Hospital"
             : null;
 
         /// <summary>

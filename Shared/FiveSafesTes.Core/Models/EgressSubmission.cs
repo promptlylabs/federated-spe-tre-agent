@@ -40,6 +40,13 @@ namespace FiveSafesTes.Core.Models
 
         [NotMapped]
         public bool IsFederated => Kind == FederatedKind;
+
+        /// <summary>
+        /// True once the Egress app cleared the result and the code of this ended federated request (FederatedReviewSettings).
+        /// A registered request always has a result, so a federated row without one was cleared.
+        /// </summary>
+        [NotMapped]
+        public bool ContentCleared => IsFederated && ResultContent == null;
         
         public string EgressStatusDisplay
         {

@@ -87,6 +87,7 @@ namespace Submission.Api.Tests
                 {
                     part.MoveTo(FederatedTaskPhase.Released, At.AddMinutes(2));
                     part.ResultSha256 = new string(treId == 1 ? 'a' : 'b', 64);
+                    part.ResultCiphertextSha256 = new string(treId == 1 ? 'c' : 'd', 64);
                     part.AcroEvidenceSha256 = treId == 1 ? new string('e', 64) : null;
                 }
                 else
@@ -228,8 +229,9 @@ namespace Submission.Api.Tests
             var partA = version.Parts.Single(p => p.TreName == "tre-a");
             partA.ResultBucket = _store.Bucket;
             partA.ResultKey = "1/a.json";
-            partA.ResultSha256 = FederatedResultDocumentJson.Sha256Hex(hospital);
-            partA.ResultCiphertextSha256 = partA.ResultSha256;
+            // The stored file is the ciphertext; its plaintext's hash differs and is never shown.
+            partA.ResultSha256 = new string('f', 64);
+            partA.ResultCiphertextSha256 = FederatedResultDocumentJson.Sha256Hex(hospital);
             _store.Objects["1/a.json"] = hospital;
             _db.SaveChanges();
             return (version, partA.TaskId.ToString(), pooled, hospital);
@@ -253,6 +255,7 @@ namespace Submission.Api.Tests
             var entry = Assert.Single(await LogOfAsync(version), e => e.Type.EndsWith("read"));
             Assert.Equal((type, "user", "reader"), (entry.Type, entry.Actor!.Kind, entry.Actor.Name));
             Assert.Contains(FederatedResultDocumentJson.Sha256Hex(type == "result_read" ? pooled : hospital), entry.Details);
+            Assert.DoesNotContain(new string('f', 64), entry.Details);
         }
 
         // No read without its entry: when the entry can't be saved, nothing is served.
@@ -521,8 +524,12 @@ namespace Submission.Api.Tests
             Assert.Equal(new[] { "tre-a", "tre-b" }, audit.Hospitals.Select(h => h.Tre));
             Assert.Equal(new[] { "queued", "running", "released" }, audit.Hospitals[0].Phases.Select(p => p.Phase));
             Assert.Equal(At.AddMinutes(2), audit.Hospitals[0].Phases[2].At);
-            Assert.Equal(new string('a', 64), audit.Hospitals[0].ResultSha256);
-            Assert.Equal(new string('e', 64), audit.Hospitals[0].AcroEvidenceSha256);
+            // The stored file's hash only: a small result could be guessed from its plaintext hash or its ACRO evidence's.
+            Assert.Equal(new string('c', 64), audit.Hospitals[0].ResultCiphertextSha256);
+            var json = Newtonsoft.Json.JsonConvert.SerializeObject(audit);
+            Assert.DoesNotContain(new string('a', 64), json);
+            Assert.DoesNotContain(new string('e', 64), json);
+            Assert.DoesNotContain("acro_evidence_sha256", json);
             Assert.EndsWith("Z\"", Newtonsoft.Json.JsonConvert.SerializeObject(audit.SubmittedAt));
         }
 
@@ -585,6 +592,8 @@ namespace Submission.Api.Tests
 
             var a = audit.Hospitals.Single(h => h.Tre == "tre-a").Cleanup!;
             Assert.Equal(new[] { ("dataset_copy", "deleted"), ("result", "kept") }, a.Select(i => (i.Item, i.Action)));
+            // The dataset copy's hash stays; the result's is its plaintext hash (even of a rejected result), so it is hidden.
+            Assert.Equal(new[] { new string('d', 64), null }, a.Select(i => i.Sha256));
             Assert.Empty(audit.Hospitals.Single(h => h.Tre == "tre-b").Cleanup!);
 
             version.Parts.ForEach(p => p.CleanupJson = null);

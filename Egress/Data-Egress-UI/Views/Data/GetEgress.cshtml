@@ -66,7 +66,12 @@
 
         <section class="eg-section">
             <h2>Result</h2>
-            @if (result == null)
+            @if (Model.ContentCleared)
+            {
+                <div class="eg-alert info"><i class="fa-solid fa-circle-info mt-1"></i>
+                    <p>The result and the researcher's code were removed from this app some time after the decision, as your hospital set it. The SHA-256 below still identifies the result that was decided on.</p></div>
+            }
+            else if (result == null)
             {
                 <pre class="eg-code" style="border-radius:8px;border:1px solid var(--eg-line)">@FederatedReviewFormatter.PrettyPrintJson(Model.ResultContent)</pre>
             }
@@ -131,10 +136,17 @@
 
         <section class="eg-section">
             <h2>The researcher's code</h2>
-            <details class="eg-details">
-                <summary>analysis.py <span class="eg-help">the code that ran on your data</span></summary>
-                <pre class="eg-code">@Model.Code</pre>
-            </details>
+            @if (Model.ContentCleared)
+            {
+                <p class="eg-help">Removed with the result.</p>
+            }
+            else
+            {
+                <details class="eg-details">
+                    <summary>analysis.py <span class="eg-help">the code that ran on your data</span></summary>
+                    <pre class="eg-code">@Model.Code</pre>
+                </details>
+            }
             @if (Model.Study?.Hospitals == 1)
             {
                 @* fed.hospitals from the orchestrator: no other hospital's result is combined with this one. *@

@@ -16,7 +16,7 @@ namespace Federated.IntegrationTests;
 /// Enqueue created, or on a 409 study_version_open the version still open.
 /// </summary>
 public record EnqueueOutcome(int Status, string? Id, string? ErrorCode, string? VersionId = null);
-public record TaskView(string State, string? Phase, string? ErrorCode, string? ErrorMessage, string? ResultSha256, string? ScanRulesVersion = null);
+public record TaskView(string State, string? Phase, string? ErrorCode, string? ErrorMessage, string? ResultCiphertextSha256, string? ScanRulesVersion = null);
 public record ResultView(byte[] Bytes, string Sha256);
 public record HospitalPart(string Tre, string TaskId, string Phase);
 
@@ -268,7 +268,7 @@ public sealed class OtherTreAgent
         var statement = new JsonObject
         {
             ["task_id"] = taskId.ToLowerInvariant(), ["tre"] = StackSettings.OtherTre, ["ciphertext_sha256"] = Convert.ToHexStringLower(SHA256.HashData(ciphertext)),
-            ["result_sha256"] = resultSha, ["dataset_sha256"] = datasetSha, ["iat"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+            ["dataset_sha256"] = datasetSha, ["iat"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
         };
         using var form = new MultipartFormDataContent
         {
@@ -478,7 +478,7 @@ public sealed class SubmissionClient
         var task = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
         var meta = task["logs"]?.AsArray().FirstOrDefault()?["metadata"];
         string? Meta(string key) => meta?[key]?.GetValue<string>();
-        return new TaskView(task["state"]!.GetValue<string>(), Meta("phase"), Meta("error_code"), Meta("error_message"), Meta("result_sha256"),
+        return new TaskView(task["state"]!.GetValue<string>(), Meta("phase"), Meta("error_code"), Meta("error_message"), Meta("result_ciphertext_sha256"),
             Meta("scan_rules_version"));
     }
 

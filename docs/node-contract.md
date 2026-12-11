@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft, 2026-11-27 (ANZE-6134) |
+| Status | Draft, 2026-12-11 (ANZE-6134; key login and signed releases ANZE-6014; signature without the plaintext's hash ANZE-6297) |
 | Owner | Rita Peixoto |
 | For | Hospitals that build their own node, SPMS (to put the obligations in each hospital's agreement), and reviewers |
 
@@ -89,7 +89,7 @@ Error codes and messages come from the fixed list in `docs/federated-tasks.md` (
 
 9. A person at the hospital must approve every result before it leaves the node. The reviewer must see the researcher's code (including `aggregate()`, which combines the result with the other hospitals' results) and the exact result. The reviewer should also see the researcher and the data permit (`fed.requested_by`, `fed.permit_id`) when the task carries them. When `fed.hospitals` is 1, the reviewer must be told that the result is released on its own, without other hospitals' results (after the small-number checks at the orchestrator and the DAAMS review).
 10. The node must release only the exact bytes the reviewer approved, encrypted with crypt4gh (GA4GH) to the aggregator's public key, with the SHA-256 of the approved bytes (`ResultSha256`); it must never release a result unencrypted. It must report a rejection, with the reviewer's reason, as `CANCELED` at `output_approval`. The aggregator's public key is configured by the hospital, like the orchestrator's signing key.
-    The node must sign each release with its own key (section 2), in the form field `Signature`: a compact JWS (`alg` `ES256`, `typ` `JWT`, `kid` the key's name, signature r‖s, base64url). Its payload is the release statement: `task_id` (the part's ID, lowercase), `tre` (lowercase), `ciphertext_sha256` (the SHA-256 of the encrypted file it sends), `result_sha256` (the approved plaintext's, as in `ResultSha256`), `dataset_sha256` (the dataset's, as in `DatasetSha256`, or null) and `iat` (Unix seconds). The orchestrator refuses a release whose signature is missing, is not by one of the hospital's current keys, does not verify, or does not match what is sent (`400 invalid_signature`). The signature covers the ciphertext's hash, not its bytes, so anyone can check a stored result without reading it.
+    The node must sign each release with its own key (section 2), in the form field `Signature`: a compact JWS (`alg` `ES256`, `typ` `JWT`, `kid` the key's name, signature r‖s, base64url). Its payload is the release statement: `task_id` (the part's ID, lowercase), `tre` (lowercase), `ciphertext_sha256` (the SHA-256 of the encrypted file it sends), `dataset_sha256` (the dataset's, as in `DatasetSha256`, or null) and `iat` (Unix seconds). It must not carry the plaintext's hash (`result_sha256`): the orchestrator shows the signature to its admins and auditors, and a small result could be guessed from that hash. The encrypted file (crypt4gh, authenticated) already fixes the plaintext. The orchestrator refuses a release whose signature is missing, is not by one of the hospital's current keys, does not verify, does not match what is sent, or signs any other claim (`400 invalid_signature`). The signature covers the ciphertext's hash, not its bytes, so a stored result can be checked without reading it. The orchestrator shows its admins and auditors the signature, its key and the ciphertext's hash, never the plaintext's hash.
 11. Nothing is withheld automatically at the node: small numbers are checked after pooling, at the orchestrator (`docs/proposals/small-numbers-at-aggregation.md`). The reviewer is the node's protection against patient-level data in a result.
 
 ### Cancellation and clean-up
@@ -117,7 +117,7 @@ Our Agent (`Agent/Agent.Api`) does all of the above:
 | Key login (section 2) | `KeycloakCommon` with `ClientAssertion`; the key from `SubmissionKeyCloakSettings` `PrivateKeyPath` and `KeyId` |
 | Signature (1) | `DoFederatedTaskWork` with `TaskSignature` and the keys in `TrustedTaskKeys` |
 | Profile and hash (2), images (3), code scan (4), dataset (5) | `DoFederatedTaskWork`, `SemgrepCodeScanner`, `FederatedInputChecks` |
-| Isolated run (6), no logs kept (7), result format (8) | `DockerCodeRunner` and the runner image `<registry>/spms-datalake/federated-runner:<version>` (`runner/README.md`); in production, SPMS's SPE operator starts the same image with the same rules |
+| Isolated run (6), no logs kept (7), result format (8) | `DockerCodeRunner` and the runner image `registry.promptly.health/promptly/federated-runner:<version>@sha256:<digest>` (`runner/README.md`, "Publishing to Harbor"); in production, SPMS's SPE operator starts the same image with the same rules |
 | Review (9, 10) | Registration with the hospital's Egress app; the reviewer's decision bound to the result's SHA-256; the release signed by `ReleaseSigner` with `ReleaseStatement` |
 | Cancellation and clean-up (12, 13) | `DoFederatedTaskWork`, `CodeExecution` |
 | Clean-up report (14) | The clean-up record `federated-outputs/<taskId>.cleanup.json` (`CleanupRecords`), sent by `DoFederatedTaskWork` |

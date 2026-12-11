@@ -197,6 +197,7 @@ namespace Submission.Api.Controllers
             // A task that belongs to another TRE is indistinguishable from one that doesn't exist.
             var task = await _DbContext.FederatedTasks
                 .Include(x => x.PhaseChanges)
+                .Include(x => x.StudyVersion)
                 .FirstOrDefaultAsync(x => x.TaskId == taskId && x.TreId == tre.Id, cancellationToken);
             if (task == null)
             {
@@ -208,8 +209,11 @@ namespace Submission.Api.Controllers
                 return AlreadyReported(task);
             }
 
-            // Checked before any file is written: a cancelled task never releases a result, whatever was decided.
-            if (task.Phase == FederatedTaskPhase.Canceling)
+            // Checked before any file is written: a cancelled task never releases a result, whatever was decided. Past the
+            // version's deadline (never later than its permit's end) the sweep cancels every unfinished part, so a release
+            // that arrives before the sweep runs is refused the same way and never counts.
+            if (task.Phase == FederatedTaskPhase.Canceling
+                || (state == TesState.COMPLETEEnum && task.StudyVersion is { } version && DateTime.UtcNow.Ticks >= version.DeadlineAt.Ticks))
             {
                 return TaskCanceling();
             }
@@ -260,7 +264,7 @@ namespace Submission.Api.Controllers
                         $"the signature must be at most {FederatedResultLimits.MaxSignatureLength} characters");
                 }
 
-                var expected = ReleaseStatement.Claims(task.TaskId.ToString(), tre.Name, ciphertextSha, sha, form.DatasetSha256, 0);
+                var expected = ReleaseStatement.Claims(task.TaskId.ToString(), tre.Name, ciphertextSha, form.DatasetSha256, 0);
                 expected.Remove("iat");
                 var problem = ReleaseStatement.Verify(form.Signature, await CurrentKeysAsync(tre.Name, cancellationToken), expected, out var signatureKid);
                 if (problem != null)
@@ -428,7 +432,14 @@ namespace Submission.Api.Controllers
             task.CleanupJson = JsonConvert.SerializeObject(items);
             task.CleanupReportedAt = DateTime.UtcNow;
             FederatedAudit.Add(_DbContext, FiveSafesTes.Core.Models.LogType.FederatedCleanupReported, FederatedActor.Hospital(task.TreName), User, HttpContext,
-                new { versionId = task.StudyVersion?.VersionId, tre = task.TreName, taskId = task.TaskId, items });
+                // The trail shows this entry: the result's hash is its plaintext's, so it is left out, as in the audit view.
+                new
+                {
+                    versionId = task.StudyVersion?.VersionId, tre = task.TreName, taskId = task.TaskId,
+                    items = items.Select(i => i.Item == FederatedCleanupItem.Result
+                        ? new FederatedCleanupItem { Item = i.Item, Action = i.Action, At = i.At, Reason = i.Reason }
+                        : i)
+                });
             await _DbContext.SaveChangesAsync(cancellationToken);
             Log.Information("Federated task {TaskId}: clean-up reported by TRE {Tre}: {Items}", task.TaskId, task.TreName,
                 string.Join(", ", items.Select(i => $"{i.Item} {i.Action}")));
@@ -850,7 +861,7 @@ namespace Submission.Api.Controllers
             }
 
             if (await RecordReadAsync(FiveSafesTes.Core.Models.LogType.FederatedHospitalResultRead,
-                    new { versionId = task.StudyVersion?.VersionId, tre = task.TreName, taskId = task.TaskId, sha256 = task.ResultSha256 },
+                    new { versionId = task.StudyVersion?.VersionId, tre = task.TreName, taskId = task.TaskId, sha256 = task.ResultCiphertextSha256 },
                     cancellationToken) is { } notRecorded)
             {
                 return notRecorded;

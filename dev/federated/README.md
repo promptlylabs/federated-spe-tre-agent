@@ -81,7 +81,7 @@ curl -s -H "Authorization: Bearer $TOKEN" 'http://localhost:5034/v1/tasks?view=B
 
 The Egress app's clients in `Data-Egress` are `Data-Egress-API` (secret `dev-data-egress-api-secret`, password grant, used by `task.sh`) and `Data-Egress-UI` (secret `dev-data-egress-ui-secret`). Emails to reviewers are switched off.
 
-The `uploader` login through the RustFS console's "TRE Keycloak" button loops. That is a known RustFS console bug (rustfs/console#271), fixed upstream but not yet released. Use the access-key login for now.
+The `uploader` login through the RustFS console's "TRE Keycloak" button loops. That is a known RustFS console bug (rustfs/console#271), fixed in RustFS console v0.1.38, which RustFS 1.0.4 doesn't include yet. Use the access-key login for now.
 
 ## Pooling
 
@@ -105,8 +105,8 @@ STUDY_ID=s1 ./task.sh enqueue cohort_2024 code/analysis.py   # twice in a row: t
 ```bash
 cd dev/federated
 ./task.sh run cohort_2024 code/analysis.py      # RUNNING {"phase": "waiting_for_output_approval", ...}, then prints the approve/reject commands
-./task.sh approve <task-id>                     # COMPLETE {"phase": "released", "result_key": "<treId>/<taskId>/<sha256>.json", "result_sha256": ...}
-./task.sh result <task-id>                      # downloads and prints the result file: "result": {"kind": "analysis", "n": 3, "value": {"n": 3, "mean_age": 40.0}}
+./task.sh approve <task-id>                     # COMPLETE {"phase": "released", "result_key": "<treId>/<taskId>/<sha256>.c4gh", "result_ciphertext_sha256": ...}
+./task.sh result <task-id>                      # saves the stored result as <task-id>.c4gh: encrypted to the aggregator, which alone can read it
 ./task.sh run cohort_2024 code/analysis.py
 ./task.sh reject <task-id> "small cells"        # CANCELED {"phase": "rejected_at_output_approval", "error_code": "rejected_by_reviewer", "error_message": "small cells"}
 ./task.sh cancel <version-id>                   # CANCELED {"phase": "canceled", ...}: review closed, result removed from the TRE
@@ -120,10 +120,10 @@ cd dev/federated
 
 Every result waits for a reviewer. Review it in one of two ways:
 
-- **In the browser.** Open http://localhost:5280 and log in as `reviewer` / `Reviewer1!`. Open the request named `Federated task <task-id>`. The page shows the study ID, the code that ran and the result with its SHA-256. Set the file to Approved, or to Rejected and type a reason, then **Complete & Close Request**.
+- **In the browser.** Open http://localhost:5280 and log in as `reviewer` / `Reviewer1!`. Open the request named after the study (`Study <study-id>`). The page shows the study and its data permit, the result as tables with small cells highlighted, the values the code returned, the code and how the result is combined. Click **Approve and release**, or **Reject…** and type a reason.
 - **With `task.sh`.** `./task.sh approve <task-id>` or `./task.sh reject <task-id> "<reason>"` do the same through the Egress API as `reviewer`.
 
-The Agent acts on the decision within seconds. `approve` and `reject` wait for it and print the final state. The SHA-256 on the review page is the `result_sha256` of the released file.
+The Agent acts on the decision within seconds. `approve` and `reject` wait for it and print the final state. The SHA-256 on the review page is the hash of the approved result; the hospital encrypts exactly those bytes to the aggregator before release.
 
 To see a changed result refused, overwrite a waiting task's saved result, then approve it:
 
@@ -137,7 +137,7 @@ The task then ends as `SYSTEM_ERROR` with `result_changed_after_review`, and not
 To test your own data, upload a CSV in the RustFS console to `federated-datasets/dataset/<name>/`, with exactly one `.csv` per folder, and a `schema.json` for it in the same folder (format in `runner/README.md`). Then run `./task.sh run <name> <file.py>`.
 
 Where the result files are:
-- **Orchestrator:** bucket `federated-results` on the second RustFS (console http://localhost:9101/rustfs/console/, `orchadmin` / `orchadmin123`), key `<treId>/<taskId>/<sha256>.json`. `task.sh result` reads it through Submission.
+- **Orchestrator:** bucket `federated-results` on the second RustFS (console http://localhost:9101/rustfs/console/, `orchadmin` / `orchadmin123`), key `<treId>/<taskId>/<sha256>.c4gh` (the hash of the encrypted file). `task.sh result` saves it through Submission; only the aggregator can decrypt it.
 - **TRE:** bucket `federated-outputs` on the TRE RustFS (console http://localhost:9001/rustfs/console/, `rustfsadmin` / `rustfsadmin123`), key `<taskId>.json`. The review record is next to it, as `<taskId>.review.json`, with the registration marker `<taskId>.registered` (empty) once the Egress app has the task.
 
 Logs: `docker compose -f dev/federated/docker-compose.yml logs -f agent-api` (and `egress-api`, `egress-ui`)
@@ -180,7 +180,7 @@ Notes:
 
 `demo.sh` runs the PoC's demo on the three hospitals, in plain language, for a recorded or live demo:
 
-1. **Main path.** A study asks whether people with type 2 diabetes whose HbA1c is poorly controlled are admitted to hospital for a complication more often (`code/dm_control_admissions.py`: admissions per HbA1c band, and an ACRO table of admissions by reason). It is submitted through the TES API as DAAMS's client, with one dataset per hospital: each hospital's own extract, linking its primary care and hospital records. Each hospital checks and runs the code on its own data. The reviewers at A and B approve. The reviewer at C blocks its result: its ACRO table has a cell of 2 amputations, and C's own rule is not to release cells under 10. The study is pooled from A and B: 2,399 people, admitted at 6.3%, 7.7%, 11.3% and 18.1% by HbA1c band, so the poorly controlled are admitted 2.9 times as often. The 7 amputations are withheld, and with them the next-smallest reason (diabetic foot), so the withheld count can't be worked out from the total. The study's audit records C's rejection. The expected numbers are in `data/demo/README.md`.
+1. **Main path.** A study asks whether people with type 2 diabetes whose HbA1c is poorly controlled are admitted to hospital for a complication more often (`code/dm_control_admissions.py`: admissions per HbA1c band, and an ACRO table of admissions by reason). It is submitted through the TES API as DAAMS's client, with one dataset per hospital: each hospital's own extract, linking its primary care and hospital records. Each hospital checks and runs the code on its own data. The reviewers at A and B approve: their small amputation counts (4 and 3) are highlighted too, but they accept that small cells are withheld after pooling. The reviewer at C blocks its result: its ACRO table has a cell of 2 amputations, and C's own rule is not to release any cell under 10, even one withheld later. The study is pooled from A and B: 2,399 people, admitted at 6.3%, 7.7%, 11.3% and 18.1% by HbA1c band, so the poorly controlled are admitted 2.9 times as often. The 7 amputations are withheld, and with them the next-smallest reason (diabetic foot), so the withheld count can't be worked out from the total. The study's audit records C's rejection. The expected numbers are in `data/demo/README.md`.
 2. **R1.** Code that opens a network connection (`code/open_socket.py`) is refused by every hospital's code scan, before any data is read.
 
 ```bash

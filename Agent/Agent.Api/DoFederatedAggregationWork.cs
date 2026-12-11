@@ -423,7 +423,7 @@ namespace Agent.Api
                 }
 
                 // The hospital's signature must hold over exactly what was decrypted, by a key not removed as compromised.
-                var problem = result.KeyCompromised ? "its key was removed as compromised" : SignatureProblem(result, ciphertext, plain, validation.DatasetSha256);
+                var problem = result.KeyCompromised ? "its key was removed as compromised" : SignatureProblem(result, ciphertext, validation.DatasetSha256);
                 if (problem != null)
                 {
                     Log.Error("Federated aggregation: the result of {Tre} (task {TaskId}) in study version {VersionId} is not trusted: {Problem}",
@@ -449,13 +449,16 @@ namespace Agent.Api
             return true;
         }
 
-        /// <summary>Null when the release's signature verifies with its key over this ciphertext, plaintext and dataset hash.</summary>
-        private static string? SignatureProblem(FederatedEncryptedResult result, byte[] ciphertext, byte[] plain, string? datasetSha256)
+        /// <summary>
+        /// Null when the release's signature verifies with its key over this ciphertext and dataset hash. The plaintext is
+        /// checked against the approved hash on its own; the signature never carries it.
+        /// </summary>
+        private static string? SignatureProblem(FederatedEncryptedResult result, byte[] ciphertext, string? datasetSha256)
         {
             if (result.SignatureKid is null || FederatedKeys.ReadPublicJwk(result.KeyJwk) is not { } jwk) return "its signing key is unknown";
             using var key = FederatedKeys.ToEcdsa(jwk);
             var expected = ReleaseStatement.Claims(result.TaskId.ToString(), result.Tre, Convert.ToHexStringLower(SHA256.HashData(ciphertext)),
-                Convert.ToHexStringLower(SHA256.HashData(plain)), datasetSha256, 0);
+                datasetSha256, 0);
             expected.Remove("iat");
             return ReleaseStatement.Verify(result.Signature, new Dictionary<string, ECDsa> { [result.SignatureKid] = key }, expected, out _);
         }

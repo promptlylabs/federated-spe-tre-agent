@@ -55,7 +55,9 @@ exactly. Pooled from A and B there are 7, below the small-number minimum (10), s
 them the smallest released reason, diabetic foot (39), so the withheld count can't be worked out from the total
 (secondary suppression; see "Small numbers in the pooled result" in `docs/federated-tasks.md`). Hospital C's table shows
 2 amputations: its reviewer blocks the result, because C's own rule is not to release a cell under 10, stricter than the
-pooling rule. The demo checks this result.
+pooling rule. A and B have small amputation counts too (4 and 3), highlighted on their review pages as well; their
+reviewers approve, knowing that small cells are withheld after pooling, before the researcher sees anything. The demo
+checks this result.
 
 To make the files again (they don't change: the seeds are fixed) and check them in the runner:
 
