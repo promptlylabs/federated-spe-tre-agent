@@ -111,7 +111,8 @@ As `orchestrator-auditor`:
    their actor: who submitted it, each hospital's phases (with a rejection's reason), the orchestrator's decisions, the
    pooling, each hospital's clean-up, and every read of a result.
 3. Where a hospital's records are needed, ask that hospital's custodian (the auditor has no access to a hospital): the
-   released result's `released-sha256` in its TRE bucket must equal the hospital's `result_sha256` in the trail, and
+   released result's `released-key` in its TRE bucket must end in the hospital's `result_ciphertext_sha256` from the
+   trail (`<sha256>.c4gh`), and
    its review and clean-up records must match the trail's phases and `cleanup`.
 4. Read the key registry: `GET /api/FederatedKeys/List`. Each key's fingerprint must be the one its hospital published
    (its participation agreement), and each registration and removal names its operator. A key removed as

@@ -36,6 +36,7 @@ namespace Submission.Api.Tests
                 ResultBucket = "federated-results",
                 ResultKey = $"1/{Guid.NewGuid()}/{sha}.json",
                 ResultSha256 = sha,
+                ResultCiphertextSha256 = new string('c', 64),
                 DatasetSha256 = new string('b', 64)
             };
             task.MoveTo(FederatedTaskPhase.Released, new DateTime(2026, 11, 9, 10, 5, 0, DateTimeKind.Utc));
@@ -43,7 +44,7 @@ namespace Submission.Api.Tests
             var metadata = task.ToTesTask().Logs![0].Metadata;
 
             Assert.Equal(
-                new[] { "dataset_sha256", "phase", "released_at", "result_bucket", "result_key", "result_sha256", "round" },
+                new[] { "dataset_sha256", "phase", "released_at", "result_bucket", "result_ciphertext_sha256", "result_key", "round" },
                 metadata.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray());
         }
     }

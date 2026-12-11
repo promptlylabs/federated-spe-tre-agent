@@ -432,7 +432,14 @@ namespace Submission.Api.Controllers
             task.CleanupJson = JsonConvert.SerializeObject(items);
             task.CleanupReportedAt = DateTime.UtcNow;
             FederatedAudit.Add(_DbContext, FiveSafesTes.Core.Models.LogType.FederatedCleanupReported, FederatedActor.Hospital(task.TreName), User, HttpContext,
-                new { versionId = task.StudyVersion?.VersionId, tre = task.TreName, taskId = task.TaskId, items });
+                // The trail shows this entry: the result's hash is its plaintext's, so it is left out, as in the audit view.
+                new
+                {
+                    versionId = task.StudyVersion?.VersionId, tre = task.TreName, taskId = task.TaskId,
+                    items = items.Select(i => i.Item == FederatedCleanupItem.Result
+                        ? new FederatedCleanupItem { Item = i.Item, Action = i.Action, At = i.At, Reason = i.Reason }
+                        : i)
+                });
             await _DbContext.SaveChangesAsync(cancellationToken);
             Log.Information("Federated task {TaskId}: clean-up reported by TRE {Tre}: {Items}", task.TaskId, task.TreName,
                 string.Join(", ", items.Select(i => $"{i.Item} {i.Action}")));
@@ -854,7 +861,7 @@ namespace Submission.Api.Controllers
             }
 
             if (await RecordReadAsync(FiveSafesTes.Core.Models.LogType.FederatedHospitalResultRead,
-                    new { versionId = task.StudyVersion?.VersionId, tre = task.TreName, taskId = task.TaskId, sha256 = task.ResultSha256 },
+                    new { versionId = task.StudyVersion?.VersionId, tre = task.TreName, taskId = task.TaskId, sha256 = task.ResultCiphertextSha256 },
                     cancellationToken) is { } notRecorded)
             {
                 return notRecorded;

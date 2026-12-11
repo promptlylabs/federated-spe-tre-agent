@@ -138,7 +138,7 @@ sequenceDiagram
         Sub-->>Agent: 200, phase failed, no file written
     end
     Admin->>Sub: GET GetTask
-    Sub-->>Admin: state + phase + phase times + result_bucket/result_key/result_sha256
+    Sub-->>Admin: state + phase + phase times + result_bucket/result_key/result_ciphertext_sha256
     Admin->>Sub: GET GetTaskResult
     Sub->>OS: get object
     Sub->>Sub: verify sha256
@@ -240,7 +240,7 @@ At each poll, the Agent goes through the records of the parts that have ended. I
 - 404 `task_not_found`: the task belongs to another TRE, or does not exist.
 - 409 `invalid_transition`: the task has not ended.
 
-The orchestrator records what the hospital declares. It can't check a deletion.
+The orchestrator records what the hospital declares. It can't check a deletion. The audit trail and the audit-log entry leave out the `result` item's `sha256`: it is the plaintext's hash, of a rejected result too.
 
 ### Reading a study
 
@@ -267,8 +267,7 @@ The orchestrator records what the hospital declares. It can't check a deletion.
   "versions": [1, 2],
   "hospitals": [
     { "tre": "hosp-a", "task_id": "0b9a3c4e-6f1d-4c1e-9a52-3d7b8e2f1a10", "phase": "released", "state": "COMPLETE",
-      "times": { "queued_at": "…", "running_at": "…", "waiting_for_output_approval_at": "…", "released_at": "…" },
-      "result_sha256": "<sha256 of the released file>" },
+      "times": { "queued_at": "…", "running_at": "…", "waiting_for_output_approval_at": "…", "released_at": "…" } },
     { "tre": "hosp-b", "task_id": "7c2d1e0f-3a4b-4c5d-8e9f-0a1b2c3d4e5f", "phase": "queued", "state": "QUEUED",
       "times": { "queued_at": "…" } }
   ]
@@ -278,7 +277,7 @@ The orchestrator records what the hospital declares. It can't check a deletion.
 - `state` is `open`, `canceling` or `ended`, and `outcome`, `outcome_reason`, `outcome_message` and `outcome_at` are set once the version is decided (see "Studies and versions"). `deadline_at` is fixed at intake. `canceled_at` is `outcome_at` when a person stopped the version (`canceled_by_researcher`, `halted_by_administrator`, `canceled_by_orchestrator`); not for `permit_revoked` or `permit_ended`. `stopped_by` and `stop_reason` say who stopped it and why, when that was a named person. `ready_at`, `aggregation_started_at`, `aggregation_error_code` and `result_sha256` follow the pooling (see "Pooling the results").
 - None of this is a TES state. Each hospital's `state` is. When the TES API for studies comes (ANZE-6134), a version maps to the standard states without new ones: `open` → `RUNNING`, `canceling` → `CANCELING` (whatever the outcome, until every hospital has confirmed its cleanup; a hospital that never comes back leaves the version there, which blocks nothing), then by the outcome: `ready_for_aggregation` → `RUNNING`, `result_ready` → `COMPLETE`, `failed` → `EXECUTOR_ERROR` for a failure of the researcher's code or `SYSTEM_ERROR` (`invalid_task`, `image_not_approved`, `run_failed`, `internal_error`, `aggregation_timeout`), and `incomplete` or `canceled` → `CANCELED`, each with the reason or error code in metadata, as a rejected part is `CANCELED` with its `error_code` today.
 - `versions` lists every version number of the study; only `GetStudy` sends it.
-- `hospitals` is in `fed.sites` order. `phase`, `state` and `times` are each hospital's task phase, TES state and `<phase>_at` times, as in "Task phases and state". `error_code` is there for a rejected or failed part, `result_sha256` for a released one, and `scan_rules_version` and `scan_rules_sha256` for a part whose code was scanned (see "Code scan"). Result content never is; read it with `GetTaskResult` and the part's `task_id`.
+- `hospitals` is in `fed.sites` order. `phase`, `state` and `times` are each hospital's task phase, TES state and `<phase>_at` times, as in "Task phases and state". `error_code` is there for a rejected or failed part, and `scan_rules_version` and `scan_rules_sha256` for a part whose code was scanned (see "Code scan"). Result content never is, nor a hospital's result hash: a small result could be guessed from it.
 
 ### Cancelling a study version
 
@@ -377,13 +376,13 @@ The permit's end. A version still `ready_for_aggregation` when its data permit e
   "outcome": "result_ready", "outcome_reason": "all_final", "outcome_message": "…", "outcome_at": "…",
   "ready_at": "…", "aggregation_started_at": "…", "aggregation_error_code": null, "result_sha256": "<hex>",
   "hospitals": [
-    { "tre": "hosp-a", "task_id": "…", "result_sha256": "<hex>", "acro_evidence_sha256": "<hex>", "contributed": true,
-      "signature": "<compact JWS>", "signature_kid": "hosp-a:1", "key_fingerprint": "SHA256:<base64url>",
+    { "tre": "hosp-a", "task_id": "…", "result_ciphertext_sha256": "<hex>", "contributed": true,
+      "signature_kid": "hosp-a:1", "key_fingerprint": "SHA256:<base64url>",
       "phases": [ { "phase": "queued", "at": "…" }, { "phase": "running", "at": "…" },
                   { "phase": "waiting_for_output_approval", "at": "…" }, { "phase": "released", "at": "…" } ],
       "cleanup": [ { "item": "dataset_copy", "action": "deleted", "sha256": "<hex>", "at": "…" },
-                   { "item": "result", "action": "kept", "sha256": "<hex>", "at": "…" } ] },
-    { "tre": "hosp-b", "task_id": "…", "result_sha256": null, "acro_evidence_sha256": null, "contributed": false,
+                   { "item": "result", "action": "kept", "sha256": null, "at": "…" } ] },
+    { "tre": "hosp-b", "task_id": "…", "result_ciphertext_sha256": null, "contributed": false,
       "not_contributed_reason": "rejected_at_output_approval",
       "phases": [ …, { "phase": "rejected_at_output_approval", "at": "…", "error_code": "rejected_by_reviewer" } ] }
   ],
@@ -395,9 +394,9 @@ The permit's end. A version still `ready_for_aggregation` when its data permit e
 }
 ```
 
-For each hospital, `contributed` says whether its result went into the study's result (pooled, or released on its own when the study names one hospital). When it didn't, `not_contributed_reason` says why: `rejected_by_input_checks`, `rejected_at_output_approval`, `failed`, `timed_out` (its run hit `MaxRunMinutes`, or it was still working when the study's deadline passed; the deadline is recorded as `study_deadline` on its `canceling` or `canceled` phase, so this holds even if the version is stopped otherwise before it is pooled), `canceled` (the researcher, DAAMS's administrator, the permit or the orchestrator stopped the version, or too few hospitals could still release: outcome reason `minimum_unreachable`; also while its hospital is still confirming the cancel), `no_pooled_result` (it released, but the version ended without a result) or `not_finished` (the version has no outcome yet, or is waiting to be pooled). `acro_evidence_sha256` is the SHA-256 of its result's ACRO evidence, `result.acro` exactly as the hospital wrote it, reported by the aggregator when it decrypts the result (Submission can't read it): null when the result has none, and for a version that never reached the aggregator. `result_sha256` already covers the whole result; this one names the evidence alone, so it can be recomputed from the decrypted result.
+For each hospital, `contributed` says whether its result went into the study's result (pooled, or released on its own when the study names one hospital). When it didn't, `not_contributed_reason` says why: `rejected_by_input_checks`, `rejected_at_output_approval`, `failed`, `timed_out` (its run hit `MaxRunMinutes`, or it was still working when the study's deadline passed; the deadline is recorded as `study_deadline` on its `canceling` or `canceled` phase, so this holds even if the version is stopped otherwise before it is pooled), `canceled` (the researcher, DAAMS's administrator, the permit or the orchestrator stopped the version, or too few hospitals could still release: outcome reason `minimum_unreachable`; also while its hospital is still confirming the cancel), `no_pooled_result` (it released, but the version ended without a result) or `not_finished` (the version has no outcome yet, or is waiting to be pooled). `result_ciphertext_sha256` is the SHA-256 of the file the hospital released, its result encrypted to the aggregator: the file name of the `released-key` the hospital records in its own bucket. The trail never shows the plaintext's hash, the ACRO evidence's hash (which the aggregator reports and Submission keeps), or a hash of the result in `cleanup`: a small result could be guessed from any of them.
 
-`signature`, `signature_kid` and `key_fingerprint` are the hospital's signature on its release, the key it was signed with, and that key's fingerprint (absent without a release). If the key was removed later, `key_removed_at` and `key_removal_reason` (`rotated` or `compromised`) say when and why. A result signed before its key was removed as `compromised` is for the reader to judge. `GetTask` shows `signature` and `signature_kid` in the task's metadata. The TES views show `signature_kid` only: the signature's claims carry the result's hash, which they don't show.
+`signature_kid` and `key_fingerprint` are the key the hospital signed its release with and that key's fingerprint (absent without a release). Submission verified the signature before it stored the result, and the aggregator verifies it again before pooling; the signature itself is not shown, because its claims carry the plaintext's hash. If the key was removed later, `key_removed_at` and `key_removal_reason` (`rotated` or `compromised`) say when and why. A result signed before its key was removed as `compromised` is for the reader to judge. `GetTask` shows `signature_kid` and `result_ciphertext_sha256` in the task's metadata; the TES views show `signature_kid` only.
 
 `cleanup` is the latest clean-up list the hospital reported (see "Reporting the clean-up"): `[]` when it had nothing to clean, and absent when it has not reported yet (a report still pending, or an Agent from before this change).
 

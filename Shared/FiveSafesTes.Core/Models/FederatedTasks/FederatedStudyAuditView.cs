@@ -67,10 +67,11 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         [JsonProperty("task_id")] public Guid TaskId { get; set; }
         [JsonProperty("phases")] public List<FederatedPhaseAudit> Phases { get; set; } = [];
 
-        /// <summary>The hash of the hospital's released result file, when it released one.</summary>
-        [JsonProperty("result_sha256")] public string? ResultSha256 { get; set; }
-        /// <summary>The hash of its result's ACRO evidence (result.acro as written), when it released one with evidence.</summary>
-        [JsonProperty("acro_evidence_sha256")] public string? AcroEvidenceSha256 { get; set; }
+        /// <summary>
+        /// The hash of the file the hospital released (its result encrypted to the aggregator), when it released one: the
+        /// file name of its released-key. Never the plaintext's hash, nor its ACRO evidence's: a small result could be guessed from them.
+        /// </summary>
+        [JsonProperty("result_ciphertext_sha256")] public string? ResultCiphertextSha256 { get; set; }
         /// <summary>Whether its result went into the study's result (pooled, or released on its own for one hospital).</summary>
         [JsonProperty("contributed")] public bool Contributed { get; set; }
         /// <summary>
@@ -80,11 +81,11 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
         [JsonProperty("not_contributed_reason", NullValueHandling = NullValueHandling.Ignore)] public string? NotContributedReason { get; set; }
 
         /// <summary>
-        /// The hospital's signature on its release (a compact JWS over its hashes, docs/node-contract.md), the key it was made
-        /// with and that key's fingerprint, and when and why the key was removed, if it was (a key removed as compromised:
-        /// results it signed before then are for the reader to judge). Absent without a release.
+        /// The key the hospital signed its release with (the orchestrator verified the signature before storing the result),
+        /// that key's fingerprint, and when and why the key was removed, if it was (a key removed as compromised: results it
+        /// signed before then are for the reader to judge). Absent without a release. The signature itself is not shown: its
+        /// claims carry the plaintext's hash.
         /// </summary>
-        [JsonProperty("signature", NullValueHandling = NullValueHandling.Ignore)] public string? Signature { get; set; }
         [JsonProperty("signature_kid", NullValueHandling = NullValueHandling.Ignore)] public string? SignatureKid { get; set; }
         [JsonProperty("key_fingerprint", NullValueHandling = NullValueHandling.Ignore)] public string? KeyFingerprint { get; set; }
         [JsonProperty("key_removed_at", NullValueHandling = NullValueHandling.Ignore)] public DateTime? KeyRemovedAt { get; set; }

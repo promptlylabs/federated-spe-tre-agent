@@ -272,6 +272,7 @@ namespace Submission.Api.Tests
             task.ResultBucket = "b";
             task.ResultKey = "k";
             task.ResultSha256 = new string('a', 64);
+            task.ResultCiphertextSha256 = new string('c', 64);
             task.MoveTo(FederatedTaskPhase.Queued, T0);
             task.MoveTo(FederatedTaskPhase.Released, T0.AddMinutes(3));
 
@@ -279,7 +280,8 @@ namespace Submission.Api.Tests
 
             Assert.Equal("b", log.Metadata["result_bucket"]);
             Assert.Equal("k", log.Metadata["result_key"]);
-            Assert.Equal(new string('a', 64), log.Metadata["result_sha256"]);
+            Assert.Equal(new string('c', 64), log.Metadata["result_ciphertext_sha256"]);
+            Assert.DoesNotContain(log.Metadata, kv => kv.Value == new string('a', 64));
             Assert.True(log.Metadata.ContainsKey("released_at"));
             Assert.Equal(new DateTimeOffset(T0.AddMinutes(3)), log.EndTime);
         }

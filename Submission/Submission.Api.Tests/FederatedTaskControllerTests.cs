@@ -187,6 +187,8 @@ namespace Submission.Api.Tests
             var entries = db.AuditLogs.Where(a => a.LogType == FiveSafesTes.Core.Models.LogType.FederatedCleanupReported).ToList();
             Assert.Equal(2, entries.Count);
             Assert.All(entries, e => Assert.Contains(task.StudyVersion!.VersionId.ToString(), e.HistoricFormData));
+            // The result's hash is its plaintext's: the trail shows the entries, so they don't carry it.
+            Assert.All(entries, e => Assert.DoesNotContain(new string('d', 64), e.HistoricFormData));
         }
 
         private static FederatedTask SeedTask(ApplicationDbContext db, int treId, TesState state, TesTask? task = null, string? treName = null, FederatedStudyVersion? version = null)
@@ -1269,13 +1271,16 @@ namespace Submission.Api.Tests
             var seeded = SeededTask(db);
             var bytes = ValidResult(seeded);
 
-            await ReportComplete(AgentControllerFor(db, "tre-a-client"), seeded, bytes);
+            var approved = new string('a', 64);
+            await ReportComplete(AgentControllerFor(db, "tre-a-client"), seeded, bytes, approvedSha: approved);
 
             var task = await GetTask(db, seeded.TaskId);
             Assert.Equal(TesState.COMPLETEEnum, task.State);
             var metadata = task.Logs![0].Metadata;
             Assert.Equal("federated-results", metadata["result_bucket"]);
-            Assert.Equal(FederatedResultDocumentJson.Sha256Hex(bytes), metadata["result_sha256"]);
+            // The stored file's hash, not the plaintext's: a small result could be guessed from it, as from the signature's claims.
+            Assert.Equal(FederatedResultDocumentJson.Sha256Hex(bytes), metadata["result_ciphertext_sha256"]);
+            Assert.DoesNotContain(metadata, kv => kv.Value == approved || kv.Key is "result_sha256" or "signature");
         }
 
         [Fact]
@@ -1929,8 +1934,8 @@ namespace Submission.Api.Tests
             Assert.Equal(new[] { 1 }, view.Versions);
             Assert.Equal(new[] { "tre-a", "tre-b" }, view.Hospitals.Select(h => h.Tre).ToArray());
             Assert.Equal(new[] { "released", "waiting_for_output_approval" }, view.Hospitals.Select(h => h.Phase).ToArray());
-            Assert.Equal(new string('a', 64), view.Hospitals[0].ResultSha256);
-            Assert.Null(view.Hospitals[1].ResultSha256);
+            // No hospital's result hash for DAAMS: a small result could be guessed from it.
+            Assert.DoesNotContain(new string('a', 64), JsonConvert.SerializeObject(view));
             Assert.True(view.Hospitals[1].Times.ContainsKey("waiting_for_output_approval_at"));
         }
 

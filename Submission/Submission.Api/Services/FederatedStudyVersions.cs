@@ -51,7 +51,6 @@ namespace Submission.Api.Services
                         State = p.State,
                         Times = p.PhaseTimes(),
                         ErrorCode = p.Phase == FederatedTaskPhase.Failed || FederatedTaskPhases.IsRejection(p.Phase) ? p.ErrorCode : null,
-                        ResultSha256 = p.Phase == FederatedTaskPhase.Released ? p.ResultSha256 : null,
                         ScanRulesVersion = p.ScanRulesVersion,
                         ScanRulesSha256 = p.ScanRulesSha256
                     })
@@ -192,6 +191,23 @@ namespace Submission.Api.Services
             };
 
         /// <summary>
+        /// A hospital's clean-up items as reported, without the result's hash: it is the plaintext's (of a rejected result
+        /// too), from which a small result could be guessed. The dataset copy's hash stays.
+        /// </summary>
+        private static List<FederatedCleanupItem>? WithoutResultHash(List<FederatedCleanupItem>? items)
+        {
+            foreach (var item in items ?? [])
+            {
+                if (item.Item == FederatedCleanupItem.Result)
+                {
+                    item.Sha256 = null;
+                }
+            }
+
+            return items;
+        }
+
+        /// <summary>
         /// The audit trail of a version. The parts and their phase changes must be loaded; <paramref name="keys"/> holds the
         /// registry's rows for the parts' signing keys, by kid.
         /// </summary>
@@ -229,7 +245,6 @@ namespace Submission.Api.Services
                         var (contributed, reason) = Contribution(p, version);
                         return new FederatedHospitalAudit
                         {
-                        Signature = p.Phase == FederatedTaskPhase.Released ? p.ResultSignature : null,
                         SignatureKid = p.Phase == FederatedTaskPhase.Released ? p.ResultSignatureKid : null,
                         KeyFingerprint = KeyOf(p)?.Fingerprint,
                         KeyRemovedAt = Utc(KeyOf(p)?.RemovedAt),
@@ -246,11 +261,10 @@ namespace Submission.Api.Services
                                 Actor = PhaseActor(version, p, c, i == 0 ? null : Ordered(p.PhaseChanges)[i - 1])
                             })
                             .ToList(),
-                        ResultSha256 = p.Phase == FederatedTaskPhase.Released ? p.ResultSha256 : null,
-                        AcroEvidenceSha256 = p.Phase == FederatedTaskPhase.Released ? p.AcroEvidenceSha256 : null,
+                        ResultCiphertextSha256 = p.Phase == FederatedTaskPhase.Released ? p.ResultCiphertextSha256 : null,
                         Contributed = contributed,
                         NotContributedReason = reason,
-                        Cleanup = p.CleanupJson is null ? null : JsonConvert.DeserializeObject<List<FederatedCleanupItem>>(p.CleanupJson)
+                        Cleanup = p.CleanupJson is null ? null : WithoutResultHash(JsonConvert.DeserializeObject<List<FederatedCleanupItem>>(p.CleanupJson))
                         };
                     })
                     .ToList()
