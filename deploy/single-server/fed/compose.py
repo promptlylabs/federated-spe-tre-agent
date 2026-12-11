@@ -314,10 +314,13 @@ def _hospital(h, site):
             "command": [
                 f"api=http://egress-api-{n}:8080\n"
                 "until curl -sf $$api/health >/dev/null; do echo 'waiting for the Egress API'; sleep 3; done\n"
-                f"token=$$(curl -sf http://keycloak:8080/realms/{n}-egress/protocol/openid-connect/token "
+                # Keycloak can refuse the first logins right after it starts: try for a minute.
+                "for i in $$(seq 20); do\n"
+                f"  token=$$(curl -sf http://keycloak:8080/realms/{n}-egress/protocol/openid-connect/token "
                 "-d grant_type=password -d client_id=Data-Egress-API --data-urlencode client_secret=$$CLIENT_SECRET "
                 "--data-urlencode username=$$REVIEWER --data-urlencode password=$$REVIEWER_PASSWORD "
                 "| sed -n 's/.*\"access_token\":\"\\([^\"]*\\)\".*/\\1/p')\n"
+                "  [ -n \"$$token\" ] && break\n  echo \"waiting for a token for $$REVIEWER\"; sleep 3\ndone\n"
                 "[ -n \"$$token\" ] || { echo \"no token for $$REVIEWER\"; exit 1; }\n"
                 "if curl -sf $$api/api/TreCredentials/CheckCredentialsAreValid -H \"Authorization: Bearer $$token\" | grep -qi '\"result\":true'; then\n"
                 "  echo 'egress-app login already stored'; exit 0\nfi\n"
