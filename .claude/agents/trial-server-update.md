@@ -56,7 +56,9 @@ first.
    secret line can reach you. If the exit code is not 0, stop and report the tail.
 7. Check the result:
    - `fed.sh ps --format '{{.Service}} {{.State}} {{.Status}}'`: every long-running service must be `running`. The
-     seeds (`seed-*`) exit; show their exit codes with `fed.sh ps -a`.
+     one-shots (`seed-*`, `node-keys`, `aggregator-keys`) exit; show their exit codes with `fed.sh ps -a`. Each must be
+     0. If `node-keys` is not, show `fed.sh logs --no-log-prefix node-keys | tail -5` (key names and fingerprints only)
+     and stop: RUNBOOK.md, "Node keys", says what Rita does.
    - Vault: `fed.sh exec -T vault vault status -address=http://127.0.0.1:8200 | grep -E '^(Initialized|Sealed)'`. If
      `Sealed` is `true` (Vault was recreated), tell Rita to run `unseal.sh` herself. Do not try to unseal.
    - From this machine: `curl -s -o /dev/null -w '%{http_code}' https://orchestrator.spe-lab.promptlyhealth.ai/v1/service-info`
