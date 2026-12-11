@@ -2,7 +2,7 @@
 
 The orchestrator (Submission.Api) takes a GA4GH TES task for a study and sends it to each hospital (TRE) the task names. The TRE Agent (Agent.Api) at each hospital polls for its part, runs the researcher's Python code on a CSV dataset from the TRE bucket, in a locked-down container, holds the result until a hospital reviewer approves it in the Data Egress app, and then reports the result.
 
-There is no DAAMS signing or approval gate on the orchestrator side yet.
+Before anything reaches a hospital, the orchestrator checks the study's data permit with DAAMS and signs each hospital's task (see "The data permit check" and "Task signing"). A released result travels encrypted to the aggregator and signed by the hospital; only the aggregator can read it, and it pools the results with small-number checks (see "Pooling the results").
 
 To try the flow locally, see [dev/federated](../dev/federated/README.md). It is a Docker Compose stack with both APIs, the Data Egress app, Keycloak, RustFS and a sample dataset.
 
@@ -55,7 +55,7 @@ A decided version stops blocking at once because a hospital whose Agent is gone 
 5. The code runs in a container (see "Running a code task"). The Agent starts it and checks it again at each poll, so a poll never waits for the code. The runner checks the CSV against `schema.json`; a file that is not valid CSV fails with `invalid_dataset`. The result is a JSON file (see "Task state and result").
 6. The Agent saves the file in the TRE bucket `federated-outputs` as `<taskId>.json`. If the file is already there from an earlier poll, the Agent reuses it and does not compute again.
 7. The Agent registers the result with the Data Egress app, then calls `ReportProgress` with the phase `waiting_for_output_approval`. The task stays `RUNNING`. Nothing has left the TRE. See "Output approval".
-8. A hospital reviewer opens the request in the Egress app. The page shows the study ID, the code that ran (image and command) and the result in full, with its SHA-256. The reviewer approves, or rejects with a reason. The Egress app sends the decision to the Agent, which records it in `federated-outputs/<taskId>.review.json`.
+8. A hospital reviewer opens the request in the Egress app. The page shows the study, the researcher and the data permit; the result as tables, with each ACRO cell under 10 people highlighted, and the values the code returned; the code that ran; and how the result is combined. The reviewer clicks "Approve and release", or "Reject…" with a reason. The Egress app sends the decision to the Agent, which records it in `federated-outputs/<taskId>.review.json`.
 9. Right after recording the decision, the Agent acts on it in a background job. The poll acts on a recorded decision too, in case the job could not. On approval it hashes the saved file again. If the hash equals the reviewed SHA-256, it releases the file: `POST /api/FederatedTask/ReportResult` with the file as an upload. Submission checks the caller and the file, and stores it in the orchestrator bucket `federated-results`. The task moves to `released`. On rejection the Agent reports `CANCELED` with `RejectedAt` `output_approval`, the code `rejected_by_reviewer` and the reviewer's reason as the message, and no file. If the saved file no longer matches the reviewed one, or is gone, the Agent reports `SYSTEM_ERROR` with `result_changed_after_review` and no file.
 10. After a release, the Agent compares the SHA-256 that Submission stored with the SHA-256 of its own copy. If they match, it adds the metadata `released-key` and `released-sha256` to the TRE copy.
 11. A `orchestrator-admin` user calls `GET /api/FederatedTask/GetStudyVersion?id=<versionId>` (or `GetStudy`) for the version and each hospital's phase, `GET /api/FederatedTask/GetTask?id=<taskId>` for one hospital's phase, state and where its result is stored, and `GET /api/FederatedTask/GetTaskResult?id=<taskId>` for that hospital's file, encrypted (only the aggregator can read it).
@@ -64,7 +64,7 @@ If the Agent cannot save the file, or the registration with the Egress app fails
 
 The hospital's list (`GET /v1/tasks`, or `GetPendingTasksForTre`) holds the tasks that are not finished: `canceling` first, then `running`, then `queued`, then `waiting_for_output_approval`, oldest first inside each group. For a `waiting_for_output_approval` task the Agent reads the review record and acts on the decision, if there is one (see "Output approval"). A `running` task was marked by an earlier poll that did not finish. The Agent resumes it, and does not report `running` again. If the result file from the earlier poll is in the TRE bucket, the Agent reuses it. Otherwise it runs the task again from the start, so every step the Agent does before it reports must be safe to do twice. The Agent skips, and logs, a pending task in any state other than `QUEUED` or `RUNNING`. A `RUNNING` task is either `running` or `waiting_for_output_approval`; the Agent reads the phase to tell which.
 
-`GetPendingTasksForTre`, `ReportProgress`, `ReportResult` and `ReportCleanup` accept only the TRE Agent's service account (role `tre-admin`); `GET /v1/tasks` and `GET /v1/tasks/{id}` accept it too, for its own parts only. What a hospital node must do is in `docs/node-contract.md`. See "Reporting a result". `Enqueue`, `GetStudy`, `GetStudyVersion`, `Cancel`, `GetTask` and `GetTaskResult` need `orchestrator-admin`.
+`GetPendingTasksForTre`, `ReportProgress`, `ReportResult` and `ReportCleanup` accept only the TRE Agent's service account (role `tre-admin`); `GET /v1/tasks` and `GET /v1/tasks/{id}` accept it too, for its own parts only. What a hospital node must do is in `docs/node-contract.md`. See "Reporting a result". `Enqueue`, `Cancel` and `GetTaskResult` need `orchestrator-admin`; `GetStudy`, `GetStudyVersion`, `GetTask` and `GetStudyAudit` accept `orchestrator-auditor` too (see "Who can call").
 
 ```mermaid
 sequenceDiagram
@@ -141,8 +141,8 @@ sequenceDiagram
     Sub-->>Admin: state + phase + phase times + result_bucket/result_key/result_ciphertext_sha256
     Admin->>Sub: GET GetTaskResult
     Sub->>OS: get object
-    Sub->>Sub: verify sha256
-    Sub-->>Admin: result JSON (attachment)
+    Sub->>Sub: verify the ciphertext's sha256
+    Sub-->>Admin: <taskId>.c4gh (encrypted to the aggregator)
 ```
 
 ### API errors
@@ -157,7 +157,7 @@ Every 4xx from these endpoints has the same JSON body. Its keys are the same as 
 |---|---|---|
 | 400 | `invalid_task` or `invalid_dataset_name` | The request or the task is not valid. This includes a form with an unknown `State` value or a bad `ErrorCode`, and a request over the size limit of `ReportResult` (73728 bytes). |
 | 400 | `invalid_result` | `ReportResult`: `ResultSha256` is missing or not 64 lowercase hex (the file is encrypted and not read). |
-| 400 | `result_too_large` | `ReportResult`: the result file is over 65536 bytes. |
+| 400 | `result_too_large` | `ReportResult`: the encrypted result file is over 66,560 bytes. |
 | 400 | `invalid_signature` | `ReportResult` (`COMPLETE`): the release's `Signature` is missing, is not by a current key of the hospital that sends it, does not verify, or does not match what is sent. Nothing is stored. |
 | 400 | `invalid_key` | `FederatedKeys` `Register` or `Remove`: see "Node keys". |
 | 404 | `task_not_found` | No such task. `ReportProgress` and `ReportResult` also return this for a task that belongs to another TRE. |
@@ -244,7 +244,7 @@ The orchestrator records what the hospital declares. It can't check a deletion. 
 
 ### Reading a study
 
-`GET /api/FederatedTask/GetStudy?studyId=<studyId>[&version=<n>]` returns the study's latest version, or version `n`. `GET /api/FederatedTask/GetStudyVersion?id=<versionId>` returns a version by the ID `Enqueue` gave. Both need `orchestrator-admin`, and answer 404 `study_not_found` for an unknown study, version or ID. This is plain JSON, not TES:
+`GET /api/FederatedTask/GetStudy?studyId=<studyId>[&version=<n>]` returns the study's latest version, or version `n`. `GET /api/FederatedTask/GetStudyVersion?id=<versionId>` returns a version by the ID `Enqueue` gave. Both need `orchestrator-admin` or `orchestrator-auditor`, and answer 404 `study_not_found` for an unknown study, version or ID. This is plain JSON, not TES:
 
 ```json
 {
@@ -275,7 +275,7 @@ The orchestrator records what the hospital declares. It can't check a deletion. 
 ```
 
 - `state` is `open`, `canceling` or `ended`, and `outcome`, `outcome_reason`, `outcome_message` and `outcome_at` are set once the version is decided (see "Studies and versions"). `deadline_at` is fixed at intake. `canceled_at` is `outcome_at` when a person stopped the version (`canceled_by_researcher`, `halted_by_administrator`, `canceled_by_orchestrator`); not for `permit_revoked` or `permit_ended`. `stopped_by` and `stop_reason` say who stopped it and why, when that was a named person. `ready_at`, `aggregation_started_at`, `aggregation_error_code` and `result_sha256` follow the pooling (see "Pooling the results").
-- None of this is a TES state. Each hospital's `state` is. When the TES API for studies comes (ANZE-6134), a version maps to the standard states without new ones: `open` → `RUNNING`, `canceling` → `CANCELING` (whatever the outcome, until every hospital has confirmed its cleanup; a hospital that never comes back leaves the version there, which blocks nothing), then by the outcome: `ready_for_aggregation` → `RUNNING`, `result_ready` → `COMPLETE`, `failed` → `EXECUTOR_ERROR` for a failure of the researcher's code or `SYSTEM_ERROR` (`invalid_task`, `image_not_approved`, `run_failed`, `internal_error`, `aggregation_timeout`), and `incomplete` or `canceled` → `CANCELED`, each with the reason or error code in metadata, as a rejected part is `CANCELED` with its `error_code` today.
+- None of this is a TES state. Each hospital's `state` is. The TES API (see "The TES API") maps a version to the standard states without new ones: `open` → `RUNNING`, `canceling` → `CANCELING` (whatever the outcome, until every hospital has confirmed its cleanup; a hospital that never comes back leaves the version there, which blocks nothing), then by the outcome: `ready_for_aggregation` → `RUNNING`, `result_ready` → `COMPLETE`, `failed` → `EXECUTOR_ERROR` for a failure of the researcher's code or `SYSTEM_ERROR` (`invalid_task`, `image_not_approved`, `run_failed`, `internal_error`, `aggregation_timeout`), and `incomplete` or `canceled` → `CANCELED`, each with the reason or error code in metadata, as a rejected part is `CANCELED` with its `error_code` today.
 - `versions` lists every version number of the study; only `GetStudy` sends it.
 - `hospitals` is in `fed.sites` order. `phase`, `state` and `times` are each hospital's task phase, TES state and `<phase>_at` times, as in "Task phases and state". `error_code` is there for a rejected or failed part, and `scan_rules_version` and `scan_rules_sha256` for a part whose code was scanned (see "Code scan"). Result content never is, nor a hospital's result hash: a small result could be guessed from it.
 
@@ -349,7 +349,7 @@ The researcher only ever gets the pooled result, so the small-number rules apply
 - **`aggregate()`'s values** (`result.value`) are not checked for small numbers: `checks.valueChecked` is always `false`, so the DAAMS export reviewer knows to check them.
 - **The pooled `n`**: a study whose hospitals' `n` add up to less than the minimum is not pooled at all (`small_numbers`, step 3). It is not retryable.
 
-The check protects against accidental disclosure. Code that pads the data it gives ACRO, or changes the evidence, can defeat it; only the reviewers, who see the code, catch that. Only the minimum threshold is applied; ACRO's dominance and p% rules on pooled sums and means come later. SPMS has not set its thresholds yet, so the minimum is ACRO's default, 10.
+The check protects against accidental disclosure. Code that pads the data it gives ACRO, or changes the evidence, can defeat it; only the reviewers, who see the code, catch that. Only the minimum threshold is applied; ACRO's dominance and p% rules on pooled sums and means come later. The minimum, `SmallNumberMinimum` (default 10), matches SPMS's ACRO threshold (`safe_threshold` 10 in the `thresholds.yaml` of SPMS's `jupyter-acro`, which the runner is built on), so researchers see the same rule in the SPE.
 
 Results are values, never files: for a graph, `aggregate()` returns the data behind it (bins and counts, points), and the researcher draws it in the SPE. Learning over several rounds is not supported (`fed.round` is 1).
 
@@ -480,7 +480,7 @@ Registering. After the Agent saves the result, it writes the review record (belo
 
 The Agent calls the Egress API with a client-credentials token of its own Keycloak client in the Egress realm (`FederatedEgressSettings:BaseUrl`, `ClientId` and `ClientSecret`; the service account has the role `tre-admin`), at `ApiEndpoints:EgressApiUrl`. This section is separate from `DataEgressKeyCloakSettings`, which native egress uses, and has no defaults. If any of the three is not set, the Agent does not register the result. It logs an error once per poll and the task keeps its phase.
 
-Deciding. The reviewer sees the study ID, the code (the image and command, then the researcher's `analysis.py` itself) and the result with its SHA-256. In a study with one hospital (`fed.hospitals` is 1), the page says instead "Your result is released on its own": the result is not combined with other hospitals' results, and is released after the small-number checks at the orchestrator and the DAAMS review; it shows `aggregate()` too if the code defines it (or says that it runs but could not be shown on its own), and that values outside ACRO tables are not checked automatically. Otherwise, under the code, "How your result will be combined" shows the researcher's `aggregate()` on its own, with a statement that ACRO tables are checked for small numbers after the hospitals' results are combined, before the researcher sees anything: nothing is withheld at the hospital, so the reviewer decides knowing how the result will be used (see "Small numbers in the pooled result"). The function is taken from the code from the line `def aggregate(` to the next line at column 0. It is shown only when the code defines it once and names `aggregate` nowhere else (Python runs the last binding, so a first definition could be a decoy); otherwise the page says so and points to the full code. The page also says that values outside ACRO tables are not checked automatically. The study details and the data permit are not provided yet; they come with the 5S-Crate (task 4.1). A rejection needs a reason. The Egress app saves the decision first, then calls the Agent's `POST /api/Submission/EgressResults` with the reviewer, the decision time, the reason and the SHA-256 of the bytes the reviewer saw. If that call fails, the Egress API sends the stored decision again once a minute until the Agent takes it, and the request stays in the "Unprocessed" list until then. The reviewer who made it can also send it again with Complete & Close. A saved decision cannot be changed: if the form differs from it, the Egress app refuses and names the stored decision. A 400, 404 or 409 from the Agent's own `EgressResults` handler is final: its body carries `"refusal": "final_refusal_by_tre_agent"`, and the Egress app then closes the request with "The TRE refused this decision", shows that on its page and stops sending it. The same status without that marker (from a proxy, an ingress or a wrong `TreAPISettings:Address`), network errors and other answers are retried. Only one decision per request is saved: the request rows carry Postgres's `xmin` row version, so if two reviewers complete the same request at once, the later save fails and that reviewer gets "This request was just decided by someone else". A stored decision that has not reached the Agent yet can be sent again only by the reviewer who made it.
+Deciding. The reviewer sees the study, the researcher, the data permit and the number of hospitals, as the orchestrator sent them; the result, with each ACRO table as a table (cells under 10 people highlighted, `ReviewResult.SmallCellMinimum`), the values the code returned, the raw JSON and its SHA-256; and the code (the image and command, then the researcher's `analysis.py` itself). In a study with one hospital (`fed.hospitals` is 1), the page says instead "Your result is released on its own": the result is not combined with other hospitals' results, and is released after the small-number checks at the orchestrator and the DAAMS review; it shows `aggregate()` too if the code defines it (or says that it runs but could not be shown on its own), and that values outside ACRO tables are not checked automatically. Otherwise, under the code, "How your result will be combined" shows the researcher's `aggregate()` on its own, with a statement that ACRO tables are checked for small numbers after the hospitals' results are combined, before the researcher sees anything: nothing is withheld at the hospital, so the reviewer decides knowing how the result will be used (see "Small numbers in the pooled result"). The function is taken from the code from the line `def aggregate(` to the next line at column 0. It is shown only when the code defines it once and names `aggregate` nowhere else (Python runs the last binding, so a first definition could be a decoy); otherwise the page says so and points to the full code. The page also says that values outside ACRO tables are not checked automatically. The reviewer decides with "Approve and release" or "Reject…", which asks for the reason; a rejection needs one. The Egress app saves the decision first, then calls the Agent's `POST /api/Submission/EgressResults` with the reviewer, the decision time, the reason and the SHA-256 of the bytes the reviewer saw. If that call fails, the Egress API sends the stored decision again once a minute until the Agent takes it, and the request stays in the "Unprocessed" list until then. The reviewer who made it can also send it again with Complete & Close. A saved decision cannot be changed: if the form differs from it, the Egress app refuses and names the stored decision. A 400, 404 or 409 from the Agent's own `EgressResults` handler is final: its body carries `"refusal": "final_refusal_by_tre_agent"`, and the Egress app then closes the request with "The TRE refused this decision", shows that on its page and stops sending it. The same status without that marker (from a proxy, an ingress or a wrong `TreAPISettings:Address`), network errors and other answers are retried. Only one decision per request is saved: the request rows carry Postgres's `xmin` row version, so if two reviewers complete the same request at once, the later save fails and that reviewer gets "This request was just decided by someone else". A stored decision that has not reached the Agent yet can be sent again only by the reviewer who made it.
 
 For a federated task, `EgressResults` accepts the decision only from the Egress app's own login: the account named in `FederatedTaskSettings:EgressAccount`, with role `data-egress-admin`. Any other caller with a GUID `SubId`, `tre-admin` and other `data-egress-admin` accounts included, gets 403 before the task is looked up, so it cannot tell whether a task has a review. Otherwise it returns 404 for a task with no review record, 400 for a decision with no reviewer, time or SHA-256, or a rejection without a reason, and 409 for a SHA-256 that differs from the registered one, a decision that differs from one already recorded, or a task that was withdrawn. The same decision sent again is accepted with no change. After recording the decision, it queues a Hangfire job (`ActOnDecision`) that releases or rejects the task at once, so a decision does not wait for the task to come up in the poll, which hands out at most 50 tasks. The job is retried if it fails, and the poll acts on a recorded decision too. A `SubId` that is not a GUID runs the native code as before. A GUID with no review record gets 404 and never runs the native code.
 
@@ -518,13 +518,13 @@ Withdrawing. If the saved result changes or disappears while its review is still
 
 ## The TES API
 
-DAAMS, or any GA4GH TES 1.1 client, submits, follows, lists and cancels studies with the standard TES routes. They serve federated studies only: the 5S-TES native tasks are not served (see `docs/5s-tes-fork.md`). Every route except `GET /v1/service-info` needs the role `orchestrator-admin` or `federated-submitter` (see "Who can call" below); the two read routes also accept a hospital's Agent (role `tre-admin` and the TRE's own service account), which sees only its own parts; any other `tre-admin` caller, such as a hospital's human admin, gets 403: that is how a node fetches its work (`docs/node-contract.md`). A call without a token gets 401. No route returns result content.
+DAAMS, or any GA4GH TES 1.1 client, submits, follows, lists and cancels studies with the standard TES routes. They serve federated studies only: the 5S-TES native tasks are not served (see `docs/5s-tes-fork.md`). Every route except `GET /v1/service-info` needs the role `orchestrator-admin` or `federated-submitter` (see "Who can call" below); the two read routes also accept `orchestrator-auditor`, and a hospital's Agent (role `tre-admin` and the TRE's own service account), which sees only its own parts; any other `tre-admin` caller, such as a hospital's human admin, gets 403: that is how a node fetches its work (`docs/node-contract.md`). A call without a token gets 401. No route returns result content.
 
 | Route | What it does |
 |---|---|
 | `GET /v1/service-info` | Anonymous. Names the service ("SPMS federated TES") and, in `description`, the profile: TES 1.1, federated studies only, the required and optional `fed.*` tags. |
 | `POST /v1/tasks` | Submits a study version: the same rules, refusals and audit entry as `Enqueue` (see "Flow" and "The federated TES profile"). Returns `{ "id": "<versionId>" }`. A task without a `fed.sites` tag gets 400 `invalid_task` ("this TES service accepts federated studies only"). Nothing is stored for a refused task. |
-| `GET /v1/tasks/{id}` | A study version by its version ID, as one TES task (below); or one hospital's part by its task ID (a hospital's login: only its own parts), as `GET /api/FederatedTask/GetTask` returns it but without `result_bucket`, `result_key` and `result_sha256`: a small result could be guessed from its hash, and TES clients sit close to the researcher. Unknown: 404 `task_not_found`. |
+| `GET /v1/tasks/{id}` | A study version by its version ID, as one TES task (below); or one hospital's part by its task ID (a hospital's login: only its own parts), as `GET /api/FederatedTask/GetTask` returns it but without `result_bucket`, `result_key`, `result_ciphertext_sha256` and `signature`: a small result could be guessed from its hash, and TES clients sit close to the researcher. Unknown: 404 `task_not_found`. |
 | `GET /v1/tasks` | With a hospital's login: that hospital's unfinished parts, most urgent first, at most 50, no paging (how a node fetches its work). With an admin's: study versions, newest first, as TES tasks; with a submitter's, only its own versions. For admins and submitters, `name_prefix` filters on the task's name, `page_size` is 1–2047 (default 256) and `page_token` is the `next_page_token` of the previous page. `state`, `tag_key` and `tag_value` filter both (for a hospital, within its 50 parts). Hospital parts are not listed; they are in their version's metadata. |
 | `POST /v1/tasks/{id}:cancel` | Cancels a study version, as `Cancel` does (see "Cancelling a study version"); answers `{}`. A version that is `incomplete`, `result_ready` or `failed`: 409 `task_already_finished`. A hospital's task ID: 400 `invalid_task`, naming its version, which is what to cancel. |
 
@@ -534,6 +534,7 @@ DAAMS, or any GA4GH TES 1.1 client, submits, follows, lists and cancels studies 
 - **A submitter** (`federated-submitter`; DAAMS's Keycloak client) can submit (`POST /v1/tasks`), read (`GET /v1/tasks/{id}`), list (`GET /v1/tasks`) and cancel (`POST /v1/tasks/{id}:cancel`) its own study versions and their hospitals' tasks, fetch their pooled result (`GET /api/FederatedTask/GetStudyResult`) and halt them (`POST /api/FederatedTask/Halt`, see "Halting a study version"). Every other route is the admin's: a hospital's own result (`GetTaskResult`), the audit, and the other `/api/FederatedTask` routes.
 - **Ownership** is recorded at intake as the token's Keycloak subject (`sub`), the account's fixed id, not its username. A version recorded before submitters existed has no owner and is the admin's only.
 - **Another submitter's study is not found:** a version, a hospital's task or a pooled result of another submitter gives 404 (`task_not_found`, or `study_not_found` on `/api/FederatedTask`), never 403, so a caller can't tell it exists. Submitting a new version of a study someone else owns also gives 404 `study_not_found`, checked before the permit and the open-version rule, so the answer never depends on DAAMS. A `fed.request_id` already used by another submitter gives 409 `request_id_conflict`, without the other version's ID.
+- **The auditor** (`orchestrator-auditor`) reads every study, its hospitals' tasks and its audit trail (`GET /v1/tasks`, `GET /v1/tasks/{id}`, `GetStudy`, `GetStudyVersion`, `GetTask`, `GetStudyAudit`, `GET /api/FederatedKeys/List`), and nothing else: no result, no submission, no cancel. See `docs/orchestrator-access.md`.
 - **A token with both roles** is the admin.
 - **A study keeps its owner:** a version the admin adds to a submitter's study stays the submitter's, so the submitter still sees it and can submit the next one.
 - **Not TES:** fetching the pooled result and halting a study (`POST /api/FederatedTask/Halt`) are routes of their own. TES has no call to fetch an output (it writes outputs to a URL the client names) and its cancel takes no body.
@@ -629,7 +630,7 @@ Example:
 {
   "executors": [
     {
-      "image": "federated.local/spms-datalake/federated-runner:<RUNNER_VERSION>",
+      "image": "registry.promptly.health/promptly/federated-runner:2.0.1@sha256:e5d407c1afc4fae0cbb68f1ee42dd3fe1aa00f99a99011f866549f56fa1d2cdd",
       "command": ["run-analysis", "/code/analysis.py", "/data/cohort_2024", "/outputs/result.json"]
     }
   ],
@@ -647,7 +648,7 @@ Example:
 }
 ```
 
-The code reaches only the hospitals in `fed.sites`, as it was submitted. The code travels inside the task. Submission checks its hash at intake, and stores the task once for the version and once for each hospital's part. The stored task is init-only in code and EF refuses to save a change to it; bulk updates and raw SQL are not covered by that guard; Submission runs none on this column (the only raw SQL on these rows is in an old migration and does not touch the task). Each Agent gets only its own TRE's tasks, through `GetPendingTasksForTre` with its service account. As part of its profile check, before any input check or data read, the Agent recomputes the hash. If the code no longer matches `fed.code_sha256`, the task is rejected (`rejected_by_input_checks`, `invalid_task`, "tag 'fed.code_sha256' does not match the code"), and no data is read.
+The code reaches only the hospitals in `fed.sites`, as it was submitted. The code travels inside the task. Submission checks its hash at intake, and stores the task once for the version and once for each hospital's part. The stored task is init-only in code and EF refuses to save a change to it; bulk updates and raw SQL are not covered by that guard; Submission runs none on this column (the only raw SQL on these rows is in an old migration and does not touch the task). Each Agent gets only its own TRE's tasks, through `GET /v1/tasks` with its service account. As part of its profile check, before any input check or data read, the Agent recomputes the hash. If the code no longer matches `fed.code_sha256`, the task is rejected (`rejected_by_input_checks`, `invalid_task`, "tag 'fed.code_sha256' does not match the code"), and no data is read.
 
 #### Before submission: what DAAMS runs in the researcher's SPE
 
@@ -819,7 +820,7 @@ A task has a phase. It says where the task is, from intake to release. `GetTask`
 | `running` | `RUNNING` | The Agent has picked the task up. |
 | `waiting_for_output_approval` | `RUNNING` | The result is saved in the TRE and waits for a reviewer's decision in the Egress app. Set by the Agent. |
 | `released` | `COMPLETE` | The result file is stored in the orchestrator. |
-| `rejected_by_input_checks` | `CANCELED` | The task was refused before it ran. The error code is one of `invalid_task`, `image_not_approved`, `unsafe_code`, `invalid_dataset_name`, `dataset_not_found`, `ambiguous_dataset` or `schema_not_found`. |
+| `rejected_by_input_checks` | `CANCELED` | The task was refused before it ran. The error code is one of `invalid_task`, `invalid_signature`, `code_hash_mismatch`, `code_too_large`, `image_not_approved`, `unsafe_code`, `invalid_dataset_name`, `dataset_not_found`, `ambiguous_dataset` or `schema_not_found`. |
 | `rejected_at_output_approval` | `CANCELED` | A reviewer refused the result. The error code is `rejected_by_reviewer` and the message is the reviewer's reason. |
 | `canceling` | `CANCELING` | The orchestrator cancelled a task a hospital had picked up. The hospital is closing the review and removing the result. |
 | `canceled` | `CANCELED` | The task was cancelled: before any hospital picked it up, or after the hospital confirmed its clean-up. |
@@ -831,10 +832,10 @@ The result is in `logs[0].metadata`. Every key and value is a string.
 
 - `phase`: the current phase, as in the table.
 - `<phase>_at` for each phase the task has reached, for example `queued_at` and `running_at`. The value is a UTC time in ISO 8601 form (`O` format). A task rejected before it ran has no `running_at`. `logs[0].start_time` is `running_at`. `logs[0].end_time` is the time of the final phase.
-- On `released`: `result_bucket`, `result_key` and `result_sha256` (where the result file is stored in the orchestrator, and its SHA-256). On a rejection or a failure: `error_code` and `error_message`.
+- On `released`: `result_bucket`, `result_key` and `result_ciphertext_sha256` (where the encrypted result file is stored in the orchestrator, and its SHA-256), and `signature` and `signature_kid` (the hospital's signature and its key). Never the plaintext's hash: a small result could be guessed from it. On a rejection or a failure: `error_code` and `error_message`.
 
 - The values the code returned are in the result file, not in the metadata.
-- `dataset_sha256` is added whenever the Agent read the dataset file, on success and on errors raised after the read (including `invalid_dataset`). It is the lowercase hex SHA-256 of the exact bytes of the CSV. It is absent when the file was not read: every input-check rejection (`invalid_task`, `image_not_approved`, `unsafe_code`, `invalid_dataset_name`, `dataset_not_found`, `ambiguous_dataset`, `schema_not_found`), `tre_renamed`, and `internal_error` before the read. An empty file gives `invalid_dataset` with the hash.
+- `dataset_sha256` is added whenever the Agent read the dataset file, on success and on errors raised after the read (including `invalid_dataset`). It is the lowercase hex SHA-256 of the exact bytes of the CSV. It is absent when the file was not read: every input-check rejection (`invalid_task`, `invalid_signature`, `code_hash_mismatch`, `code_too_large`, `image_not_approved`, `unsafe_code`, `invalid_dataset_name`, `dataset_not_found`, `ambiguous_dataset`, `schema_not_found`), `tre_renamed`, and `internal_error` before the read. An empty file gives `invalid_dataset` with the hash.
 - `round` is always there: the round of the study version the task belongs to (`fed.round`), `1` in the PoC.
 - `scan_rules_version` and `scan_rules_sha256` are added whenever the code scan ran: the version and SHA-256 of the hospital's rule file at the time of the scan (see "Code scan"). They are on released, failed and rejected tasks alike, including an `unsafe_code` rejection, and absent for a task refused before the scan (`invalid_task`, `image_not_approved`). A task that waited for output approval reports the rules it was checked with, even if the hospital changed its rule file in the meantime.
 
@@ -914,7 +915,7 @@ TODO: researcher access scoped by study once study_id → project mapping exists
 | `invalid_transition` | API only (`ReportProgress`). The report asks for an earlier phase. |
 | `task_busy` | API only (`ReportProgress`, `ReportResult`). The report lost a race with other reports three times in a row. Send it again. |
 | `invalid_result` | Submission refused the result file, and the Agent sends it as the code of a follow-up `EXECUTOR_ERROR`; the message names the field. For a code run, the Agent also uses it when `result.json` is not acceptable (message "the run produced a result file the TRE cannot accept"), or when `site_analysis` returned no valid result (message "site_analysis did not return a valid result"). |
-| `result_too_large` | The result file is over 65536 bytes. Set by the Agent's follow-up report after a 400 from Submission. For a code run it is also set when `result.json` is over 65,536 bytes (message "the run produced a result file the TRE cannot accept"), or when the runner reports that the value from `site_analysis` is over 61,440 bytes (message "the result returned by site_analysis is larger than 61,440 bytes"). |
+| `result_too_large` | The encrypted result file is over 66,560 bytes. Set by the Agent's follow-up report after a 400 from Submission. For a code run it is also set when `result.json` is over 65,536 bytes (message "the run produced a result file the TRE cannot accept"), or when the runner reports that the value from `site_analysis` is over 61,440 bytes (message "the result returned by site_analysis is larger than 61,440 bytes"). |
 | `result_not_found` | API only (`GetTaskResult`). The task has no result file. |
 | `task_not_found` | API only, 404. No such task (see "API errors"). |
 | `study_not_found` | API only, 404. No such study, version or version ID, or one of another submitter (also from intake, for a new version of another submitter's study). |
@@ -950,7 +951,7 @@ A TRE that has federated tasks cannot be deleted. The tasks are the record of wh
 
 ### Approved images
 
-Set `FederatedTaskSettings:ApprovedImages` to the executor images that this TRE accepts. For example, as an environment variable: `FederatedTaskSettings__ApprovedImages__0=<registry>/spms-datalake/federated-runner:<version>`. A single value also works, with images separated by commas: `FederatedTaskSettings__ApprovedImages=<registry>/spms-datalake/federated-runner:<version>`. A single value replaces any indexed entries, for example those in `appsettings`. Matching is exact and case-sensitive. Entries are trimmed, and blank entries are ignored.
+Set `FederatedTaskSettings:ApprovedImages` to the executor images that this TRE accepts. For example, as an environment variable: `FederatedTaskSettings__ApprovedImages__0=registry.promptly.health/promptly/federated-runner:<version>@sha256:<digest>`. A single value also works, with images separated by commas: `FederatedTaskSettings__ApprovedImages=registry.promptly.health/promptly/federated-runner:<version>@sha256:<digest>`. A single value replaces any indexed entries, for example those in `appsettings`. Matching is exact and case-sensitive. Entries are trimmed, and blank entries are ignored.
 
 There is no default, because the site approves the images. Only `appsettings.Development*.json` lists the runner image. If the list is not set, the Agent logs an error. A task that fails the profile is still rejected. Other new tasks are not run or reported. They keep their phase and run when the list is set. A task whose result file is already saved still goes on to output approval. Every federated task runs in the runner image, so a list without it rejects every federated task at this TRE with `image_not_approved`. The Agent cannot tell a deliberate refusal from a typo, so at startup it logs an error when the list is set but has no image named `federated-runner` (with any registry prefix and tag).
 
@@ -984,7 +985,7 @@ Semgrep makes the Agent image larger: about 980 MB instead of about 420 MB. The 
 
 ### Runner image
 
-The runner, `<registry>/spms-datalake/federated-runner:<version>` (`federated.local` as the registry on the dev stack; the version is in `images/versions.env`), is the image that a researcher's Python code runs in at the hospital. The researcher's SPE is a notebook that `spms-spe-operator-go` starts from SPMS's `jupyter-acro` (Open Data Hub 2025b, Python 3.12, plus ACRO 1.1.0 with SPMS's thresholds). At the hospital, a version of the same operator on OpenShift will start a locked-down pod from the runner. The runner is built on `jupyter-acro` without its researcher-facing parts (the Jupyter server, JupyterLab, the kernel and their extensions), so it has the SPE's Python, libraries and ACRO thresholds (see the runner README, "Base image"). It has no package installers, and one command: `run-analysis <code.py> <dataset dir> <result.json>`. The command checks the dataset against its `schema.json`, calls the researcher's `site_analysis(df)`, checks the return value and writes `result.json`. No error message contains a data value. The Agent starts it for a code task (see "Running a code task"), so `ApprovedImages` must list it. See [`runner/README.md`](../runner/README.md) for the command, the `result.json` format, the error codes, the pod settings and the tests.
+The runner, `registry.promptly.health/promptly/federated-runner:<version>` (published from this repository; sites approve it by its full name with its digest, see `runner/README.md`, "Publishing to Harbor"; the dev stack builds it locally as `federated.local/spms-datalake/federated-runner:<version>`; the version is in `images/versions.env`), is the image that a researcher's Python code runs in at the hospital. The researcher's SPE is a notebook that `spms-spe-operator-go` starts from SPMS's `jupyter-acro` (Open Data Hub 2025b, Python 3.12, plus ACRO 1.1.0 with SPMS's thresholds). At the hospital, a version of the same operator on OpenShift will start a locked-down pod from the runner. The runner is built on `jupyter-acro` without its researcher-facing parts (the Jupyter server, JupyterLab, the kernel and their extensions), so it has the SPE's Python, libraries and ACRO thresholds (see the runner README, "Base image"). It has no package installers, and one command: `run-analysis <code.py> <dataset dir> <result.json>`. The command checks the dataset against its `schema.json`, calls the researcher's `site_analysis(df)`, checks the return value and writes `result.json`. No error message contains a data value. The Agent starts it for a code task (see "Running a code task"), so `ApprovedImages` must list it. See [`runner/README.md`](../runner/README.md) for the command, the `result.json` format, the error codes, the pod settings and the tests.
 
 ### Output approval
 
@@ -1001,7 +1002,7 @@ Every result waits for a reviewer, so a site must run the Data Egress app (`Egre
 
 ### Agent identity
 
-The Agent must run with the TRE service account: `ConfigInputMethod` is `Upload` for the TRE in the Agent's own database. If it is not, the Agent logs a warning and runs no federated task. The service account is the Keycloak client of the TRE (`Tre.KeycloakClientId`), with the role `tre-admin`.
+The Agent must run with the TRE service account: `ConfigInputMethod` is `Upload` for the TRE in the Agent's own database. If it is not, the Agent logs a warning and runs no federated task. The service account is the Keycloak client of the TRE (`Tre.KeycloakClientId`), with the role `tre-admin`. It logs in with the node's own key, not a client secret: set `SubmissionKeyCloakSettings:PrivateKeyPath` and `KeyId` (`<tre>:<n>`), and register the public key (see "Node keys"). The Agent signs each release with the same key.
 
 ### Buckets and policies
 
@@ -1120,7 +1121,7 @@ What a code task may ask for is set in the section `FederatedTaskSettings`:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `ApprovedRunnerImages` | none | The executor images a code task may use. Exact, case-sensitive match. Set it per deployment, for example `FederatedTaskSettings__ApprovedRunnerImages__0=<registry>/spms-datalake/federated-runner:<version>`; the dev stack's Compose file sets it from `RUNNER_VERSION` in `images/versions.env`. Empty refuses every code task, and Submission logs a warning at start. Outside Development it also warns when an image is in the dev registry `federated.local/`, which hospitals cannot pull. |
+| `ApprovedRunnerImages` | none | The executor images a code task may use. Exact, case-sensitive match. Set it per deployment, for example `FederatedTaskSettings__ApprovedRunnerImages__0=registry.promptly.health/promptly/federated-runner:<version>@sha256:<digest>`; the dev stack's Compose file sets it from `RUNNER_VERSION` in `images/versions.env`. Empty refuses every code task, and Submission logs a warning at start. Outside Development it also warns when an image is in the dev registry `federated.local/`, which hospitals cannot pull. |
 | `MaxCpuCores` | `4` | The largest `resources.cpu_cores`. |
 | `MaxRamGb` | `16` | The largest `resources.ram_gb`. |
 | `MaxDiskGb` | `20` | The largest `resources.disk_gb`. |
@@ -1144,7 +1145,7 @@ The section `DaamsSettings` says where intake checks each study's data permit (s
 | `ApiKey` | none | The orchestrator's key for that API, sent as `X-API-Key`. Never logged. |
 | `TimeoutSeconds` | `1` | The longest one attempt may take; the whole check stays under 5 seconds. |
 
-On the dev stack, a fake DAAMS answers for five permits (see `dev/federated/README.md`).
+On the dev stack, a fake DAAMS answers for seven permits (see `dev/federated/README.md`).
 
 ### DAAMS's client
 
@@ -1154,7 +1155,8 @@ A confidential client in the Orchestrator realm (on the dev stack, `daams`), wit
 
 The aggregator is an Agent.Api deployment with `FederatedTaskSettings:Role = Aggregator` (the default is `Hospital`; any other value stops the Agent at startup). It runs on the research side, not at a hospital, and needs:
 
-- a Keycloak client in the Orchestrator realm whose service account has the realm role `federated-aggregator`, set as `SubmissionKeyCloakSettings` (`ConfigInputMethod` `Upload`, `ClientId`, `ClientSecret`);
+- a Keycloak client in the Orchestrator realm whose service account has the realm role `federated-aggregator`, set as `SubmissionKeyCloakSettings` (`ConfigInputMethod` `Upload`, `ClientId`), logging in with its own key: `PrivateKeyPath` and `KeyId` (`aggregator:<n>`), no client secret (see "Node keys");
+- the crypt4gh private key that every hospital encrypts to: `FederatedTaskSettings:AggregatorPrivateKeyPath` and its `AggregatorKeyPassphrase`, with `Crypt4ghPath` (default `/opt/crypt4gh/bin/crypt4gh`) and `Crypt4ghTimeoutSeconds` (default 60). Without the key it can't decrypt any result, and every version fails with `result_unreadable`. Hospitals configure the matching public key as `AggregatorPublicKeyPath`;
 - `ApiEndpoints:SubmissionApiUrl`;
 - `FederatedTaskSettings:ApprovedImages` (required in this role), `DockerEndpoint`, `MaxRunMinutes`, `MaxConcurrentRuns` and the run limits, as a hospital Agent;
 - `FederatedTaskSettings:SmallNumberMinimum` (default `10`): the fewest people a pooled result and a pooled ACRO cell may be based on (see "Small numbers in the pooled result"). A value below 1 is used as 1, and the Agent logs it at startup. There is no other floor: SPMS runs the aggregator and chooses the value. The spec's refusal of less protective values (§4.6) is deliberately not built;
@@ -1187,14 +1189,14 @@ Integrity:
 
 - The Agent releases a result only if its SHA-256 equals the one the reviewer approved (`object.sha256` in the review record), so `result_sha256` is the SHA-256 shown on the review page.
 - The Agent declares the SHA-256 of the approved plaintext, and Submission stores it as `result_sha256` (it can't compute it: the file is encrypted). The Agent compares it with the SHA-256 of its own copy before it marks the copy as released; the aggregator checks the decrypted result against it before pooling. Submission computes the ciphertext's own hash and names and checks the stored file by it.
-- The TRE copy then has the metadata `released-key` and `released-sha256`. A custodian can show that the released file is byte for byte the TRE copy. The tag can be missing on a released file (see "Reporting a result"). Without it, compare the copy with `result_sha256` from `GetTask`.
+- The TRE copy then has the metadata `released-key` and `released-sha256`. A custodian can show that the released file is byte for byte the TRE copy. The tag can be missing on a released file (see "Reporting a result"). Without it, compare the copy with the approved hash in the review record (`object.sha256` in `<taskId>.review.json`).
 - `GetTaskResult` checks the stored ciphertext against its own hash on every read; the aggregator checks the decrypted result against `result_sha256` (the approved hash) before pooling.
 - Each release carries the hospital's signature over the ciphertext's and the dataset's hashes, made with the hospital's own key (see "Node keys"). Submission refuses a release without a valid signature, and the aggregator checks it again before pooling. A changed stored result or hash no longer matches the signature.
 - Submission logs each accepted release (task id, TRE, size, SHA-256) and never the content.
 
 Known risks:
 
-- There is no automatic disclosure control. A reviewer approves each result, but nothing flags a result based on very few people, or one that gives the exact value of one person. The reviewer must catch it.
+- Automatic disclosure control covers ACRO tables and the pooled `n` only (see "Small numbers in the pooled result"): pooled cells under the minimum are withheld, a study whose pooled `n` is under the minimum is not pooled, and the review page highlights small ACRO cells at each hospital. Other values the code returns are not checked: the hospital's reviewer and the SPMS export reviewer must catch a value about very few people, or one person's exact value.
 - Error reports are not reviewed. Error reports (`EXECUTOR_ERROR`, `SYSTEM_ERROR`, input-check rejections) leave without review. The researcher's code can put data in an exception or in its output, so the Agent never forwards text the code produced: the orchestrator gets a fixed code and message, and the details stay in the TRE logs. The cost is that a researcher sees only the kind of failure (see "Running a code task"). The container's stdout and stderr are never kept.
 - The code scan is not complete. Static analysis of Python can't catch every way to reach the network, files or the system, so code that gets past it still runs only in the locked-down container. `dev/federated/README.md` lists the known gaps of the default rules.
 - The Agent has the Docker socket, which is root-equivalent on the host, and `/outputs` has no size limit beyond the per-file cap. Both are PoC limits (see "Running a code task").
@@ -1206,7 +1208,6 @@ TODO: researcher access scoped by study once study_id → project mapping exists
 
 Planned follow-ups:
 
-- Study details, researcher and data permit on the review page, and the permit checks, from the 5S-Crate (task 4.1).
 - A rule for the TRE name in `SaveTre`.
 - Separate storage credentials for the Agent.
 
@@ -1263,7 +1264,7 @@ A third party can check that a hospital released a result, and which one, withou
 
 1. Log in to the RustFS console with your TRE Keycloak account.
 2. Open the bucket `federated-datasets`.
-3. Use one folder per dataset under `dataset/`. Name it with the GOV-12 dataset name, for example `dataset/cohort_2024/`.
+3. Use one folder per dataset under `dataset/`. Name it with the dataset's id in the Data Holder Portal (a UUID, for example `dataset/3f6c2a1e-8b4d-4c1a-9e2f-5a7b6c8d9e0f/`): DAAMS names that id in the task, and the permit check matches it. A folder with another name is not found (`dataset_not_found`). The TRE must be registered under the NIF (`taxNumber`) that DAAMS puts in `fed.sites`.
 4. Put exactly one lowercase `.csv` file in the folder.
 5. To replace a dataset, upload a file with the same name. It overwrites the old one.
 6. Numbers use `.` as the decimal point, with no thousands separators. A value that is not of its column's type in `schema.json` fails with `schema_mismatch`.

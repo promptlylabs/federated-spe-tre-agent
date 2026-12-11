@@ -392,7 +392,7 @@ Three images, each built from the one before, each with a name it keeps:
 |---|---|---|
 | `jupyter-acro` | `<registry>/spms-datalake/spe-workbench-jupyter-acro:<SPMS_TAG>` | `jupyter-acro/` in Promptly's `spms-spe-workbench-images` at that tag (submodule `upstream/spms-spe-workbench-images`): the Open Data Hub 2025b workbench image (Python 3.12) by digest, plus ACRO 1.1.0 with SPMS's thresholds. It is the image the researcher's SPE runs. |
 | The runtime image | `<registry>/spms-datalake/spe-runtime-jupyter-acro:<SPMS_TAG>` | `jupyter-acro-runtime/` in the same repo: `jupyter-acro` less the Jupyter server, JupyterLab, the kernel and their extensions (its `removed-packages.txt` lists all 23 packages) |
-| The runner | `<registry>/spms-datalake/federated-runner:<RUNNER_VERSION>` | the runtime image, plus `run-analysis`, less every package installer |
+| The runner | `registry.promptly.health/promptly/federated-runner:<RUNNER_VERSION>` (the dev stack builds it as `federated.local/spms-datalake/federated-runner:<RUNNER_VERSION>`) | the runtime image, plus `run-analysis`, less every package installer |
 
 `<registry>` is where the images are published, which SPMS decides. Until then
 it is `federated.local`: `FEDERATED_REGISTRY` in `images/build.sh` and

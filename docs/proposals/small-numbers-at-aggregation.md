@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft for discussion with SPMS and the participating hospitals |
+| Status | First delivery built (ANZE-6142), with encryption to the aggregator (ANZE-6226) and the audit trail (ANZE-6223); the dominance and p% rules and the other next deliveries in section 10 are still open |
 | Date | 2026-11-27 |
 | Scope | Federated SPE: hospitals, orchestrator and aggregator |
 | Jira | ANZE-6142 |
@@ -34,7 +34,7 @@ The usual protection in a Trusted Research Environment (TRE) is statistical disc
 
 ## 3. ACRO
 
-ACRO (Automatic Checking of Research Outputs) is a Python library from the SACRO project, funded by DARE UK. Dev 09 adds ACRO to the SPE image in a fixed version (RF-SAI-02). The hospital runner image uses the same version. Under Dev 09, ACRO is optional for the researcher, and an output without ACRO follows the manual review. SPMS has not set its thresholds yet (Dev 09, PA-11). This proposal uses ACRO 1.1.0 and its default thresholds until SPMS sets them.
+ACRO (Automatic Checking of Research Outputs) is a Python library from the SACRO project, funded by DARE UK. Dev 09 adds ACRO to the SPE image in a fixed version (RF-SAI-02). The hospital runner image uses the same version. Under Dev 09, ACRO is optional for the researcher, and an output without ACRO follows the manual review. SPMS's `jupyter-acro` sets ACRO 1.1.0's thresholds in its `thresholds.yaml` (`safe_threshold` 10); the hospital runner is built on it, and the aggregator's minimum (`SmallNumberMinimum`, default 10) matches.
 
 The researcher builds tables through ACRO, not directly through pandas. The functions have the same arguments as the pandas functions:
 
@@ -197,9 +197,8 @@ This proposal changes layer 1. It keeps layers 2 and 3.
 ### Next deliveries
 
 - The dominance and p% rules on pooled sums and means.
-- The trust conditions in section 6: only the aggregator reads hospital results, every read is audited, and hospital results are deleted after pooling.
+- Deleting hospital results after pooling (the other trust conditions in section 6 are built: only the aggregator reads hospital results, and every read is audited).
 - An automatic check that `aggregate()` does not release one hospital's values unchanged.
-- The number of hospitals in the study, and ACRO's view of each table, in the Egress app.
 - The history of the queries of a study and a limit on runs per study, against differencing (Dev 15 RF-OUT-02 and RF-OUT-03).
 - The SPE templates (`analysis.py` and the notebook) show how to use ACRO. The dry run before submission already gives the code a federated session, as the hospital does.
 

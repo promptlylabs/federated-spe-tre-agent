@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft, 2026-11-27 (ANZE-6134) |
+| Status | Draft, 2026-12-11 (ANZE-6134; key login and signed releases ANZE-6014; signature without the plaintext's hash ANZE-6297) |
 | Owner | Rita Peixoto |
 | For | Hospitals that build their own node, SPMS (to put the obligations in each hospital's agreement), and reviewers |
 
@@ -117,7 +117,7 @@ Our Agent (`Agent/Agent.Api`) does all of the above:
 | Key login (section 2) | `KeycloakCommon` with `ClientAssertion`; the key from `SubmissionKeyCloakSettings` `PrivateKeyPath` and `KeyId` |
 | Signature (1) | `DoFederatedTaskWork` with `TaskSignature` and the keys in `TrustedTaskKeys` |
 | Profile and hash (2), images (3), code scan (4), dataset (5) | `DoFederatedTaskWork`, `SemgrepCodeScanner`, `FederatedInputChecks` |
-| Isolated run (6), no logs kept (7), result format (8) | `DockerCodeRunner` and the runner image `<registry>/spms-datalake/federated-runner:<version>` (`runner/README.md`); in production, SPMS's SPE operator starts the same image with the same rules |
+| Isolated run (6), no logs kept (7), result format (8) | `DockerCodeRunner` and the runner image `registry.promptly.health/promptly/federated-runner:<version>@sha256:<digest>` (`runner/README.md`, "Publishing to Harbor"); in production, SPMS's SPE operator starts the same image with the same rules |
 | Review (9, 10) | Registration with the hospital's Egress app; the reviewer's decision bound to the result's SHA-256; the release signed by `ReleaseSigner` with `ReleaseStatement` |
 | Cancellation and clean-up (12, 13) | `DoFederatedTaskWork`, `CodeExecution` |
 | Clean-up report (14) | The clean-up record `federated-outputs/<taskId>.cleanup.json` (`CleanupRecords`), sent by `DoFederatedTaskWork` |

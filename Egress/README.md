@@ -13,6 +13,18 @@ commit `573be5fc6295bd91417e69b8ddaaeb594a259be2`. This repository adds a review
 step for federated task results, so that the hospital approves each result
 before it leaves.
 
+The federated review page shows the study, the researcher, the data permit and
+the number of hospitals, as the orchestrator sent them; the result, with each
+ACRO table as a table (cells under 10 people highlighted) and the values the
+code returned; the researcher's code; and how the result is combined. The
+reviewer decides with "Approve and release" or "Reject…" (a reason is
+required). The header shows the hospital's name (setting `HospitalName`) and
+the reviewer's menu holds only Sign out. A decision is saved first and sent to
+the hospital's Agent; if that fails, the API sends it again every minute.
+The API clears the result and the code `FederatedReviewSettings:KeepResultDays`
+(default 30) after the decision reached the Agent. The full behaviour is in
+`docs/federated-tasks.md`, "Output approval".
+
 Changes made when forking:
 
 - Upstream's `BL` library is not copied. `BL` is an older copy of what this

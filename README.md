@@ -24,6 +24,9 @@ researcher gets one pooled answer, never one hospital's data.
 - `docs/5s-tes-fork.md`: what this repository takes from 5S-TES and DARE-Control, and what changed.
 - `dev/federated/README.md`: the local dev stack and the demo.
 - `runner/README.md`: the runner image and the researcher's code contract.
+- `Egress/README.md`: the Data Egress app and the hospital reviewer's page.
+- `dev/federated/data/demo/README.md`: the demo's synthetic datasets and the researcher's code.
+- `docs/proposals/`: design proposals (small numbers at pooling).
 
 ## Origin and licence
 
