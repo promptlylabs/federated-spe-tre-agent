@@ -8,8 +8,9 @@ orchestrator is audited. The orchestrator's operator (the operator below) runs t
 that is the research environment's IT. The supplier has no access to it. The document is written as requirements on
 the operator's deployment; section 6 ends with the points each deployment decides.
 
-The aggregator, which runs the researcher's `aggregate()`, is run by the aggregator's operator. That should be the
-research environment: whoever holds the aggregator's key can read every hospital's result. In the pilot the aggregator
+The aggregator, which runs the researcher's `aggregate()`, is run by the aggregator's operator. That must be an entity
+the hospitals trust with their results, because whoever holds the aggregator's key can read every hospital's result. It
+does not have to be the orchestrator's operator. In the pilot the aggregator
 runs on the supplier's server, with synthetic data only (`docs/deployment-guide.md`, "Known limits").
 
 ## 1. Who

@@ -15,7 +15,7 @@ elsewhere (`ORCHESTRATOR=external`).
 | Part | What it is | Runs at | Runs code? |
 |---|---|---|---|
 | Orchestrator | Submission (the API DAAMS and the nodes call), its Keycloak realm `Orchestrator`, Vault Transit (signs every hospital's task), Postgres, an S3 bucket for results | The orchestrator's operator (the research environment's IT) | No |
-| Aggregator | An Agent with the role `Aggregator`: decrypts the hospitals' released results and runs the researcher's `aggregate()` | The aggregator's operator, which should be the research environment (see "Known limits" for the pilot) | Yes, in the runner image |
+| Aggregator | An Agent with the role `Aggregator`: decrypts the hospitals' released results and runs the researcher's `aggregate()` | The aggregator's operator: an entity the hospitals trust with their results, not necessarily the orchestrator's operator (see "Known limits" for the pilot) | Yes, in the runner image |
 | Hospital (TRE) | An Agent (runs the researcher's code on the hospital's dataset), the Egress app (the hospital's reviewers approve each result), an S3 store for the dataset and the review records, Postgres, a Keycloak (or the hospital's identity provider) for its reviewers | Each hospital | Yes, in the runner image |
 | DAAMS | Submits studies and reads the pooled results through Submission's TES API | The research environment | No |
 
@@ -339,10 +339,11 @@ With the orchestrator, the aggregator and at least two hospitals up, and a DAAMS
 ## 9. Known limits
 
 - **Where the aggregator runs.** Whoever runs the aggregator holds the key that decrypts every hospital's result, so
-  the aggregator's operator should be the research environment. In the DAAMS lab pilot the aggregator runs on the
-  supplier's single server, outside the research environment, which is acceptable with synthetic data only. Before real
-  data it moves to the research environment. The Agent starts runs with Docker only, so that means a VM with Docker that
-  the research environment controls; a Kubernetes Job per run would need a new code runner in the Agent.
+  the aggregator's operator must be an entity the hospitals trust with their results. It does not have to be the
+  orchestrator's operator: who it is, is a governance decision. In the DAAMS lab pilot the aggregator runs on the
+  supplier's single server, which is acceptable with synthetic data only. Before real data it moves to the operator
+  chosen. The Agent starts runs with Docker only, so that means a VM with Docker that this operator controls; a
+  Kubernetes Job per run would need a new code runner in the Agent.
 - **Container runtime.** The reference Agent starts runs through the Docker socket, which is root on its host.
   Hospitals that run OpenShift will need a run starter for their platform (a version of the SPE operator). That is
   future work.

@@ -272,9 +272,9 @@ DAAMS talks to the orchestrator directly, inside the research environment: the o
 ### Known limit: the aggregator runs here
 
 In this mode the aggregator, which decrypts each hospital's result to pool them, runs on this server, so whoever
-operates this server could read the hospitals' results. That is acceptable with synthetic data only. Before real data
-the aggregator moves to the research environment, which becomes the aggregator's operator (`docs/deployment-guide.md`,
-"Known limits").
+operates this server could read the hospitals' results. That is acceptable with synthetic data. Before real data the
+aggregator moves to an operator that the hospitals trust with their results. That operator does not have to be the one
+that runs the orchestrator (`docs/deployment-guide.md`, "Known limits").
 
 ## Limits
 
