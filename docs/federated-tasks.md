@@ -359,7 +359,7 @@ The permit's end. A version still `ready_for_aggregation` when its data permit e
 
 **Known limitation:** `aggregate()` is researcher code, so it could pass one hospital's result through unchanged. The hospital's reviewer sees `aggregate()` before approving, and DAAMS export approval checks the pooled result; `result.value` is marked as not checked for small numbers.
 
-**Known limitation: subtraction across versions.** Each study version is pooled, checked and masked on its own; nothing compares it with the study's other versions. So two versions with the same code over different sets of hospitals can isolate one hospital: if version 1 pools A, B and C and version 2 pools A and B, the difference between their pooled results (counts, means, table cells, and the pooled `n`) is C's own, even though C's count is masked in each version (`hospital.<tre>.n`). The researcher receives every approved version, so this is open to them as well as to DAAMS's reviewer. Small-number checks and masking within one version can't close it; only adding calibrated noise to every released result (differential privacy) would, and that is not part of the PoC.
+**Known limitation: subtraction across versions.** Each study version is pooled, checked and masked on its own; nothing compares it with the study's other versions. So two versions with the same code over different sets of hospitals can isolate one hospital: if version 1 pools A, B and C and version 2 pools A and B, the difference between their pooled results (counts, means, table cells, and the pooled `n`) is C's own, even though C's count is masked in each version (`hospital.<tre>.n`). The researcher receives every approved version, so this is open to them as well as to DAAMS's reviewer. Small-number checks and masking within one version can't close it; only adding calibrated noise to every released result (differential privacy) would, and the federated SPE does not do that.
 
 ### Reading a pooled result
 
@@ -424,8 +424,6 @@ The actor of every item, and of every `audit_log` entry (`actor`):
 | `orchestrator` | `orchestrator` | Submission deciding on its own: the study's outcome, the deadline (the hospitals' `canceling`), the aggregation timeout, the permit end (also when the aggregator's poll finds it) |
 | `aggregator` | The aggregator's `preferred_username` | The aggregation starting, failing, and the pooled result stored |
 
-Rows from before the actor was recorded get one when read: a `queued` phase is the submitter's; `canceling` (or `canceled` straight from `queued`) is `stopped_by`'s, or the orchestrator's when that is empty or `orchestrator`; a `failed` with `tre_renamed` is the orchestrator's; any other phase is the hospital's. An entry with no user is the orchestrator's, a stored pooled result the aggregator's, a clean-up report the hospital's.
-
 `audit_log` is the version's entries from the audit log below, oldest first. It keeps a retried aggregation visible (which failure it followed, and who retried) after the version's own fields have moved on, and shows who cancelled.
 
 Without a stored result, `result_sha256` is null and `outcome`, `outcome_reason` and `aggregation_error_code` say why. Reviewer names are not included: they stay in each hospital's review record (`federated-outputs/<taskId>.review.json`); the orchestrator records the decision and its time. `submitted_by` is the submitter's `preferred_username`, recorded from versions submitted after this change.
@@ -472,7 +470,7 @@ The tag can be missing on a released file. This happens when the Agent does not 
 
 Planned follow-ups:
 
-- Re-tag released TRE copies that have no `released-key`.
+- The Agent will re-tag released TRE copies that have no `released-key`.
 
 ## Output approval
 
@@ -482,7 +480,7 @@ Registering. After the Agent saves the result, it writes the review record (belo
 
 The Agent calls the Egress API with a client-credentials token of its own Keycloak client in the Egress realm (`FederatedEgressSettings:BaseUrl`, `ClientId` and `ClientSecret`; the service account has the role `tre-admin`), at `ApiEndpoints:EgressApiUrl`. This section is separate from `DataEgressKeyCloakSettings`, which native egress uses, and has no defaults. If any of the three is not set, the Agent does not register the result. It logs an error once per poll and the task keeps its phase.
 
-Deciding. The reviewer sees the study, the researcher, the data permit and the number of hospitals, as the orchestrator sent them; the result, with each ACRO table as a table (cells under 10 people highlighted, `ReviewResult.SmallCellMinimum`), the values the code returned, the raw JSON and its SHA-256; and the code (the image and command, then the researcher's `analysis.py` itself). In a study with one hospital (`fed.hospitals` is 1), the page says instead "Your result is released on its own": the result is not combined with other hospitals' results, and is released after the small-number checks at the orchestrator and review by the export reviewer; it shows `aggregate()` too if the code defines it (or says that it runs but could not be shown on its own), and that values outside ACRO tables are not checked automatically. Otherwise, under the code, "How your result will be combined" shows the researcher's `aggregate()` on its own, with a statement that ACRO tables are checked for small numbers after the hospitals' results are combined, before the researcher sees anything: nothing is withheld at the hospital, so the reviewer decides knowing how the result will be used (see "Small numbers in the pooled result"). The function is taken from the code from the line `def aggregate(` to the next line at column 0. It is shown only when the code defines it once and names `aggregate` nowhere else (Python runs the last binding, so a first definition could be a decoy); otherwise the page says so and points to the full code. The page also says that values outside ACRO tables are not checked automatically. The reviewer decides with "Approve and release" or "Reject…", which asks for the reason; a rejection needs one. The Egress app saves the decision first, then calls the Agent's `POST /api/Submission/EgressResults` with the reviewer, the decision time, the reason and the SHA-256 of the bytes the reviewer saw. If that call fails, the Egress API sends the stored decision again once a minute until the Agent takes it, and the request stays in the "Unprocessed" list until then. The reviewer who made it can also send it again with Complete & Close. A saved decision cannot be changed: if the form differs from it, the Egress app refuses and names the stored decision. A 400, 404 or 409 from the Agent's own `EgressResults` handler is final: its body carries `"refusal": "final_refusal_by_tre_agent"`, and the Egress app then closes the request with "The TRE refused this decision", shows that on its page and stops sending it. The same status without that marker (from a proxy, an ingress or a wrong `TreAPISettings:Address`), network errors and other answers are retried. Only one decision per request is saved: the request rows carry Postgres's `xmin` row version, so if two reviewers complete the same request at once, the later save fails and that reviewer gets "This request was just decided by someone else". A stored decision that has not reached the Agent yet can be sent again only by the reviewer who made it.
+Deciding. The reviewer sees the study, the researcher, the data permit and the number of hospitals, as the orchestrator sent them; the result, with each ACRO table as a table (cells under 10 people highlighted, `ReviewResult.SmallCellMinimum`), the values the code returned, the raw JSON and its SHA-256; and the code (the image and command, then the researcher's `analysis.py` itself). In a study with one hospital (`fed.hospitals` is 1), the page says instead "Your result is released on its own": the result is not combined with other hospitals' results, and is released after the small-number checks at the aggregator and review by the export reviewer; it shows `aggregate()` too if the code defines it (or says that it runs but could not be shown on its own), and that values outside ACRO tables are not checked automatically. Otherwise, under the code, "How your result will be combined" shows the researcher's `aggregate()` on its own, with a statement that ACRO tables are checked for small numbers after the hospitals' results are combined, before the researcher sees anything: nothing is withheld at the hospital, so the reviewer decides knowing how the result will be used (see "Small numbers in the pooled result"). The function is taken from the code from the line `def aggregate(` to the next line at column 0. It is shown only when the code defines it once and names `aggregate` nowhere else (Python runs the last binding, so a first definition could be a decoy); otherwise the page says so and points to the full code. The page also says that values outside ACRO tables are not checked automatically. The reviewer decides with "Approve and release" or "Reject…", which asks for the reason; a rejection needs one. The Egress app saves the decision first, then calls the Agent's `POST /api/Submission/EgressResults` with the reviewer, the decision time, the reason and the SHA-256 of the bytes the reviewer saw. If that call fails, the Egress API sends the stored decision again once a minute until the Agent takes it, and the request stays in the "Unprocessed" list until then. The reviewer who made it can also send it again with Complete & Close. A saved decision cannot be changed: if the form differs from it, the Egress app refuses and names the stored decision. A 400, 404 or 409 from the Agent's own `EgressResults` handler is final: its body carries `"refusal": "final_refusal_by_tre_agent"`, and the Egress app then closes the request with "The TRE refused this decision", shows that on its page and stops sending it. The same status without that marker (from a proxy, an ingress or a wrong `TreAPISettings:Address`), network errors and other answers are retried. Only one decision per request is saved: the request rows carry Postgres's `xmin` row version, so if two reviewers complete the same request at once, the later save fails and that reviewer gets "This request was just decided by someone else". A stored decision that has not reached the Agent yet can be sent again only by the reviewer who made it.
 
 For a federated task, `EgressResults` accepts the decision only from the Egress app's own login: the account named in `FederatedTaskSettings:EgressAccount`, with role `data-egress-admin`. Any other caller with a GUID `SubId`, `tre-admin` and other `data-egress-admin` accounts included, gets 403 before the task is looked up, so it cannot tell whether a task has a review. Otherwise it returns 404 for a task with no review record, 400 for a decision with no reviewer, time or SHA-256, or a rejection without a reason, and 409 for a SHA-256 that differs from the registered one, a decision that differs from one already recorded, or a task that was withdrawn. The same decision sent again is accepted with no change. After recording the decision, it queues a Hangfire job (`ActOnDecision`) that releases or rejects the task at once, so a decision does not wait for the task to come up in the poll, which hands out at most 50 tasks. The job is retried if it fails, and the poll acts on a recorded decision too. A `SubId` that is not a GUID runs the native code as before. A GUID with no review record gets 404 and never runs the native code.
 
@@ -617,7 +615,7 @@ A code task runs the researcher's Python file with `run-analysis` in an approved
 | `outputs` | Exactly 1: `path` `/outputs/result.json`, `type` `FILE`, `url` `result://`. TES requires a `url`; any real address is refused, so no runtime can upload the result past output approval. The result goes through output approval at the hospital and back to Submission, as for every task. |
 | `volumes` | Must be null or empty. |
 | `resources` | May be left out. If given, `cpu_cores`, `ram_gb` and `disk_gb` must each be more than 0 and at most `MaxCpuCores`, `MaxRamGb` and `MaxDiskGb`. `zones`, `preemptible` and `backend_parameters` must not be set. |
-| `tags` | `fed.sites` lists the hospitals (TREs) the study version goes to, separated by `\|`, for example `hosp-a\|hosp-b`. Each entry is trimmed and lowercased. No TRE, an empty entry, a TRE named twice or more than 20 TREs is refused (`invalid_task`), and so is the whole submission if any entry is not a registered TRE (see "Studies and versions"). `fed.study_id` must not be empty. Both are at most 1024 characters, the limit for strings in the result document. `fed.code_sha256` is required: the lowercase hex SHA-256 of the code's UTF-8 bytes. It must match the code, so the hash the hospital reviews is the hash of the code that runs. `fed.round` is optional and must be `1`: a study version runs one round of analysis, and later rounds (federated learning) come after the PoC. Without it the round is 1. `fed.request_id` is optional: the submitter's key for this submission, 1 to 128 letters, digits or `. _ : -` (see "The TES API", idempotent submission). `fed.permit_id` is the data permit the study runs under, as DAAMS knows it: generated (`PT-HDAB-YYYY-NNNNN`) or typed by hand in Lake Admin, so free text of 1 to 50 characters (UTF-16 code units), slashes and spaces included, not starting or ending with a space, without control, invisible or direction-changing characters (Unicode Cc, Cf, Zl, Zp) or broken Unicode, and with no `.` or `..` between slashes (the number is escaped into one path segment of the DAAMS lookup, a slash as `%2F`, but a proxy that decodes `%2F` before routing would read those as path steps). It is kept exactly as sent. Listing by permit ignores case reliably for ASCII letters; for accented letters it depends on the database's locale. `fed.requested_by` is the researcher behind the study, as DAAMS knows them: 1 to 256 characters, without control characters. Both are required at intake (missing: `invalid_task`), and intake checks the permit with DAAMS (see "The data permit check"); a hospital's part carries both, and its review page shows them, but nodes don't require them, and a node that can't read one leaves it out. `fed.hospitals` is set by the orchestrator on each hospital's part: the number of hospitals in the study, which the hospital's review page shows. A value the submitter sends is replaced. It is informational: nodes don't require or validate it. Tags without the `fed.` prefix are kept and ignored. |
+| `tags` | `fed.sites` lists the hospitals (TREs) the study version goes to, separated by `\|`, for example `hosp-a\|hosp-b`. Each entry is trimmed and lowercased. No TRE, an empty entry, a TRE named twice or more than 20 TREs is refused (`invalid_task`), and so is the whole submission if any entry is not a registered TRE (see "Studies and versions"). `fed.study_id` must not be empty. Both are at most 1024 characters, the limit for strings in the result document. `fed.code_sha256` is required: the lowercase hex SHA-256 of the code's UTF-8 bytes. It must match the code, so the hash the hospital reviews is the hash of the code that runs. `fed.round` is optional and must be `1`: a study version runs one round of analysis, and later rounds (federated learning) are not supported. Without it the round is 1. `fed.request_id` is optional: the submitter's key for this submission, 1 to 128 letters, digits or `. _ : -` (see "The TES API", idempotent submission). `fed.permit_id` is the data permit the study runs under, as DAAMS knows it: generated (`PT-HDAB-YYYY-NNNNN`) or typed by hand in Lake Admin, so free text of 1 to 50 characters (UTF-16 code units), slashes and spaces included, not starting or ending with a space, without control, invisible or direction-changing characters (Unicode Cc, Cf, Zl, Zp) or broken Unicode, and with no `.` or `..` between slashes (the number is escaped into one path segment of the DAAMS lookup, a slash as `%2F`, but a proxy that decodes `%2F` before routing would read those as path steps). It is kept exactly as sent. Listing by permit ignores case reliably for ASCII letters; for accented letters it depends on the database's locale. `fed.requested_by` is the researcher behind the study, as DAAMS knows them: 1 to 256 characters, without control characters. Both are required at intake (missing: `invalid_task`), and intake checks the permit with DAAMS (see "The data permit check"); a hospital's part carries both, and its review page shows them, but nodes don't require them, and a node that can't read one leaves it out. `fed.hospitals` is set by the orchestrator on each hospital's part: the number of hospitals in the study, which the hospital's review page shows. A value the submitter sends is replaced. It is informational: nodes don't require or validate it. Tags without the `fed.` prefix are kept and ignored. |
 | `name`, `description` | Accepted and ignored. |
 
 The dataset name must match `^[a-z0-9][a-z0-9_-]{0,62}$`.
@@ -838,7 +836,7 @@ The result is in `logs[0].metadata`. Every key and value is a string.
 
 - The values the code returned are in the result file, not in the metadata.
 - `dataset_sha256` is added whenever the Agent read the dataset file, on success and on errors raised after the read (including `invalid_dataset`). It is the lowercase hex SHA-256 of the exact bytes of the CSV. It is absent when the file was not read: every input-check rejection (`invalid_task`, `invalid_signature`, `code_hash_mismatch`, `code_too_large`, `image_not_approved`, `unsafe_code`, `invalid_dataset_name`, `dataset_not_found`, `ambiguous_dataset`, `schema_not_found`), `tre_renamed`, and `internal_error` before the read. An empty file gives `invalid_dataset` with the hash.
-- `round` is always there: the round of the study version the task belongs to (`fed.round`), `1` in the PoC.
+- `round` is always there: the round of the study version the task belongs to (`fed.round`), always `1`: a study version runs one round.
 - `scan_rules_version` and `scan_rules_sha256` are added whenever the code scan ran: the version and SHA-256 of the hospital's rule file at the time of the scan (see "Code scan"). They are on released, failed and rejected tasks alike, including an `unsafe_code` rejection, and absent for a task refused before the scan (`invalid_task`, `image_not_approved`). A task that waited for output approval reports the rules it was checked with, even if the hospital changed its rule file in the meantime.
 
 ### How the phases fit the standards
@@ -886,7 +884,7 @@ The file is stored under the key `<treId>/<taskId>/<sha256>.c4gh` in the orchest
 
 Planned follow-ups:
 
-- Researcher access scoped by study, once a mapping from `study_id` to project exists.
+- Researchers' access will be scoped by study, once a mapping from `study_id` to project exists.
 
 ### Error codes
 
@@ -963,7 +961,7 @@ The input checks run on every poll until the task's result file is saved, so a r
 
 ### Code scan
 
-Before the dataset is touched, the Agent scans the researcher's code with [Semgrep](https://semgrep.dev) and the hospital's rule file. It is an automatic, explainable refusal on top of the locked-down run (no network, read-only file system, no capabilities; see "Running a code task"), not the only barrier: static analysis of Python can't prove code harmless. No LLM takes part.
+Before the dataset is touched, the Agent scans the researcher's code with [Semgrep](https://semgrep.dev) and the hospital's rule file. It is an automatic, explainable refusal on top of the locked-down run (no network, read-only file system, no capabilities; see "Running a code task"), not the only barrier: static analysis of Python can't prove code harmless.
 
 The rules belong to the hospital. The Agent ships a default rule file (`Agent/Agent.Api/ScanRules/default.yaml`, version `2026-12-2`): an allowed list of imports, and forbidden calls even through allowed modules (code made from text, starting processes, file access, and back doors in allowed packages). `dev/federated/README.md` ("Code-scan rules") lists what the default rules cover and what they don't, and how to test a rule file. A hospital may use its own file, so the same code may pass at one hospital and be refused at another.
 
@@ -1113,7 +1111,7 @@ Submission.Api keeps result files in its own RustFS, not in the TRE and not in t
 
 Planned follow-ups:
 
-- Store results in the project's output bucket, once a mapping from `study_id` to project exists.
+- Results will be stored in the project's output bucket, once a mapping from `study_id` to project exists.
 
 ### Code-task intake settings
 
@@ -1208,9 +1206,9 @@ Known risks:
 
 Planned follow-ups:
 
-- Researcher access scoped by study, once a mapping from `study_id` to project exists.
-- A rule for the TRE name in `SaveTre`.
-- Separate storage credentials for the Agent.
+- Researchers' access will be scoped by study, once a mapping from `study_id` to project exists.
+- Submission's TRE form will enforce the TRE naming rule.
+- The Agent will have storage credentials of its own.
 
 ## Node keys
 
@@ -1225,7 +1223,7 @@ Each hospital's Agent and the aggregator log in to Keycloak with their own key, 
 
 A key is never replaced or deleted, and a key is registered only once: the same public key can't be registered again, for any owner, even after it was removed. A TRE can't be named `aggregator`. Each registration and each removal is an audit entry (`key_registered`, `key_removed`) with the operator. A refused request gets 400 `invalid_key`.
 
-Each hospital's Keycloak client uses Signed JWT authentication with the JWKS address `<FederatedKeys:JwksBaseUrl>/api/FederatedKeys/<tre>/jwks` (setting `FederatedKeys:JwksBaseUrl`, Submission's address as Keycloak reaches it, else `SubmissionApiUrl`). Submission creates new TREs' clients this way, without a secret, and the onboarding file names the client and holds no credential. After each registration or removal, Submission clears Keycloak's key cache (as the `KeycloakAdmin` account, which needs realm-management `manage-realm` for this), so the change takes effect at once. If the clear fails, Submission keeps the change, logs an error, and answers with `keycloak_cache_cleared: false`. Keycloak may then keep using its old list of keys, so a removed key may still log in. Clear the cache again (`POST /admin/realms/<realm>/clear-keys-cache`, or "Clear keys cache" in the realm's settings) until it succeeds. Access tokens issued before a removal stay valid until they expire (5 minutes by default).
+Each hospital's Keycloak client uses Signed JWT authentication with the JWKS address `<FederatedKeys:JwksBaseUrl>/api/FederatedKeys/<tre>/jwks` (setting `FederatedKeys:JwksBaseUrl`, Submission's address as Keycloak reaches it, else `SubmissionApiUrl`). A TRE registered through Submission's TRE form gets its client (`tre-agent-<name>`) this way, without a secret. A deployment that inserts the TRE rows directly uses clients named `tre-<name>` (`docs/deployment-guide.md`, section 4.7). The onboarding file names the client and holds no credential. After each registration or removal, Submission clears Keycloak's key cache (as the `KeycloakAdmin` account, which needs realm-management `manage-realm` for this), so the change takes effect at once. If the clear fails, Submission keeps the change, logs an error, and answers with `keycloak_cache_cleared: false`. Keycloak may then keep using its old list of keys, so a removed key may still log in. Clear the cache again (`POST /admin/realms/<realm>/clear-keys-cache`, or "Clear keys cache" in the realm's settings) until it succeeds. Access tokens issued before a removal stay valid until they expire (5 minutes by default).
 
 Removal:
 
@@ -1263,8 +1261,8 @@ A third party can check that a hospital released a result, and which one, withou
 
 ## Uploader guide
 
-1. Log in to the RustFS console with your TRE Keycloak account.
-2. Open the bucket `federated-datasets`.
+1. Connect an S3 client to the TRE's RustFS with your TRE Keycloak login (STS). The RustFS console also offers a Keycloak login, but it loops for non-admin users (see "Known issue: RustFS console loop").
+2. Use the bucket `federated-datasets`.
 3. Use one folder per dataset under `dataset/`. Name it with the dataset's id in the Data Holder Portal (a UUID, for example `dataset/3f6c2a1e-8b4d-4c1a-9e2f-5a7b6c8d9e0f/`): DAAMS names that id in the task, and the permit check matches it. A folder with another name is not found (`dataset_not_found`). The TRE must be registered under the NIF (`taxNumber`) that DAAMS puts in `fed.sites`.
 4. Put exactly one lowercase `.csv` file in the folder.
 5. To replace a dataset, upload a file with the same name. It overwrites the old one.
@@ -1281,15 +1279,16 @@ A third party can check that a hospital released a result, and which one, withou
 
 You cannot delete files. Ask a RustFS admin if one must be removed. If a folder holds two `.csv` files, tasks fail with `ambiguous_dataset`.
 
-## Deferred SQL datasets
+## SQL datasets
 
-SQL dump datasets are not supported yet. The plan for later:
+A dataset is a CSV file. The Agent does not read SQL dumps.
 
-- A dataset folder may hold a `.sql` dump instead of a CSV. It must be data only: one `CREATE TABLE` and `INSERT INTO ... VALUES` statements.
-- Agent.Api checks every statement before it runs any. Any other statement rejects the whole file with a new code, `invalid_sql_dump`.
+Planned follow-ups:
+
+- A dataset folder can hold a data-only `.sql` dump instead of a CSV: one `CREATE TABLE` and `INSERT INTO ... VALUES` statements.
+- The Agent checks every statement before it runs any. Any other statement rejects the whole file, with the code `invalid_sql_dump`.
 - The dump loads into an isolated in-memory SQLite database. Uploaded SQL never runs against a real database, and never as a query.
-- A plain `pg_dump` will not pass. Export with `--inserts` and remove the `SET` and `SELECT` lines.
-- To turn it on: add `sql` to `FederatedTaskSettings:AllowedExtensions` (this also widens the upload policy) and add a `.sql` branch to the dataset reader.
+- A plain `pg_dump` does not pass. An export with `--inserts`, without the `SET` and `SELECT` lines, does.
 
 ## Known issue: RustFS console loop
 

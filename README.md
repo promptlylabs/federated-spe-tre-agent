@@ -35,7 +35,9 @@ researcher gets one pooled answer, never one hospital's data.
   code to it is a new study version.
 - **DAAMS**: the research environment's data access management system. It grants data permits and submits studies for
   researchers.
-- **Lake Admin**: DAAMS's admin app. The export reviewer reviews each pooled result there before the researcher gets it.
+- **Lake Admin**: DAAMS's administration application. Researchers' studies are submitted, followed and cancelled
+  through it, DAAMS's administrators halt studies in it, and the export reviewer reviews each pooled result there
+  before the researcher gets it. It also serves the data permit API that the orchestrator checks.
 - **Data Holder Portal**: where hospitals describe their datasets. A dataset's id there names it in a study.
 - **NIF**: the Portuguese tax number (número de identificação fiscal). Each hospital is registered under its NIF.
 - **HDAB**: health data access body: the body that approves access to health data for research.
@@ -47,9 +49,21 @@ researcher gets one pooled answer, never one hospital's data.
 - **crypt4gh**: the GA4GH standard for encrypted files. Each hospital encrypts its result with it to the aggregator's
   key.
 - **TES (GA4GH)**: the Task Execution Service API, the standard API that DAAMS uses to submit and follow studies.
+- **Tailscale, tailnet**: the private network that the single-server deployment uses for administrator access. The
+  admin pages are reachable only from it.
+- **The research environment**: the organisation that runs DAAMS, the researchers' SPEs and the orchestrator. Its IT
+  is the orchestrator's operator in this deployment.
+- **The supplier**: the organisation that wrote the federated SPE and maintains this repository. It has no access to
+  the deployed orchestrator.
+- **The export reviewer**: the person at the research environment who reviews each pooled result in Lake Admin
+  before the researcher gets it.
+- **The specification**: the project's requirements specification for the federated SPE.
 
 ## Documentation
 
+- `docs/deployment-guide.md`: the starting point for operators: how to deploy the orchestrator, the aggregator and
+  each hospital.
+- `deploy/single-server/RUNBOOK.md`: how to install and run the single-server deployment.
 - `docs/federated-tasks.md`: how the federated SPE works, its API and its settings.
 - `docs/node-contract.md`: what a hospital's node must do.
 - `docs/orchestrator-access.md`: who can access the orchestrator, and how it is audited.

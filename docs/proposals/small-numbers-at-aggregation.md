@@ -10,16 +10,16 @@
 
 A result that is based on very few patients can identify those patients. Today, only the reviewer at each hospital can stop such a result, by eye.
 
-This proposal uses ACRO, the output-checking tool that Dev 09 adds to the SPE, in its **federated mode**, and applies the small-number rules **after** the hospital results are pooled:
+This proposal uses ACRO, the output-checking tool that the specification's statistical disclosure control item (Dev 09) adds to the SPE, in its **federated mode**, and applies the small-number rules **after** the hospital results are pooled:
 
 1. At each hospital, the researcher's code builds its tables with ACRO. ACRO records the counts and totals behind each table. Nothing is withheld at the hospital.
 2. The reviewer at each hospital approves or rejects the result in the Egress app, as today. The reviewer also sees the `aggregate()` function that will combine the result with the results of the other hospitals.
-3. The orchestrator adds the ACRO evidence of all hospitals together. Then it applies the small-number rules to the **pooled** tables and withholds each cell that fails.
+3. The aggregator adds the ACRO evidence of all hospitals together. Then it applies the small-number rules to the **pooled** tables and withholds each cell that fails.
 4. Values that ACRO did not produce go to the researcher only after the export reviewer has reviewed them, marked "not checked for small numbers".
 
 A cell of 3 patients at one hospital and 9 at another becomes a pooled cell of 12. The pooled cell is safe to release, so the researcher gets it. A rule at each hospital would withhold the 3, and the pooled figure would be wrong.
 
-This design needs a base of trust between the hospitals and the orchestrator, because the orchestrator sees each hospital's counts before they are pooled. Section 6 gives the conditions of that trust.
+This design needs a base of trust between the hospitals and the aggregator, because the aggregator sees each hospital's counts before they are pooled. Section 6 gives the conditions of that trust.
 
 ## 2. The problem
 
@@ -33,7 +33,7 @@ The usual protection in a Trusted Research Environment (TRE) is statistical disc
 
 ## 3. ACRO
 
-ACRO (Automatic Checking of Research Outputs) is a Python library from the SACRO project, funded by DARE UK. Dev 09 adds ACRO to the SPE image in a fixed version (RF-SAI-02). The hospital runner image uses the same version. Under Dev 09, ACRO is optional for the researcher, and an output without ACRO follows the manual review. The research environment's `jupyter-acro` sets ACRO 1.1.0's thresholds in its `thresholds.yaml` (`safe_threshold` 10); the hospital runner is built on it, and the aggregator's minimum (`SmallNumberMinimum`, default 10) matches.
+ACRO (Automatic Checking of Research Outputs) is a Python library from the SACRO project, funded by DARE UK. Dev 09 adds ACRO to the SPE image in a fixed version. The hospital runner image uses the same version. Under Dev 09, ACRO is optional for the researcher, and an output without ACRO follows the manual review. The research environment's `jupyter-acro` sets ACRO 1.1.0's thresholds in its `thresholds.yaml` (`safe_threshold` 10); the hospital runner is built on it, and the aggregator's minimum (`SmallNumberMinimum`, default 10) matches.
 
 The researcher builds tables through ACRO, not directly through pandas. The functions have the same arguments as the pandas functions:
 
@@ -56,7 +56,7 @@ ACRO has two modes:
 - **Standalone mode** applies the rules where the data is. It can withhold the failing cells and recalculate the totals. It marks each table "pass", "review" or "fail" for the reviewer.
 - **Federated mode** does not apply the rules where the data is. It writes the **evidence** for each table: the counts, sums and largest values per cell. A trusted aggregator then applies the rules to the evidence from all sites together.
 
-ACRO 1.1.0 was run on test data to confirm this behavior. ACRO 1.1.0 writes the federated evidence, but it does not include the aggregator. The orchestrator applies ACRO's rules itself, with the same thresholds.
+ACRO 1.1.0 was run on test data to confirm this behavior. ACRO 1.1.0 writes the federated evidence, but it does not include the aggregator. The federated SPE's aggregator applies ACRO's rules itself, with the same thresholds.
 
 ## 4. Security of a result, from start to end
 
@@ -73,16 +73,18 @@ ACRO 1.1.0 was run on test data to confirm this behavior. ACRO 1.1.0 writes the 
 
    The aggregator runs only the code that the hospital saw. It compares the SHA-256 of the code with the value recorded when the study was submitted, and it runs nothing if they differ.
 
-### Between the hospital and the orchestrator
+### Between the hospital and the aggregator
 
-4. **A base of trust.** The hospitals accept that their approved results can contain small counts, and that these go to the orchestrator, under the conditions in section 6.
+4. **A base of trust.** The hospitals accept that their approved results can contain small counts, and that these go to the aggregator, under the conditions in section 6.
 
-### At the orchestrator
+### At the aggregator
 
-5. **Pooling of the ACRO tables.** The orchestrator adds the evidence of the hospitals together and builds each pooled table again. The researcher's code has no part in this step.
-6. **Small-number rules on the pooled tables.** The orchestrator withholds each pooled cell that is less than the minimum, and each zero cell. If a table then has exactly one withheld cell, the orchestrator also withholds the smallest released cell, because the released `n` minus the other cells would give away the withheld one. It recalculates the totals without the withheld cells. It puts the labels of each table in a fixed order, so the order does not show which hospital had a category.
-7. **A pooled `n` that is less than the minimum.** The pooled `n` is the sum of the hospitals' `n`. If it is less than the minimum, the orchestrator releases no pooled result, and the study version ends with its own outcome code.
+5. **Pooling of the ACRO tables.** The aggregator adds the evidence of the hospitals together and builds each pooled table again. The researcher's code has no part in this step.
+6. **Small-number rules on the pooled tables.** The aggregator withholds each pooled cell that is less than the minimum, and each zero cell. If a table then has exactly one withheld cell, the aggregator also withholds the smallest released cell, because the released `n` minus the other cells would give away the withheld one. It recalculates the totals without the withheld cells. It puts the labels of each table in a fixed order, so the order does not show which hospital had a category.
+7. **A pooled `n` that is less than the minimum.** The pooled `n` is the sum of the hospitals' `n`. If it is less than the minimum, the aggregator releases no pooled result, and the study version ends with its own outcome code.
 8. **A record of what was withheld.** The pooled result lists each withheld cell and the minimum that was used.
+
+The orchestrator does not check small numbers. It only masks each hospital's `n` below the minimum in what DAAMS reads.
 
 ### Before the researcher
 
@@ -90,7 +92,7 @@ ACRO 1.1.0 was run on test data to confirm this behavior. ACRO 1.1.0 writes the 
 
 ### A study with one hospital
 
-A study can name a single hospital. Its result is then released on its own, after the same steps 5 to 9: the orchestrator builds the tables from that hospital's ACRO evidence and withholds the small cells, refuses an `n` less than the minimum, marks the other values as not checked, and the export reviewer reviews the result. The researcher's `aggregate()` is optional in such a study. The hospital's reviewer is told on the review page that the result is not combined with other hospitals' results. A study that names several hospitals still needs at least 2 released results, so a result that a reviewer approved to be combined is never released alone.
+A study can name a single hospital. Its result is then released on its own, after the same steps 5 to 9: the aggregator builds the tables from that hospital's ACRO evidence and withholds the small cells, refuses an `n` less than the minimum, marks the other values as not checked, and the export reviewer reviews the result. The researcher's `aggregate()` is optional in such a study. The hospital's reviewer is told on the review page that the result is not combined with other hospitals' results. A study that names several hospitals still needs at least 2 released results, so a result that a reviewer approved to be combined is never released alone.
 
 ## 5. Values that ACRO did not produce
 
@@ -98,7 +100,7 @@ A researcher does not have to use ACRO. This agrees with Dev 09: an output witho
 
 | Values | How they are pooled | Check before the researcher |
 |---|---|---|
-| ACRO tables | The orchestrator pools them from the evidence | The small-number rules (section 4, steps 6 to 8), then the export reviewer |
+| ACRO tables | The aggregator pools them from the evidence | The small-number rules (section 4, steps 6 to 8), then the export reviewer |
 | Other values | The researcher's `aggregate()` | The export reviewer only. The pooled result marks them "not checked for small numbers". |
 
 So the export reviewer knows which part of the pooled result needs the most attention. Researchers who use ACRO get automatic checks against accidental disclosure. ACRO cannot pool medians, standard deviations, percentiles or models. Those values go through `aggregate()`.
@@ -110,13 +112,14 @@ So the export reviewer knows which part of the pooled result needs the most atte
 | Party | Sees | Does not see |
 |---|---|---|
 | Hospital reviewer | The hospital's own result, its ACRO evidence and the `aggregate()` function, before the result leaves the hospital | Other hospitals' results |
-| Orchestrator (aggregator) | Each approved hospital result, including small counts | Patient-level data |
+| Aggregator | Each approved hospital result, including small counts | Patient-level data |
+| Orchestrator | Each hospital result, encrypted to the aggregator, so it can't read it; each hospital's `n`, which the aggregator reports | Patient-level data, any hospital's result in the clear |
 | Export reviewer | The pooled result, with the withheld cells and the values marked "not checked" | Any single hospital's result, any withheld cell |
 | Researcher | The pooled result, after the export reviewer approves it | Any single hospital's result, any withheld cell |
 
 ### Conditions of the trust
 
-The orchestrator must meet these conditions before production use:
+The orchestrator and the aggregator must meet these conditions before production use:
 
 1. **Only the aggregator reads hospital results.** Each hospital encrypts its released result with crypt4gh to the aggregator's public key. The orchestrator stores and passes on ciphertext only, and the aggregator decrypts it to pool it. An administrator of the orchestrator can download a hospital's result file (`GetTaskResult`), but can't read it; the pooled result is readable.
 2. **Hospital results are deleted after pooling.** The orchestrator keeps the pooled result and the audit trail, not the hospital results.
@@ -133,7 +136,7 @@ At the hospital, the main risk is not a small count. The main risk is patient-le
 
 ## 7. What is withheld
 
-The orchestrator applies the minimum threshold and the zero rule to each pooled table. The minimum is a setting of the orchestrator and the aggregator. The default is 10, the `safe_threshold` that the research environment's `jupyter-acro` sets.
+The aggregator applies the minimum threshold and the zero rule to each pooled table. The minimum (`SmallNumberMinimum`) is a setting of the aggregator; the orchestrator has a setting of the same name, with which it masks each hospital's `n`. The default is 10, the `safe_threshold` that the research environment's `jupyter-acro` sets.
 
 | Case | Result |
 |---|---|
@@ -154,7 +157,7 @@ The orchestrator applies the minimum threshold and the zero rule to each pooled 
 | south, F | 3 | 4 | 5 | 12 | 12 |
 | south, M | 2 | 1 | 3 | 6 | withheld |
 
-Each hospital releases its small cells to the orchestrator. The researcher gets "south, F = 12", although that cell is small at every hospital, and no value for "south, M" or "east, M". Two cells are withheld, so the pooled `n` does not give either of them away. The totals count the released cells only.
+Each hospital releases its small cells to the aggregator. The researcher gets "south, F = 12", although that cell is small at every hospital, and no value for "south, M" or "east, M". Two cells are withheld, so the pooled `n` does not give either of them away. The totals count the released cells only.
 
 ## 8. Change to the specification
 
@@ -166,7 +169,7 @@ The federated SPE specification (section 4.7, "Controlo de saídas") has three l
 
 This proposal changes layer 1. It keeps layers 2 and 3.
 
-**What changes.** A node does not withhold small cells automatically. The reviewer at the node approves or rejects the result, with the result, ACRO's evidence and the `aggregate()` function in front of them. The small-number rules apply to the pooled result at the coordinator.
+**What changes.** A node does not withhold small cells automatically. The reviewer at the node approves or rejects the result, with the result, ACRO's evidence and the `aggregate()` function in front of them. The small-number rules apply to the pooled result at the aggregator.
 
 **Why.**
 
@@ -174,7 +177,7 @@ This proposal changes layer 1. It keeps layers 2 and 3.
 - **A gate at the node makes the pooled result wrong.** If a node withholds a cell of 3, the pooled cell loses those 3 patients. If the other nodes have 9, the correct pooled cell is 12 and safe to release, but the researcher gets 9 or nothing.
 - **The node keeps its control.** The node reviewer still decides each release, and now sees how the result will be combined.
 
-**What the node gives in return.** The node trusts the coordinator with small counts, under the conditions in section 6.
+**What the node gives in return.** The node trusts the aggregator with small counts, under the conditions in section 6.
 
 ## 9. What researchers do
 
@@ -206,16 +209,16 @@ This proposal changes layer 1. It keeps layers 2 and 3.
 The proposal does not protect against all disclosure. These risks stay with the human reviewers:
 
 - **Differencing between study versions.** A researcher can submit two versions that differ by one patient and compare the pooled results. The next deliveries add a query history and a limit on runs.
-- **Disclosure from other outputs.** The orchestrator recalculates the totals of a table, but it cannot compare one table with another table.
+- **Disclosure from other outputs.** The aggregator recalculates the totals of a table, but it cannot compare one table with another table.
 - **Values outside ACRO.** The code can return the counts of an ACRO table also as ordinary values. These values go through `aggregate()` and are marked "not checked". The export reviewer must check them.
 - **ACRO runs in the researcher's process.** The ACRO check protects against accidental disclosure, not against a researcher who wants to defeat it. The code can change the evidence, or give ACRO padded data (for example, the real rows plus invented ones) so that every pooled cell reaches the minimum, and then remove the padding from the released numbers. The researcher's code also states each hospital's `n`. Only a person who reads the code catches this: the hospital reviewer, who sees the code, and the export reviewer.
-- **One engine.** The specification asks for one risk engine, shared with Dev 09. The rules of this proposal run in the aggregator. Connecting them to the risk module of Lake Admin is not in this proposal.
+- **One engine.** The specification asks for one risk engine, shared with the SPE's own output checks (Dev 09). The rules of this proposal run in the aggregator. Connecting them to the risk module of Lake Admin is not in this proposal.
 
 ## 12. Open decisions
 
 For the research environment and the hospitals:
 
-1. **The trust model.** Do the hospitals accept that their approved results can contain small counts that go to the orchestrator, under the conditions in section 6? This replaces the gate at the node in the specification's RF-OUT-01 (section 8).
+1. **The trust model.** Do the hospitals accept that their approved results can contain small counts that go to the aggregator, under the conditions in section 6? This replaces the gate at the node in the specification's RF-OUT-01 (section 8).
 2. **The thresholds.** The research environment's `jupyter-acro` sets `safe_threshold` 10, and the aggregator's minimum is the same 10. If the research environment changes its thresholds, `SmallNumberMinimum` changes with them (`runner/README.md`, "Base image").
 3. **Retention.** When does the orchestrator delete hospital results: immediately after pooling, or after a fixed period for audit?
-4. **The aggregator of ACRO.** To be confirmed with the SACRO team: whether they have code that pools the federated evidence of several sites. If they do, a later delivery can use it.
+4. **The aggregator of ACRO.** If SACRO publishes code that pools the federated evidence of several sites, a later delivery can use it.

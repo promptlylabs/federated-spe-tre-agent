@@ -71,8 +71,8 @@ Nothing about them is printed but each node's key name and fingerprint.
 
 ## Copy the code to the server
 
-The server has no access to GitHub. The code is copied to it from a checkout on your machine, with `.git`, so that
-`git log` and the deployed commit work on the server.
+If the server has no access to the repository host, copy the code with rsync from a checkout on your machine, with
+`.git`, so that `git log` and the deployed commit work on the server.
 
 1. In your checkout, check out the commit to deploy. Run `git status` and make sure that there are no local changes.
 2. If the server builds the runner (`RUNNER_IMAGE` is empty), run `git submodule update --init` too.
@@ -81,7 +81,7 @@ The server has no access to GitHub. The code is copied to it from a checkout on 
    the .NET build output (`<folder>/<project>/bin` and `obj`) is left out; `runner/bin` is needed:
 
    ```sh
-   rsync -rlptz --delete --exclude .worktrees --exclude .superpowers --exclude '/*/*/bin/' --exclude '/*/*/obj/' \
+   rsync -rlptz --delete --exclude '/*/*/bin/' --exclude '/*/*/obj/' \
      ./ root@<server>:/opt/federated/src/federated-spe-tre-agent/
    ```
 
@@ -150,8 +150,9 @@ realms do not change. But Orchestrator already exists, so the new hospital's cli
 The role `orchestrator-auditor` reads every study's audit trail and views, never a result file, and changes nothing
 (`docs/orchestrator-access.md`).
 
-The deployment gets the role, and Keycloak's login and admin events, from the dev realm. The dev realm sets no expiry
-for the events, so set it once:
+The deployment gets the role, and Keycloak's login and admin events, from the realm definition shipped in
+`dev/federated/keycloak/`, which the deployment renders from. That definition sets no expiry for the events, so set it
+once:
 
 1. In Keycloak's admin console (tailnet, port 8440), realm Orchestrator: Realm settings > Events. Check that Save
    events is on under User events settings, and that Save events and Include representation are on under Admin events

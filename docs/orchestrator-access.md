@@ -1,7 +1,7 @@
 # Access to the orchestrator
 
 The orchestrator is the coordinating SPE of the federated SPE. It holds every study's code, each hospital's released
-result, every pooled result and the audit trail. The spec puts it under the same access rules as an SPE.
+result, every pooled result and the audit trail. The specification puts it under the same access rules as an SPE.
 
 This document states who may access the orchestrator, what each role can do, which logs record access, and how the
 orchestrator is audited. The orchestrator's operator (the operator below) runs the orchestrator; in this deployment
@@ -49,13 +49,13 @@ These give more than any application role. Hold each only for the operators who 
 | The host or cluster running Submission (and the aggregator, where the same operator runs it) | Everything below; read or change any data; run code as the aggregator | Host or cluster access logs (logins, `exec`, configuration changes) |
 | Postgres (`Orchestrator` database) | Change any row: phases, stored hashes, the audit trail itself | Postgres connection and statement logs for anyone but Submission's own account |
 | The result bucket (`federated-results`) | Read every pooled result (each hospital's is encrypted to the aggregator's key); replace a file (the next read then fails its hash check) | The bucket's access log |
-| The Keycloak admin console | Grant any role, create clients and secrets, change a hospital's client to accept another key, so any access above; it can't make a release that verifies against the hospital's published fingerprint | Keycloak admin events (on in the dev realm: `adminEventsEnabled`, `adminEventsDetailsEnabled`) |
+| The Keycloak admin console | Grant any role, create clients and secrets, change a hospital's client to accept another key, so any access above; it can't make a release that verifies against the hospital's published fingerprint | Keycloak admin events (on in the shipped realm definition: `adminEventsEnabled`, `adminEventsDetailsEnabled`) |
 | Vault (the task-signing key) | Sign a task that every hospital's Agent accepts | Vault's audit device |
 | The aggregator's private key and passphrase | Decrypt every hospital's result | Hold it with the aggregator only, as a secret; the host or cluster access logs |
 
 Each hospital signs its releases with its own key (`docs/federated-tasks.md`, "Node keys"):
 
-- An operator with bucket access, or who changes a stored result's columns, no longer gets past the hospital's
+- An operator with bucket access, or who changes a stored result's columns, can't get past the hospital's
   signature: Submission and the aggregator check it.
 - An operator with Postgres access can still replace a hospital's key in the registry with their own and sign again,
   and the in-system checks then pass, with no audit entry. Only the check against the fingerprint the hospital
@@ -134,7 +134,8 @@ As `orchestrator-auditor`:
   The task-signing key never leaves Vault.
 - The hospitals' and the aggregator's Keycloak clients use Signed JWT with the JWKS address in Submission's key registry
   (`/api/FederatedKeys/<owner>/jwks`), reachable by Keycloak only, not on the public allow-list. Submission's
-  `KeycloakAdmin` account, which creates new TREs' clients, also needs realm-management `manage-realm`, to clear
+  `KeycloakAdmin` account, which creates the client of a TRE registered through Submission's TRE form
+  (`docs/deployment-guide.md`, section 4.7), also needs realm-management `manage-realm`, to clear
   Keycloak's key cache when a key is registered or removed.
 - Backups of Postgres and the result bucket kept at least as long as the retention minimum, with the same access rules
   as the live data.

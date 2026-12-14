@@ -168,7 +168,7 @@ docker compose -f dev/federated/docker-compose.yml --profile demo up -d --build 
 docker compose -f dev/federated/docker-compose.yml --profile demo down -v         # stop all, and delete the data
 ```
 
-Without `--profile demo` the stack is as before: `my-tre`, `other-tre` and the integration tests don't use these hospitals. They share the stack's Keycloak, Postgres server (one database each) and Docker daemon; each Agent labels its code runs with its own name, so no Agent removes another's.
+Without `--profile demo` the three hospitals don't start. `my-tre`, `other-tre` and the integration tests don't use them. They share the stack's Keycloak, Postgres server (one database each) and Docker daemon; each Agent labels its code runs with its own name, so no Agent removes another's.
 
 Notes:
 - **Memory.** With the profile up, the stack needs most of an 8 GB Docker VM. Stop other stacks first; the demo also stops `my-tre`'s Agent and Egress app while it runs, and starts them again at the end.
@@ -178,7 +178,7 @@ Notes:
 
 ## Demo
 
-`demo.sh` runs the PoC's demo on the three hospitals, in plain language, for a recorded or live demo:
+`demo.sh` runs the demo on the three hospitals, in plain language, for a demonstration:
 
 1. **Main path.** A study asks whether people with type 2 diabetes whose HbA1c is poorly controlled are admitted to hospital for a complication more often (`code/dm_control_admissions.py`: admissions per HbA1c band, and an ACRO table of admissions by reason). It is submitted through the TES API as DAAMS's client, with one dataset per hospital: each hospital's own extract, linking its primary care and hospital records. Each hospital checks and runs the code on its own data. The reviewers at A and B approve: their small amputation counts (4 and 3) are highlighted too, but they accept that small cells are withheld after pooling. The reviewer at C blocks its result: its ACRO table has a cell of 2 amputations, and C's own rule is not to release any cell under 10, even one withheld later. The study is pooled from A and B: 2,399 people, admitted at 6.3%, 7.7%, 11.3% and 18.1% by HbA1c band, so the poorly controlled are admitted 2.9 times as often. The 7 amputations are withheld, and with them the next-smallest reason (diabetic foot), so the withheld count can't be worked out from the total. The study's audit records C's rejection. The expected numbers are in `data/demo/README.md`.
 2. **R1.** Code that opens a network connection (`code/open_socket.py`) is refused by every hospital's code scan, before any data is read.
@@ -197,7 +197,7 @@ The demo first checks that the three hospitals are ready (their datasets uploade
 2. Run `./demo.sh --unattended` once to check everything works, then clean the stack again (step 1), so the review pages show only the demo's requests.
 3. In three browser profiles (or private windows), log in to each hospital's review page as its reviewer, so no page stops at a login screen.
 4. Arrange the screen: the terminal and the three pages; large terminal font.
-5. Start recording, then run `./demo.sh`.
+5. Run `./demo.sh`.
 
 ## Code-scan rules
 
@@ -205,7 +205,7 @@ Before the dataset is touched, the Agent scans the researcher's code with Semgre
 
 ### What the default rules refuse
 
-- **Imports not on the allowed list** (`import-not-allowed`). Allowed: `pandas`, `numpy`, `scipy`, `statsmodels`, `math`, `statistics`, `collections`, `itertools`, `functools`, `operator`, `datetime`, `decimal`, `fractions`, `re`, `json`, `typing`, `dataclasses`, `enum`, `warnings`, and their submodules. Anything else is refused, including what nobody thought of (`socket`, `os`, `subprocess`, `requests`, ...). `sklearn` is not on it: no machine learning in the PoC.
+- **Imports not on the allowed list** (`import-not-allowed`). Allowed: `pandas`, `numpy`, `scipy`, `statsmodels`, `math`, `statistics`, `collections`, `itertools`, `functools`, `operator`, `datetime`, `decimal`, `fractions`, `re`, `json`, `typing`, `dataclasses`, `enum`, `warnings`, and their submodules. Anything else is refused, including what nobody thought of (`socket`, `os`, `subprocess`, `requests`, ...). `sklearn` is not on it: the federated SPE runs statistics, not machine learning.
 - **Code made from text, or names put together while it runs** (`dynamic-code`): `eval`, `exec`, `compile`, `__import__`, `importlib`, `globals`, `locals`, `vars`, `breakpoint`; `getattr`/`setattr`/`delattr` unless called directly with a written-out name (so `map(getattr, ...)`, `functools.reduce(getattr, ...)` and `g = getattr` are refused); attributes such as `__class__`, `__subclasses__`, `__globals__`; frame and code-object attributes such as `gi_frame`, `f_builtins`, `f_globals`, `tb_frame`; text (for example a formula or query) that mentions Python's internals, `os.`, `sys.`, `subprocess.` and similar, or calls `eval(`, `open(` and similar, or a function that reads or writes files (`read_csv(`, `to_csv(`, `to_pickle(`, `load(`, `save(` and similar). A statsmodels formula function reached through `getattr` is refused whatever the formula.
 - **Starting programs or using the operating system** (`process-call`): `subprocess`, `os.system`, `os.popen`, `os.exec*`, `os.spawn*`, `fork`, `kill` and the like, also through `getattr` with the name written out.
 - **Reading or writing files** (`file-access`): `open`, pandas `read_*` and the writers (`to_excel`, `to_parquet`, `to_pickle`, ...; `to_csv`, `to_json` and the like only when given a path), numpy `load`/`save`/`loadtxt`/`savetxt`/`genfromtxt`/`fromfile`/`tofile`/`dump`/`DataSource`, scipy `save_npz`/`load_npz`. The code gets its data as `df` and returns a dict; it never needs files.

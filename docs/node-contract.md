@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft, 2026-12-11 (key login and signed releases; signature without the plaintext's hash) |
+| Status | Draft, 2026-12-11 |
 | For | Hospitals that build their own node, the orchestrator's operator (to put the obligations in each hospital's agreement), and reviewers |
 
 The orchestrator's side (who may access it, its roles and logs) is in `docs/orchestrator-access.md`.
@@ -15,7 +15,7 @@ The words **must**, **must not** and **may** are requirements. `docs/federated-t
 
 A node fetches its tasks with the standard GA4GH TES 1.1 `ListTasks` call, receives TES tasks with TES states and the `fed.*` tags, and reports progress and results with two calls of the orchestrator's own. TES has no operation for a node to report back, so those two calls are this profile's extension.
 
-What to claim, and what not: **a standard TES API for submitters, and the TES task format and states for nodes**. Not "TES end to end".
+So the full TES API is the interface between DAAMS and the orchestrator. A node uses TES's `ListTasks` call, task format and states, and reports back with the orchestrator's own two calls.
 
 ## 2. Identity
 
@@ -86,10 +86,10 @@ Error codes and messages come from the fixed list in `docs/federated-tasks.md` (
 
 ### Review and release
 
-9. A person at the hospital must approve every result before it leaves the node. The reviewer must see the researcher's code (including `aggregate()`, which combines the result with the other hospitals' results) and the exact result. The reviewer should also see the researcher and the data permit (`fed.requested_by`, `fed.permit_id`) when the task carries them. When `fed.hospitals` is 1, the reviewer must be told that the result is released on its own, without other hospitals' results (after the small-number checks at the orchestrator and review by the export reviewer).
+9. A person at the hospital must approve every result before it leaves the node. The reviewer must see the researcher's code (including `aggregate()`, which combines the result with the other hospitals' results) and the exact result. The reviewer should also see the researcher and the data permit (`fed.requested_by`, `fed.permit_id`) when the task carries them. When `fed.hospitals` is 1, the reviewer must be told that the result is released on its own, without other hospitals' results (after the small-number checks at the aggregator and review by the export reviewer).
 10. The node must release only the exact bytes the reviewer approved, encrypted with crypt4gh (GA4GH) to the aggregator's public key, with the SHA-256 of the approved bytes (`ResultSha256`); it must never release a result unencrypted. It must report a rejection, with the reviewer's reason, as `CANCELED` at `output_approval`. The aggregator's public key is configured by the hospital, like the orchestrator's signing key.
     The node must sign each release with its own key (section 2), in the form field `Signature`: a compact JWS (`alg` `ES256`, `typ` `JWT`, `kid` the key's name, signature r‖s, base64url). Its payload is the release statement: `task_id` (the part's ID, lowercase), `tre` (lowercase), `ciphertext_sha256` (the SHA-256 of the encrypted file it sends), `dataset_sha256` (the dataset's, as in `DatasetSha256`, or null) and `iat` (Unix seconds). It must not carry the plaintext's hash (`result_sha256`): the orchestrator shows the signature to its admins and auditors, and a small result could be guessed from that hash. The encrypted file (crypt4gh, authenticated) already fixes the plaintext. The orchestrator refuses a release whose signature is missing, is not by one of the hospital's current keys, does not verify, does not match what is sent, or signs any other claim (`400 invalid_signature`). The signature covers the ciphertext's hash, not its bytes, so a stored result can be checked without reading it. The orchestrator shows its admins and auditors the signature, its key and the ciphertext's hash, never the plaintext's hash.
-11. Nothing is withheld automatically at the node: small numbers are checked after pooling, at the orchestrator (`docs/proposals/small-numbers-at-aggregation.md`). The reviewer is the node's protection against patient-level data in a result.
+11. Nothing is withheld automatically at the node: small numbers are checked after pooling, by the aggregator (`docs/proposals/small-numbers-at-aggregation.md`). The orchestrator only masks each hospital's `n` below the minimum in what DAAMS reads. The reviewer is the node's protection against patient-level data in a result.
 
 ### Cancellation and clean-up
 

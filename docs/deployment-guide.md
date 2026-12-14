@@ -160,8 +160,12 @@ Each hospital is a row in Submission's `Tres` table: its name (the NIF) and the 
 name hospitals by this name, Submission knows which hospital is calling from the client, and the key registry accepts
 keys only for a registered TRE.
 
-Insert the rows directly. Submission's own TRE form creates a client with another name (`tre-agent-<name>`) and writes
-its secret to a Vault path this deployment doesn't use.
+There are two ways to register a TRE:
+
+- Submission's TRE form creates the TRE's Keycloak client itself (`tre-agent-<name>`, with no secret) and records the
+  client in Vault through `VaultSettings`.
+- A deployment that doesn't use the form inserts the rows directly, with clients named `tre-<NIF>`. The single-server
+  deployment does this, and its realm already has these clients.
 
 ```sql
 INSERT INTO "Tres" ("Name", "AdminUsername", "About", "FormData", "LastHeartBeatReceived", "KeycloakClientId")

@@ -266,9 +266,8 @@ docker run --rm --platform linux/amd64 --network none --read-only --tmpfs /tmp \
 
 `out/` must exist and be writable by user 1001 (for example `chmod 0777 out`).
 
-In the researcher's SPE, once `run-analysis` is installed in the notebook
-image (PoC task 2.7; nothing installs it there yet), the same command works
-against synthetic data:
+The researcher's SPE notebook image does not install `run-analysis`. Once it
+is installed there, the same command works against synthetic data:
 
 ```sh
 run-analysis analysis.py ./synthetic/cohort ./result.json
