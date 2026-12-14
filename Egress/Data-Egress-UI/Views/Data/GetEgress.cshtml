@@ -81,7 +81,7 @@
                 {
                     <div class="eg-alert warn"><i class="fa-solid fa-triangle-exclamation mt-1"></i>
                         <p>@result.SmallCells @(result.SmallCells == 1 ? "cell describes" : "cells describe") fewer than @ReviewResult.SmallCellMinimum people (highlighted).
-                            Small cells are withheld after pooling, at the orchestrator, before the researcher sees anything; your hospital may still decide not to release them.</p></div>
+                            Small cells are withheld after pooling, by the aggregator, before the researcher sees anything; your hospital may still decide not to release them.</p></div>
                 }
                 <div class="eg-result-grid mt-3">
                     @for (var t = 0; t < result.Tables.Count; t++)
@@ -151,7 +151,7 @@
             {
                 @* fed.hospitals from the orchestrator: no other hospital's result is combined with this one. *@
                 <div class="eg-alert info"><i class="fa-solid fa-circle-info mt-1"></i>
-                    <p>Your hospital is the only one in this study. Your result is not combined with other hospitals' results: it is released on its own, after the small-number checks at the orchestrator and the export review in the research environment.</p></div>
+                    <p>Your hospital is the only one in this study. Your result is not combined with other hospitals' results: it is released on its own, after the small-number checks by the aggregator and the export review in the research environment.</p></div>
                 @if (aggregate != null)
                 {
                     <details class="eg-details" open>
