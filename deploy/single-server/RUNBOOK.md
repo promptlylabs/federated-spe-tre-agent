@@ -317,10 +317,11 @@ old version the same way once its tasks have ended.
 
 ### Known limit: the aggregator runs here
 
-In this mode the aggregator, which decrypts each hospital's result to pool them, runs on a Promptly server, so Promptly
-could read the hospitals' results. That is acceptable with synthetic data. Before real data the aggregator moves to SPMS:
-on Kubernetes, as one Job per run behind the Agent's code runner (not built yet), or on a VM with Docker that SPMS
-controls.
+In this mode the aggregator, which decrypts each hospital's result to pool them, runs on this server, so whoever
+operates this server could read the hospitals' results. That is acceptable with synthetic data. Before real data the
+aggregator moves to an operator that the hospitals trust with their results. That operator does not have to be the one
+that runs the orchestrator. It can run the aggregator on Kubernetes, as one Job per run behind the Agent's code runner
+(not built yet), or on a VM with Docker.
 
 ## Limits
 
