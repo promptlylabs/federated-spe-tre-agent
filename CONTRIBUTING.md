@@ -19,7 +19,7 @@ Never remove or change another project's copyright, licence or `NOTICE` text. If
 
 ## Changes
 
-- One branch per Jira ticket, named after it (`ANZE-<n>-<short-description>`).
+- One branch per change, named after it.
 - Pull requests are titled `type(scope): summary`, with a summary, the key decisions and a test plan.
 - Run the unit suites before asking for review; `dev/federated/README.md` describes the dev stack and the integration
   tests.

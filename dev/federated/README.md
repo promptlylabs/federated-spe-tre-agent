@@ -58,7 +58,7 @@ Keycloak users (the `Orchestrator` realm also keeps login and admin events, as `
 | Realm | User | Password | Role or group |
 |---|---|---|---|
 | `Orchestrator` | `orchestrator-admin` | `OrchestratorAdmin1!` | `orchestrator-admin`: can queue tasks |
-| `Orchestrator` | `orchestrator-auditor` | `OrchestratorAuditor1!` | `orchestrator-auditor`: reads every study's audit trail and TES views, never a result file, and changes nothing (`docs/orchestrator-access.md`). On a stack started before this user existed, recreate Keycloak (`docker compose up -d --force-recreate keycloak`, then restart the Agents) |
+| `Orchestrator` | `orchestrator-auditor` | `OrchestratorAuditor1!` | `orchestrator-auditor`: reads every study's audit trail and TES views, never a result file, and changes nothing (`docs/orchestrator-access.md`). |
 | `Orchestrator` | `tre-admin-my-tre` | `TreAgent1!` | `tre-admin`: a TRE human admin. Only for the negative test that it cannot call the Agent endpoints. The Agent uses the client `tre-my-tre`. |
 | `Orchestrator` | client `tre-my-tre` | key `my-tre:1` (no secret) | service account with `tre-admin`: what the Agent uses to call Submission |
 | `Orchestrator` | client `tre-other-tre` | key `other-tre:1` in `dev/federated/.keys/other-tre.pem` (no secret) | service account with `tre-admin` for `other-tre`, which has no Agent: the integration tests use it to release `other-tre`'s result, so a study pools two hospitals before a second Agent exists |
@@ -81,7 +81,7 @@ curl -s -H "Authorization: Bearer $TOKEN" 'http://localhost:5034/v1/tasks?view=B
 
 The Egress app's clients in `Data-Egress` are `Data-Egress-API` (secret `dev-data-egress-api-secret`, password grant, used by `task.sh`) and `Data-Egress-UI` (secret `dev-data-egress-ui-secret`). Emails to reviewers are switched off.
 
-The `uploader` login through the RustFS console's "TRE Keycloak" button loops. That is a known RustFS console bug (rustfs/console#271), fixed in RustFS console v0.1.38, which RustFS 1.0.4 doesn't include yet. Use the access-key login for now.
+The `uploader` login through the RustFS console's "TRE Keycloak" button loops. That is a known RustFS console bug (rustfs/console#271), fixed in RustFS console v0.1.38, which RustFS 1.0.4 doesn't include. Use the access-key login.
 
 ## Pooling
 
@@ -262,9 +262,9 @@ docker run --rm --network none -v "$PWD:/rules:ro" -w /rules semgrep/semgrep:1.1
   semgrep --test --metrics=off --disable-version-check --config hospital-rules.yaml hospital-rules.py
 ```
 
-### Open point: how hospitals get the Agent image
+### How hospitals get the Agent image
 
-The Agent image installs Python and a pinned Semgrep (`ScanRules/requirements.txt`, with hashes) from PyPI at build time; nothing is downloaded at run time. That makes the image about 980 MB instead of about 420 MB. How hospitals obtain or build the Agent image is not known yet. If their build can't reach PyPI, or must use a UBI base, the install method changes (for example copying Semgrep from a pinned image, or vendoring the wheel).
+The Agent image installs Python and a pinned Semgrep (`ScanRules/requirements.txt`, with hashes) from PyPI at build time; nothing is downloaded at run time. That makes the image about 980 MB instead of about 420 MB. Each hospital decides how it gets or builds the Agent image. If its build can't reach PyPI, or must use a UBI base, the install method changes (for example copying Semgrep from a pinned image, or vendoring the wheel).
 
 ## Integration tests
 

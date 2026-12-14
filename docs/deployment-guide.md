@@ -14,8 +14,8 @@ elsewhere (`ORCHESTRATOR=external`).
 
 | Part | What it is | Runs at | Runs code? |
 |---|---|---|---|
-| Orchestrator | Submission (the API DAAMS and the nodes call), its Keycloak realm `Orchestrator`, Vault Transit (signs every hospital's task), Postgres, an S3 bucket for results | The research environment | No |
-| Aggregator | An Agent with the role `Aggregator`: decrypts the hospitals' released results and runs the researcher's `aggregate()` | The research environment (see "Known limits" for the pilot) | Yes, in the runner image |
+| Orchestrator | Submission (the API DAAMS and the nodes call), its Keycloak realm `Orchestrator`, Vault Transit (signs every hospital's task), Postgres, an S3 bucket for results | The orchestrator's operator (the research environment's IT) | No |
+| Aggregator | An Agent with the role `Aggregator`: decrypts the hospitals' released results and runs the researcher's `aggregate()` | The aggregator's operator, which should be the research environment (see "Known limits" for the pilot) | Yes, in the runner image |
 | Hospital (TRE) | An Agent (runs the researcher's code on the hospital's dataset), the Egress app (the hospital's reviewers approve each result), an S3 store for the dataset and the review records, Postgres, a Keycloak (or the hospital's identity provider) for its reviewers | Each hospital | Yes, in the runner image |
 | DAAMS | Submits studies and reads the pooled results through Submission's TES API | The research environment | No |
 
@@ -39,7 +39,7 @@ Only public values pass between parties. Private keys and secrets never leave th
 | Each hospital, aggregator | Orchestrator | The node's public key (JWK) and its fingerprint (`SHA256:…`) | The node logs in and signs releases with its key; the orchestrator registers it |
 | Each hospital | Orchestrator | The TRE name (the NIF) and the dataset IDs it holds | Studies name hospitals and datasets; the permit must list them |
 | Aggregator | Each hospital | The aggregator's crypt4gh public key | Each result leaves the hospital encrypted to it |
-| The project | Everyone who runs code | The runner image's full name with its digest | Each site approves the image by digest |
+| The supplier | Everyone who runs code | The runner image's full name with its digest | Each site approves the image by digest |
 | Orchestrator | DAAMS | Submission's address, the token URL, the `daams` client's ID and secret (by a secure channel) | DAAMS submits studies |
 
 Each hospital also publishes its key's fingerprint outside the orchestrator (for example in its participation
@@ -132,7 +132,7 @@ Environment variables (`__` separates sections). Every one not listed keeps its 
 | `FederatedResultsStorageSettings__Url`, `__AccessKey`, `__SecretKey`, `__Bucket` | The S3 store (4.4) |
 | `TaskSigning__VaultAddress`, `__Mount`, `__KeyName` | Vault (4.3) |
 | `TaskSigning__AuthMethod` | `approle` (with `RoleId`/`SecretId`, or `RoleIdPath`/`SecretIdPath` for files from a mounted secret) or `kubernetes` (with `KubernetesRole`) |
-| `FederatedTaskSettings__ApprovedRunnerImages__0` | The runner's full name with its digest, as the project publishes it |
+| `FederatedTaskSettings__ApprovedRunnerImages__0` | The runner's full name with its digest, as the supplier publishes it |
 | `FederatedTaskSettings__SmallNumberMinimum` | `10`, equal to the aggregator's and to the research environment's ACRO minimum |
 | `FederatedTaskSettings__ServiceId`, `__OrganizationName`, `__OrganizationUrl` | The TES service-info values for this deployment |
 | `DaamsSettings__BaseUrl`, `DaamsSettings__ApiKey` | DAAMS's permit API (`…/api`) and the orchestrator's key for it. Without them every study is refused with 503 `permit_unavailable`. |
@@ -334,15 +334,16 @@ With the orchestrator, the aggregator and at least two hospitals up, and a DAAMS
 
 ## 9. Known limits
 
-- **Where the aggregator runs.** Whoever runs the aggregator holds the key that decrypts every hospital's result. In the
-  DAAMS lab pilot it runs on the pilot's single server, outside the research environment, which is acceptable with
-  synthetic data only. Before real data it moves to the research environment: as a Kubernetes Job per run behind the
-  Agent's code runner (not built yet), or on a VM with Docker that the research environment's operator controls.
+- **Where the aggregator runs.** Whoever runs the aggregator holds the key that decrypts every hospital's result, so
+  the aggregator's operator should be the research environment. In the DAAMS lab pilot the aggregator runs on the
+  supplier's single server, outside the research environment, which is acceptable with synthetic data only. Before real
+  data it moves to the research environment. The Agent starts runs with Docker only, so that means a VM with Docker that
+  the research environment controls; a Kubernetes Job per run would need a new code runner in the Agent.
 - **Container runtime.** The reference Agent starts runs through the Docker socket, which is root on its host.
-  Hospitals that run OpenShift need a run starter for their platform (the SPE operator): an evolution step, not part of
-  the PoC.
-- **Values outside ACRO tables** that `aggregate()` returns are checked by people (the hospitals' reviewers and the research
-  environment's export reviewer), not automatically.
+  Hospitals that run OpenShift will need a run starter for their platform (a version of the SPE operator). That is
+  future work.
+- **Values outside ACRO tables** that `aggregate()` returns are checked by people (the hospitals' reviewers and the
+  export reviewer), not automatically.
 - **Successive submissions** of the same study can be compared to isolate a few people; only differential privacy
   prevents it.
 - **Audit entries** can be changed by someone with write access to Submission's database; the hospitals' release

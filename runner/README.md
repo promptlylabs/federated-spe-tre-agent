@@ -2,8 +2,10 @@
 
 The image that a researcher's Python code runs in at the hospital. The
 researcher writes and tests the code in their SPE, a Jupyter notebook that
-`spms-spe-operator-go` starts. At the hospital, a version of the same operator,
-on OpenShift, starts a locked-down pod from this image to run the code. The
+`spms-spe-operator-go` starts. At the hospital, the reference Agent starts a
+locked-down Docker container from this image to run the code. Hospitals that
+run OpenShift will need a run starter for their platform (a version of the
+same operator that starts a locked-down pod); that is future work. The
 image must have the same Python and libraries as the SPE notebook, plus one
 command, `run-analysis`, and no package installers.
 
@@ -12,11 +14,11 @@ the parts only a researcher at a notebook uses: the same Python 3.12, the same
 libraries at the same versions, and ACRO 1.1.0 with the research environment's thresholds. See
 "Base image" below.
 
-The Agent runs this image for a federated code task. On the dev stack it
-starts a Docker container with the restrictions under "Isolation" (see
+The Agent runs this image for a federated code task. It starts a Docker
+container with the restrictions under "Isolation" (see
 [`docs/federated-tasks.md`](../docs/federated-tasks.md), "Running a code task",
-and [`dev/federated`](../dev/federated/README.md)). In production the hospital
-operator is the runtime: it starts the pod with the same restrictions.
+and [`dev/federated`](../dev/federated/README.md)). A run starter for
+OpenShift must start the pod with the same restrictions.
 
 ## Command
 
@@ -212,8 +214,8 @@ or a non-zero exit as a failure.
 The image runs as user 1001 by default. On OpenShift the pod runs as a random
 user ID in group 0, so `/outputs` is writable by group 0.
 
-The isolation comes from the pod that the operator starts, not from the image.
-The pod must have:
+The isolation comes from whatever starts the run (the Agent's Docker run, or a
+pod on OpenShift), not from the image. A pod must have:
 
 - `readOnlyRootFilesystem: true`, non-root, no privilege escalation;
 - a NetworkPolicy that denies all ingress and egress;
@@ -232,7 +234,7 @@ The researcher's code can write anything to stdout and stderr, for example
 `print(df)`. Only `result.json` is kept free of data values. Whatever runs the
 image must not keep or return the container's logs. The Agent's Docker runs use
 the log driver `none`, so stdout and stderr are discarded, and the Agent reads
-only `/outputs/result.json` (at most 65,536 bytes). The hospital operator must
+only `/outputs/result.json` (at most 65,536 bytes). Any other run starter must
 do the same.
 
 The Agent's Docker run also has no network, a read-only root file system, user
@@ -240,14 +242,14 @@ The Agent's Docker run also has no network, a read-only root file system, user
 swap off, and limits for CPU, memory and `/tmp` from the task and the TRE's
 settings. An `fsize` ulimit caps every file the code writes at the `/tmp`
 allowance. Many smaller files can still fill the host's disk through
-`/outputs`, because a Docker volume has no size limit: production needs a
-size-limited volume, or the operator's pod limits.
+`/outputs`, because a Docker volume has no size limit. That is a known limit:
+a size-limited volume, or a pod's limits, would close it.
 
 pip, uv, micropipenv, virtualenv, and the pip and setuptools wheels that
 `ensurepip` uses are removed, so code cannot install packages. The list of
 installed libraries is in `/opt/runner/libraries.txt` in the image.
 
-Known PoC limit: the researcher's code runs in the same Python process as the
+Known limit: the researcher's code runs in the same Python process as the
 wrapper, so it can change the wrapper's behaviour, for example write
 `result.json` itself. Output approval still sees the file before it leaves the
 hospital.
@@ -287,7 +289,7 @@ environment's image repo (`jupyter-acro-federated/`) on top of `jupyter-acro`:
 - **The task folder:** the research environment names the study's task folder in
   `FEDERATED_TASK_DIR` and the synthetic data's folder (one subfolder per
   dataset, each with its CSV and `schema.json`) in `FEDERATED_SYNTHETIC_DIR`.
-  Both names are placeholders until the research environment gives its own; they are set only in
+  The research environment can change both names; they are set only in
   `src/run_analysis/workbench.py`. When JupyterLab starts, the templates are
   copied into the task folder, and a file already there is never replaced.
   Without the variables nothing is copied, the workbench logs why
@@ -337,7 +339,8 @@ environment's image repo (`jupyter-acro-federated/`) on top of `jupyter-acro`:
   in a study with one hospital (no `aggregate`). It runs no code.
 - `check-analysis [--dataset <dir>] [--timeout <seconds>] [<analysis.py>]`
   (without a path: `analysis.py` in the task folder) is what DAAMS runs before
-  it submits (see `docs/federated-tasks.md`, "Before submission"). It checks
+  it submits (see `docs/federated-tasks.md`, "Before submission: what DAAMS
+  runs in the researcher's SPE"). It checks
   that the code defines `site_analysis` at the top level, is at most 262,144
   bytes and isn't the unfilled template. Then it runs the hospitals' default
   code scan, the Agent's pinned Semgrep with `Agent/Agent.Api/ScanRules/default.yaml`
@@ -394,8 +397,8 @@ Three images, each built from the one before, each with a name it keeps:
 | The runtime image | `<registry>/spms-datalake/spe-runtime-jupyter-acro:<SPMS_TAG>` | `jupyter-acro-runtime/` in the same repo: `jupyter-acro` less the Jupyter server, JupyterLab, the kernel and their extensions (its `removed-packages.txt` lists all 23 packages) |
 | The runner | `<registry>/federated-runner:<RUNNER_VERSION>` (the dev stack builds it as `federated.local/spms-datalake/federated-runner:<RUNNER_VERSION>`) | the runtime image, plus `run-analysis`, less every package installer |
 
-`<registry>` is where the images are published, which the research environment decides. Until then
-it is `federated.local`: `FEDERATED_REGISTRY` in `images/build.sh` and
+`<registry>` is where the images are published, which the research environment decides. For local
+builds it is `federated.local`: `FEDERATED_REGISTRY` in `images/build.sh` and
 `runner/test.sh`, fixed on the dev stack. Tasks, Submission's
 `ApprovedRunnerImages`, each hospital's `ApprovedImages` and the task
 signatures all use the runner's full name. Outside Development, Submission
@@ -475,8 +478,8 @@ To publish:
 2. In GitHub, open Actions > "Release the runner image to Harbor" > Run
    workflow, on `main`.
 3. When the run ends, copy the name with its digest from the job summary.
-   Sites approve that value (on the trial server, `RUNNER_IMAGE` in
-   `site.env`).
+   Sites approve that value (on the single-server deployment, `RUNNER_IMAGE`
+   in `site.env`).
 
 Published versions. A site approves the full name with its digest
 (Submission's `ApprovedRunnerImages`, each Agent's `ApprovedImages`), and
@@ -510,19 +513,11 @@ The workflow needs this setup once, by a repo admin:
    rm /tmp/spms-images-deploy /tmp/spms-images-deploy.pub
    ```
 
-6. Make sure that the Ubicloud runner `ubicloud-standard-4` is available to
-   this repo (SRE).
+6. Make sure that the CI runner the workflow names (`runs-on`) is available
+   to this repo. It needs a CI runner with enough disk for the 7 GB images.
 
 To replace a key or the robot account, do the same steps again with new
 values. Then remove the old deploy key from `spms-spe-workbench-images`.
-
-### Renamed from `python-runner`
-
-The runner was `python-runner:1` before 2.0.0. A hospital whose
-`FederatedTaskSettings:ApprovedImages` still lists only `python-runner` logs
-an error at startup and rejects every task with `image_not_approved`. Set
-`ApprovedImages` to the new name, and Submission's `ApprovedRunnerImages` to
-the same, before sending tasks that use it.
 
 ### Libraries
 

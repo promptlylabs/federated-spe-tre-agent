@@ -7,7 +7,7 @@ only differs.
 
 | Mode | This server runs | Public ports | Use it when |
 |---|---|---|---|
-| `local` (default) | The orchestrator (Submission, its Keycloak realm, Vault, its bucket, Postgres) and the hospitals and aggregator | 80, 443 | Everything is ours: a trial or a demo on one server |
+| `local` (default) | The orchestrator (Submission, its Keycloak realm, Vault, its bucket, Postgres) and the hospitals and aggregator | 80, 443 | One party runs every part: a test server or a demo on one server |
 | `external` | Only the hospitals and the aggregator, which call an orchestrator elsewhere (the research environment's) | none | The research environment runs the orchestrator |
 
 Everything below describes `local` unless it says otherwise. For `external`, read "External orchestrator" first; the
@@ -60,7 +60,7 @@ In the commands below, `fed.sh` is `/opt/federated/src/federated-spe-tre-agent/d
 5. Run `deploy/single-server/install.sh`. The first run prints every new secret once. Store them in your password manager.
 6. In `/opt/federated/secrets/secrets.env`, fill in the values that others give:
    - `DAAMS_API_KEY`: the key DAAMS sends.
-   - `HARBOR_ROBOT_NAME` and `HARBOR_ROBOT_SECRET`: the image registry's pull-only robot account, from SRE (only with `RUNNER_IMAGE`).
+   - `HARBOR_ROBOT_NAME` and `HARBOR_ROBOT_SECRET`: the image registry's pull-only robot account, from the image registry's administrator (only with `RUNNER_IMAGE`).
 
    Then run `install.sh` again.
 7. Initialise Vault (see "First start and Vault").
@@ -112,8 +112,9 @@ they exist:
 
 The Agents and the aggregator start only after both have finished. If `node-keys` fails with "the registry's keys don't
 match the key in its volume", a node's volume and the registry disagree (for example, a volume was deleted but not the
-database). Start from empty volumes (see "Upgrade from a deployment with the DARE names"), or remove the node's old key
-in the registry and register the new one (`docs/federated-tasks.md`, "Node keys").
+database). Start from empty volumes (`fed.sh down`, then remove the `federated_pg-*` and `federated_rustfs-*`
+volumes), or remove the node's old key in the registry and register the new one (`docs/federated-tasks.md`, "Node
+keys").
 
 Never delete `aggregator-key` on its own: results released to the old key can't be read, and their studies fail with
 `result_unreadable`.
@@ -130,31 +131,6 @@ Vault starts sealed after every reboot or restart.
 
 1. Copy the code to the server at the new commit (see "Copy the code to the server").
 2. On the server, run `install.sh`. It builds what changed and keeps volumes, secrets and Vault as they are.
-
-## Upgrade from a deployment with the DARE names
-
-A deployment installed before the DARE names were dropped has the realm `Dare-Control`, the `dare-*` roles, client secrets instead of
-node keys, and the databases `DARE-*`. Keycloak imports a realm only when it doesn't exist, so an update keeps those and
-every call then gets 403. The trial server holds no data to keep, so start it again from empty volumes. Vault, its
-signing set-up and Caddy's certificates stay.
-
-1. Copy the code to the server at the new commit (see "Copy the code to the server").
-2. Stop the deployment and remove the data volumes. Keep `federated_vault-data`, `federated_signing-orchestrator` and
-   `federated_signing-public`:
-
-   ```sh
-   fed.sh down
-   docker volume ls -q | grep '^federated_\(pg\|rustfs\)-' | xargs docker volume rm
-   ```
-
-3. Run `install.sh`. It adds the new secrets (`ORCHESTRATOR_API_SECRET`, `ORCHESTRATOR_ADMIN_PASSWORD`,
-   `KEYCLOAK_REALM_ADMIN_PASSWORD`, `AGGREGATOR_C4GH_PASSPHRASE` and `TRE_API_<HOSPITAL>_SECRET`) and prints them once:
-   store them in your password manager. The old `DARE_*`, `TRE_<HOSPITAL>_SECRET` and `FEDERATED_AGGREGATOR_SECRET` lines are no
-   longer used; you can delete them from `secrets.env`. `DAAMS_CLIENT_SECRET` stays.
-4. Run `unseal.sh` (Vault restarted sealed).
-5. Do the checks in "Check the deployment".
-6. Tell DAAMS that the token URL is now `https://auth.example.org/realms/Orchestrator/protocol/openid-connect/token`.
-   The client (`daams`) and its secret stay the same.
 
 ## Add a hospital
 
@@ -174,14 +150,13 @@ realms do not change. But Orchestrator already exists, so the new hospital's cli
 The role `orchestrator-auditor` reads every study's audit trail and views, never a result file, and changes nothing
 (`docs/orchestrator-access.md`).
 
-A new deployment gets the role, and Keycloak's login and admin events, from the dev realm. A deployment whose
-Orchestrator realm existed before them does not, because Keycloak imports a realm only once. Add them once, by hand:
+The deployment gets the role, and Keycloak's login and admin events, from the dev realm. The dev realm sets no expiry
+for the events, so set it once:
 
-1. In Keycloak's admin console (tailnet, port 8440), realm Orchestrator: Realm roles > Create role, name
-   `orchestrator-auditor`.
-2. Realm settings > Events: under User events settings, turn on Save events; under Admin events settings, turn on Save
-   events and Include representation. Set the expiration to at least `AuditRetentionDays` (one year).
-3. For each auditor: Users > Add user (a named person, never shared), set a password, then Role mapping > Assign role
+1. In Keycloak's admin console (tailnet, port 8440), realm Orchestrator: Realm settings > Events. Check that Save
+   events is on under User events settings, and that Save events and Include representation are on under Admin events
+   settings. Set the expiration of both to at least `AuditRetentionDays` (one year).
+2. For each auditor: Users > Add user (a named person, never shared), set a password, then Role mapping > Assign role
    `orchestrator-auditor`. Give them no other role.
 
 To remove someone's access, delete the user or remove the role (the change shows in the admin events).
@@ -240,12 +215,12 @@ With `ORCHESTRATOR=external` the orchestrator runs in the research environment: 
 for task signing, Postgres and its results bucket. This server runs the hospitals (Agent, Egress, RustFS, Postgres, their
 Keycloak realms) and the aggregator. It only calls out, to two https addresses: nothing on the internet needs to reach it.
 
-### What the research environment opens and sets up
+### What the orchestrator's operator opens and sets up
 
-Ask the research environment's SRE for:
+Ask the orchestrator's operator for:
 
 - **Network:** incoming https from this server's address (and its IPv6 address, if their hostnames have AAAA records) to
-  two hostnames, nothing else, and nothing toward us.
+  two hostnames, nothing else, and nothing toward this server.
   - Keycloak: only `POST /realms/Orchestrator/protocol/openid-connect/token`, and the realm's discovery
     (`/.well-known/openid-configuration`) and keys (`/protocol/openid-connect/certs`): the aggregator checks Orchestrator
     tokens with them.
@@ -264,9 +239,9 @@ Ask the research environment's SRE for:
 - **Submission's settings:** `FederatedTaskSettings:ApprovedRunnerImages` = this server's `RUNNER_IMAGE` (with its
   digest), `SmallNumberMinimum` = 10, `DaamsSettings:BaseUrl` and DAAMS's API key; the pod must reach Lake Admin and trust
   its CA.
-- **Registering our node keys** (below), as the orchestrator's operator.
+- **Registering the server's node keys** (below).
 
-DAAMS talks to the orchestrator directly, inside the research environment: SRE sends DAAMS Submission's address, the token URL and the
+DAAMS talks to the orchestrator directly, inside the research environment: the orchestrator's operator sends DAAMS Submission's address, the token URL and the
 `daams` client's secret, and checks once that a `daams` token works on `GET /v1/tasks`.
 
 ### Install
@@ -281,7 +256,7 @@ DAAMS talks to the orchestrator directly, inside the research environment: SRE s
 4. Send `/opt/federated/run/node-keys/node-keys.json` to the orchestrator's operator. It holds each node's public key and
    fingerprint only (`owner`, `kid`, `jwk`, `fingerprint`): the private keys never leave their volumes. The operator
    registers each with `POST /api/FederatedKeys/Register` (owner, jwk, fingerprint) after the TREs exist. Each must
-   become `<owner>:1`, the key ID the nodes' settings name; if a different number comes back, tell us before going on.
+   become `<owner>:1`, the key ID the nodes' settings name; if a different number comes back, stop and report it before going on.
    Until then the nodes can't log in, and their logs say so.
 
 ### Check
@@ -296,9 +271,9 @@ DAAMS talks to the orchestrator directly, inside the research environment: SRE s
 ### Known limit: the aggregator runs here
 
 In this mode the aggregator, which decrypts each hospital's result to pool them, runs on this server, so whoever
-operates this server could read the hospitals' results. That is acceptable with synthetic data. Before real data the
-aggregator moves to the research environment: on Kubernetes, as one Job per run behind the Agent's code runner (not
-built yet), or on a VM with Docker that the research environment's operator controls.
+operates this server could read the hospitals' results. That is acceptable with synthetic data only. Before real data
+the aggregator moves to the research environment, which becomes the aggregator's operator (`docs/deployment-guide.md`,
+"Known limits").
 
 ## Limits
 

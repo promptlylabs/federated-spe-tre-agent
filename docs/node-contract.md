@@ -7,13 +7,13 @@
 
 The orchestrator's side (who may access it, its roles and logs) is in `docs/orchestrator-access.md`.
 
-A **node** is the software at a hospital that takes the hospital's part of a study, runs it on the hospital's data, has the hospital's reviewer approve the result, and reports back to the orchestrator. Our Agent is the reference implementation (section 7). A hospital can run our Agent, or build its own node against this contract.
+A **node** is the software at a hospital that takes the hospital's part of a study, runs it on the hospital's data, has the hospital's reviewer approve the result, and reports back to the orchestrator. The supplier's Agent is the reference implementation (section 7). A hospital can run that Agent, or build its own node against this contract.
 
 The words **must**, **must not** and **may** are requirements. `docs/federated-tasks.md` has the full detail of each route and format; this document says what a node has to do with them.
 
 ## 1. The protocol in one line
 
-A node fetches its tasks with the standard GA4GH TES 1.1 `ListTasks` call, receives TES tasks with TES states and the `fed.*` tags, and reports progress and results with two calls of our own. TES has no operation for a node to report back, so those two calls are this profile's extension.
+A node fetches its tasks with the standard GA4GH TES 1.1 `ListTasks` call, receives TES tasks with TES states and the `fed.*` tags, and reports progress and results with two calls of the orchestrator's own. TES has no operation for a node to report back, so those two calls are this profile's extension.
 
 What to claim, and what not: **a standard TES API for submitters, and the TES task format and states for nodes**. Not "TES end to end".
 
@@ -33,7 +33,7 @@ What to claim, and what not: **a standard TES API for submitters, and the TES ta
 | `GET /v1/tasks?view=FULL` | Its unfinished parts as a TES `ListTasks` response (`{"tasks": [...]}`), most urgent first: parts to cancel, then running, then queued, then waiting for review. At most 50; no paging. Never another hospital's parts. |
 | `GET /v1/tasks/{id}` | One of its own parts. Anything else: 404 `task_not_found`. |
 
-1. A node must poll regularly (our Agent: every minute) and act on every part it gets.
+1. A node must poll regularly (the reference Agent: every minute) and act on every part it gets.
 2. A node must handle a part to cancel (`state` `CANCELING`, metadata `phase` `canceling`) before it starts new work.
 3. Each part is a TES task: `state` is a TES state, and `logs[0].metadata.phase` is the phase (section 5).
 
@@ -86,7 +86,7 @@ Error codes and messages come from the fixed list in `docs/federated-tasks.md` (
 
 ### Review and release
 
-9. A person at the hospital must approve every result before it leaves the node. The reviewer must see the researcher's code (including `aggregate()`, which combines the result with the other hospitals' results) and the exact result. The reviewer should also see the researcher and the data permit (`fed.requested_by`, `fed.permit_id`) when the task carries them. When `fed.hospitals` is 1, the reviewer must be told that the result is released on its own, without other hospitals' results (after the small-number checks at the orchestrator and the DAAMS review).
+9. A person at the hospital must approve every result before it leaves the node. The reviewer must see the researcher's code (including `aggregate()`, which combines the result with the other hospitals' results) and the exact result. The reviewer should also see the researcher and the data permit (`fed.requested_by`, `fed.permit_id`) when the task carries them. When `fed.hospitals` is 1, the reviewer must be told that the result is released on its own, without other hospitals' results (after the small-number checks at the orchestrator and review by the export reviewer).
 10. The node must release only the exact bytes the reviewer approved, encrypted with crypt4gh (GA4GH) to the aggregator's public key, with the SHA-256 of the approved bytes (`ResultSha256`); it must never release a result unencrypted. It must report a rejection, with the reviewer's reason, as `CANCELED` at `output_approval`. The aggregator's public key is configured by the hospital, like the orchestrator's signing key.
     The node must sign each release with its own key (section 2), in the form field `Signature`: a compact JWS (`alg` `ES256`, `typ` `JWT`, `kid` the key's name, signature r‖s, base64url). Its payload is the release statement: `task_id` (the part's ID, lowercase), `tre` (lowercase), `ciphertext_sha256` (the SHA-256 of the encrypted file it sends), `dataset_sha256` (the dataset's, as in `DatasetSha256`, or null) and `iat` (Unix seconds). It must not carry the plaintext's hash (`result_sha256`): the orchestrator shows the signature to its admins and auditors, and a small result could be guessed from that hash. The encrypted file (crypt4gh, authenticated) already fixes the plaintext. The orchestrator refuses a release whose signature is missing, is not by one of the hospital's current keys, does not verify, does not match what is sent, or signs any other claim (`400 invalid_signature`). The signature covers the ciphertext's hash, not its bytes, so a stored result can be checked without reading it. The orchestrator shows its admins and auditors the signature, its key and the ciphertext's hash, never the plaintext's hash.
 11. Nothing is withheld automatically at the node: small numbers are checked after pooling, at the orchestrator (`docs/proposals/small-numbers-at-aggregation.md`). The reviewer is the node's protection against patient-level data in a result.
@@ -103,12 +103,12 @@ Error codes and messages come from the fixed list in `docs/federated-tasks.md` (
 
 ### Where the run happens
 
-16. A node may run the code with any technology (Docker, Kubernetes, the research environment's SPE operator, or its own TES server such as Funnel or TESK) **if** obligations 6 to 8 and 13 hold. With a TES server, the hospital must configure it for isolation and must turn off the keeping of executor logs: TES servers keep them by default.
+16. A node may run the code with any technology (Docker, Kubernetes, a version of the SPE operator on the hospital's own OpenShift, or its own TES server such as Funnel or TESK) **if** obligations 6 to 8 and 13 hold. With a TES server, the hospital must configure it for isolation and must turn off the keeping of executor logs: TES servers keep them by default.
 17. The hospital is responsible for these obligations on its own infrastructure. The hospital's agreement with the orchestrator's operator states them.
 
-## 7. The reference implementation: our Agent
+## 7. The reference implementation: the supplier's Agent
 
-Our Agent (`Agent/Agent.Api`) does all of the above:
+The supplier's Agent (`Agent/Agent.Api`) does all of the above:
 
 | Obligation | Where |
 |---|---|
@@ -116,10 +116,10 @@ Our Agent (`Agent/Agent.Api`) does all of the above:
 | Key login (section 2) | `KeycloakCommon` with `ClientAssertion`; the key from `SubmissionKeyCloakSettings` `PrivateKeyPath` and `KeyId` |
 | Signature (1) | `DoFederatedTaskWork` with `TaskSignature` and the keys in `TrustedTaskKeys` |
 | Profile and hash (2), images (3), code scan (4), dataset (5) | `DoFederatedTaskWork`, `SemgrepCodeScanner`, `FederatedInputChecks` |
-| Isolated run (6), no logs kept (7), result format (8) | `DockerCodeRunner` and the runner image `<registry>/federated-runner:<version>@sha256:<digest>` (`runner/README.md`, "Publishing the runner"); in production, the research environment's SPE operator starts the same image with the same rules |
+| Isolated run (6), no logs kept (7), result format (8) | `DockerCodeRunner` and the runner image `<registry>/federated-runner:<version>@sha256:<digest>` (`runner/README.md`, "Publishing the runner"). On OpenShift, a run starter for that platform (a version of the hospital's SPE operator) would start the same image with the same rules |
 | Review (9, 10) | Registration with the hospital's Egress app; the reviewer's decision bound to the result's SHA-256; the release signed by `ReleaseSigner` with `ReleaseStatement` |
 | Cancellation and clean-up (12, 13) | `DoFederatedTaskWork`, `CodeExecution` |
 | Clean-up report (14) | The clean-up record `federated-outputs/<taskId>.cleanup.json` (`CleanupRecords`), sent by `DoFederatedTaskWork` |
 | Evidence (15) | The phase history, the result document and each hospital's clean-up at the orchestrator; the review and clean-up records in the TRE bucket; the Agent's log |
 
-The Agent runs the code itself (Docker) or through the SPE operator. It cannot yet hand the run to a hospital's own TES server; that would be an adapter added when a node that runs one joins.
+The Agent starts each run with Docker. Two run starters are future work: one for hospitals that run OpenShift (a version of the SPE operator), and an adapter that hands the run to a hospital's own TES server, added when a node that runs one joins.

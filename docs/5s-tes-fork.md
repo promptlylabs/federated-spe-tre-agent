@@ -6,21 +6,21 @@ Status: 2026-12-10.
 
 ## Where each part comes from
 
-| Part | From | Licence | What this project did |
+| Part | From | Licence | What the supplier did |
 |---|---|---|---|
 | Submission, the Agent, the shared core library, the credentials service, Teleport and the other 5S-TES components | [5S-TES](https://github.com/SwanseaUniversityMedical/5s-Tes), last synced at commit `217614eab7e9275194d8f3f7da4b2e972f0d10f2` (14 October 2026) | Apache 2.0 | Changed the parts the federated SPE uses, and added the federated code next to them (see below); the rest is unchanged |
 | GA4GH TES model classes (mostly `Shared/FiveSafesTes.Core/Models/Tes`) | Microsoft, included in 5S-TES | MIT (`licenses/MIT-Microsoft.txt`) | Unchanged; each file keeps its header |
 | The Data Egress app (`Egress/Data-Egress-API`, `Egress/Data-Egress-UI`) | [DARE-Control](https://github.com/SwanseaUniversityMedical/DARE-Control), commit `573be5fc6295bd91417e69b8ddaaeb594a259be2` | Apache 2.0 | Added the federated review and its tests (`Egress/README.md`) |
-| The federated SPE: the orchestrator's study workflow and TES API for DAAMS, permit checks, task signing, the aggregator, small-number checks, result encryption, node keys and signed results, the audit trail and roles, the runner image and code scan, the dev stack, the demo and these docs | This project | Proprietary (`LICENSE`) | Written for this project |
+| The federated SPE: the orchestrator's study workflow and TES API for DAAMS, permit checks, task signing, the aggregator, small-number checks, result encryption, node keys and signed results, the audit trail and roles, the runner image and code scan, the dev stack, the demo and these docs | The supplier | Proprietary (`LICENSE`) | Written for the federated SPE |
 | Front-end libraries (Bootstrap, jQuery, jQuery Validation, DataTables, clipboard.js, Font Awesome) | Their projects, as bundled by 5S-TES and DARE-Control | Their own, in their folders and file headers | Unchanged |
 
-In numbers, since the 5S-TES commit above: of its 855 files, 804 are unchanged, 44 were changed and 7 were removed. 494 files were added: 136 are the Data Egress app from DARE-Control, and 358 are this project's (65 of them database migrations). Every change is in this repository's git history. `NOTICE` lists the sources with their copyright, and neither 5S-TES nor DARE-Control ships a `NOTICE` file of its own.
+In numbers, since the 5S-TES commit above: of its 855 files, 804 are unchanged, 44 were changed and 7 were removed. 494 files were added: 136 are the Data Egress app from DARE-Control, and 358 are the supplier's (65 of them database migrations). Every change is in this repository's git history. `NOTICE` lists the sources with their copyright, and neither 5S-TES nor DARE-Control ships a `NOTICE` file of its own.
 
 ## In short
 
 The federated SPE uses the same architecture pattern as 5S-TES: a central service holds the work, an Agent inside each TRE polls it, and a person in each TRE approves every output before it leaves. It also uses the GA4GH TES task as its job format, and Keycloak for identities.
 
-The solution itself is different. The unit of work, what runs in the TRE, what comes back, how results are combined, and how disclosure is controlled are all new (see "What changed, and why"). The 5S-TES job pipeline (the `/v1/tasks` routes, RabbitMQ, Funnel, projects and their credentials) is not used by the federated SPE.
+The solution itself is different. The unit of work, what runs in the TRE, what comes back, how results are combined, and how disclosure is controlled are all new (see "What changed, and why"). The 5S-TES job pipeline (RabbitMQ, Funnel, projects and their credentials) is not used by the federated SPE. The GA4GH TES routes (`/v1/tasks`) are kept, but now serve federated studies only.
 
 ## What the federated SPE uses from 5S-TES
 
@@ -50,7 +50,7 @@ These parts of 5S-TES are in the repository but take no part in the federated SP
 | Teleport and Kibana | `Teleport/`, `kibana-provisioning/` |
 | The web front ends | `Submission/Submission.Web` (except a small federated addition), `Agent/Agent.Web`, `Agent/agent-web` |
 
-Unused code still has a cost: people read it, build it and review it. The native TES routes, which accepted anonymous callers, were replaced by the federated ones. Removing the rest of the native pipeline is planned work for after the PoC.
+Unused code still has a cost: people read it, build it and review it. The native TES routes, which accepted anonymous callers, were replaced by the federated ones. Removing the rest of the native pipeline is a planned follow-up (see "Planned follow-ups").
 
 ## What changed, and why
 
@@ -71,8 +71,8 @@ Unused code still has a cost: people read it, build it and review it. The native
 
 The federated SPE adds its own code next to the 5S-TES code, with "Federated" in the names: `FederatedTaskController`, `FederatedAggregationController` and their services in Submission, `FederatedTasks/` and `DoFederatedTaskWork` and `DoFederatedAggregationWork` in the Agent, `Models/FederatedTasks/` in `Shared/FiveSafesTes.Core`, the federated review in the Egress app, the runner image in `runner/`, and the dev stack in `dev/federated/`. `docs/federated-tasks.md` describes how it works.
 
-## Open points
+## Planned follow-ups
 
-- **Remove the native pipeline.** After the PoC: delete the parts in "What the federated SPE does not use", and move the federated code into projects of its own. Then decide if the remaining shells are worth keeping or are simpler to write again. That depends on the production design: the research environment's SPE operator may start the run at a hospital, and the output review may move to Lake Admin (Dev 09).
+- **Remove the native pipeline.** Delete the parts in "What the federated SPE does not use", and move the federated code into projects of its own. Then decide if the remaining shells are worth keeping or are simpler to write again. That depends on the production design: a version of the SPE operator may start the run at hospitals that run OpenShift, and the output review may move to Lake Admin (Dev 09).
 - **Security between the services.** Every call carries a Keycloak token, each hospital has its own client, and the routes check roles. Before production: TLS on every connection (the dev stack uses plain HTTP), a token kept until it expires instead of a new one for each call, and possibly mutual TLS for the Agents.
 - **More runner images.** A researcher can name an image, but each hospital runs only the images in its `ApprovedImages`. For R or other languages, the plan is more runner images with the same contract (`run-analysis`, `result.json`, locked down), not images of the researcher's choice.

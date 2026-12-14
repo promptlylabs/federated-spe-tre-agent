@@ -1,21 +1,24 @@
 # Access to the orchestrator
 
 The orchestrator is the coordinating SPE of the federated SPE. It holds every study's code, each hospital's released
-result, every pooled result and the audit trail, and it runs the aggregator, which runs the researcher's `aggregate()`.
-The spec puts it under the same access rules as an SPE (Dev 15, middle-ground item 11; decision 4).
+result, every pooled result and the audit trail. The spec puts it under the same access rules as an SPE.
 
 This document states who may access the orchestrator, what each role can do, which logs record access, and how the
-orchestrator is audited. The research environment's operator (the operator below) runs the orchestrator. The team that
-builds the software has no access to it. The document is written as requirements on the operator's deployment; the last
-section lists the points still open.
+orchestrator is audited. The orchestrator's operator (the operator below) runs the orchestrator; in this deployment
+that is the research environment's IT. The supplier has no access to it. The document is written as requirements on
+the operator's deployment; section 6 ends with the points each deployment decides.
+
+The aggregator, which runs the researcher's `aggregate()`, is run by the aggregator's operator. That should be the
+research environment: whoever holds the aggregator's key can read every hospital's result. In the pilot the aggregator
+runs on the supplier's server, with synthetic data only (`docs/deployment-guide.md`, "Known limits").
 
 ## 1. Who
 
 - **The operator's staff only**, each named. No shared accounts.
 - **Never a researcher.** A researcher reaches a study only through DAAMS. DAAMS gets the study's status and figures (its
   TES view, with each hospital's n) and the pooled result, never a hospital's result or the audit trail, and has no access to the orchestrator itself.
-- **Never the software's developers.** The team that builds the software has no account, credential or network path to the orchestrator,
-  its data or its logs.
+- **Never the supplier.** The supplier has no account, credential or network path to the orchestrator, its data or
+  its logs.
 - **Never a hospital's staff.** Each hospital's Agent reaches the orchestrator only through its own service account
   (below), for its own parts.
 
@@ -25,7 +28,7 @@ section lists the points still open.
 
 | Role | Held by | Can | Can't |
 |---|---|---|---|
-| `orchestrator-admin` | Named operators | Submit, cancel and halt studies, retry an aggregation, read every study, its trail and every result (each hospital's and pooled), manage TREs and users, register and remove the hospitals' and the aggregator's public keys | Change a hospital's phase or report for it; sign a release as a hospital (it holds no hospital's private key) |
+| `orchestrator-admin` | Named operators | Submit, cancel and halt studies, retry an aggregation, read every study, its trail and every pooled result, download a hospital's result file (encrypted to the aggregator's key, so only the aggregator can read it), manage TREs and users, register and remove the hospitals' and the aggregator's public keys | Change a hospital's phase or report for it; sign a release as a hospital (it holds no hospital's private key) |
 | `orchestrator-auditor` | Named auditors, not operators | Read every study's audit trail (`GetStudyAudit`, with each release's signature and key), the key registry with its history (`FederatedKeys/List`), and views (`GetStudy`, `GetStudyVersion`, `GetTask`, TES `GET /v1/tasks`); the views include the researcher's code and where each result is stored (bucket and key), and each hospital's result only as the SHA-256 of its encrypted file | Read a result file (`GetStudyResult`, `GetTaskResult`), submit, cancel, halt, retry, manage TREs or users. A token that is also a submitter still acts only on its own studies |
 | `federated-submitter` | DAAMS's client (a service account) | Submit studies through TES, follow, cancel and halt its own studies, read their pooled results | See another submitter's studies, read a hospital's result |
 | `federated-aggregator` | The aggregator (a service account) | Fetch the versions ready to pool with the released results, report the pooled result | Anything else |
@@ -43,7 +46,7 @@ These give more than any application role. Hold each only for the operators who 
 
 | Access | What it allows beyond the application | What must log it |
 |---|---|---|
-| The host or cluster running Submission and the aggregator | Everything below; read or change any data; run code as the aggregator | Host or cluster access logs (logins, `exec`, configuration changes) |
+| The host or cluster running Submission (and the aggregator, where the same operator runs it) | Everything below; read or change any data; run code as the aggregator | Host or cluster access logs (logins, `exec`, configuration changes) |
 | Postgres (`Orchestrator` database) | Change any row: phases, stored hashes, the audit trail itself | Postgres connection and statement logs for anyone but Submission's own account |
 | The result bucket (`federated-results`) | Read every pooled result (each hospital's is encrypted to the aggregator's key); replace a file (the next read then fails its hash check) | The bucket's access log |
 | The Keycloak admin console | Grant any role, create clients and secrets, change a hospital's client to accept another key, so any access above; it can't make a release that verifies against the hospital's published fingerprint | Keycloak admin events (on in the dev realm: `adminEventsEnabled`, `adminEventsDetailsEnabled`) |
@@ -63,7 +66,7 @@ Each hospital signs its releases with its own key (`docs/federated-tasks.md`, "N
 
 Known limits:
 
-- Any `orchestrator-admin` can read every study's results. Keep the role to the few operators who need it, and give
+- Any `orchestrator-admin` can read every study's pooled result. Keep the role to the few operators who need it, and give
   auditors `orchestrator-auditor` instead.
 
 ## 3. Granting and removing access
@@ -126,50 +129,27 @@ As `orchestrator-auditor`:
 ## 6. Deployment requirements
 
 - Reachable over the network only by DAAMS, the hospitals' Agents, the aggregator and the operators.
-- Every secret (client secrets, database and bucket credentials, the signing key) in Vault, not in files or images.
+- Every secret (client secrets, database and bucket credentials, Vault's login) in the deployment's secret store (a
+  Kubernetes Secret, Vault, or on the single server `secrets.env` with mode 600), never in the repository or images.
+  The task-signing key never leaves Vault.
 - The hospitals' and the aggregator's Keycloak clients use Signed JWT with the JWKS address in Submission's key registry
   (`/api/FederatedKeys/<owner>/jwks`), reachable by Keycloak only, not on the public allow-list. Submission's
   `KeycloakAdmin` account, which creates new TREs' clients, also needs realm-management `manage-realm`, to clear
   Keycloak's key cache when a key is registered or removed.
 - Backups of Postgres and the result bucket kept at least as long as the retention minimum, with the same access rules
   as the live data.
-- The aggregator runs the researcher's `aggregate()` locked down, like a hospital's run (no network, limits); in
-  production through the research environment's SPE operator, not the Docker socket.
+- The aggregator runs the researcher's `aggregate()` locked down, like a hospital's run (no network, limits). The
+  reference Agent starts that run with Docker. On OpenShift it needs a run starter for that platform (a version of the
+  SPE operator), which is future work (`docs/deployment-guide.md`, "Known limits").
 
-### Open points
+### Decided by each deployment
 
-- Where the orchestrator runs. Assumed: the research environment's Data Lake infrastructure (OpenShift) and its Vault, which task signing
-  already uses.
+- Where the orchestrator runs. In this deployment: the research environment's Data Lake infrastructure (OpenShift) and
+  its Vault, which task signing uses.
 - Who holds `orchestrator-admin` and `orchestrator-auditor`, and who grants them.
 - Who reviews the logs.
 - Where the logs are shipped so that operators can't change them, and Keycloak's event retention there.
 - How often access and logs are reviewed.
-
-## 7. Moving from the DARE names
-
-Until the DARE names were dropped, the realms, clients, roles and databases carried names from the DARE codebase this repo was forked
-from. A deployment set up with them moves to the current names without losing any access: Keycloak renames a realm,
-a client and a role in place, and keeps every assignment.
-
-| Kind | Old | New |
-|---|---|---|
-| Realms | `Dare-Control`, `Dare-TRE` | `Orchestrator`, `TRE` |
-| Clients | `Dare-Control-API`, `Dare-Control-UI`, `Dare-Control-Minio`, `Dare-TRE-API`, `Dare-TRE-UI`, `Dare-TRE-Minio` | `Orchestrator-API`, `Orchestrator-UI`, `Orchestrator-Minio`, `TRE-API`, `TRE-UI`, `TRE-Minio` |
-| Roles | `dare-control-admin`, `dare-control-auditor`, `dare-federated-submitter`, `dare-federated-aggregator`, `dare-tre-admin` | `orchestrator-admin`, `orchestrator-auditor`, `federated-submitter`, `federated-aggregator`, `tre-admin` |
-| Databases | `DARE-Control`, `DARE-Aggregator`, `DARE-TRE` (one per hospital Agent) | `Orchestrator`, `Aggregator`, `TRE` |
-
-Steps, with every service stopped except Keycloak and Postgres:
-
-1. In Keycloak's admin console, rename each realm (Realm settings, Name), then in each realm each client (Client ID)
-   and each realm role (Realm roles, Role name). Users and service accounts keep their roles under the new names.
-   The Egress realm's `dare-tre-admin` is renamed the same way.
-2. In Postgres, rename each database: `ALTER DATABASE "DARE-Control" RENAME TO "Orchestrator";` and the same for
-   the others.
-3. Change every service's settings to the new realm, client and database names (the realm is part of each Keycloak
-   address, for example `.../realms/Orchestrator`). The hospitals' JWKS addresses don't change.
-4. Start the services, and check that no realm, client or user still has a role starting with `dare-`.
-5. Tell DAAMS the new token address, `<keycloak>/realms/Orchestrator/protocol/openid-connect/token`. Its client and
-   secret are unchanged. Tokens issued before the rename stop working.
 
 ## Related
 
