@@ -419,6 +419,12 @@ The runner's `Dockerfile` takes its base as the build argument `BASE_IMAGE`:
   The build refuses a `BASE_IMAGE` without `@sha256:` unless
   `ALLOW_UNPINNED_BASE=1`.
 
+The submodule's URL points to Promptly's private repository, and a copy of this
+repository handed over without it has an empty `upstream/spms-spe-workbench-images`.
+To build the images from source there, point the submodule at SPMS's own
+workbench images repository, at the same `SPMS_TAG`. A deployment does not
+need the submodule: it uses the published runner by digest.
+
 ACRO's thresholds come from the base. `images/versions.env` holds the SHA-256
 of `jupyter-acro/thresholds.yaml` at `SPMS_TAG` (`SPMS_THRESHOLDS_SHA256`) and
 its `safe_threshold` (`SPMS_SAFE_THRESHOLD`, 10). `images/check-source.sh`
