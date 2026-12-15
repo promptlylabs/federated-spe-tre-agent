@@ -50,7 +50,7 @@ These parts of 5S-TES are in the repository but take no part in the federated SP
 | Teleport and Kibana | `Teleport/`, `kibana-provisioning/` |
 | The web front ends | `Submission/Submission.Web` (except a small federated addition), `Agent/Agent.Web`, `Agent/agent-web` |
 
-Unused code still has a cost: people read it, build it and review it. The native TES routes, which accepted anonymous callers, were replaced by the federated ones (ANZE-6134). Removing the rest of the native pipeline is planned work for after the PoC.
+Unused code still has a cost: people read it, build it and review it. The native TES routes, which accepted anonymous callers, were replaced by the federated ones (ANZE-6134), and the other inherited routes that anyone could call now need a role (ANZE-6297). Removing the rest of the native pipeline is planned work for after the PoC.
 
 ## What changed, and why
 
@@ -71,8 +71,24 @@ Unused code still has a cost: people read it, build it and review it. The native
 
 The federated SPE adds its own code next to the 5S-TES code, with "Federated" in the names: `FederatedTaskController`, `FederatedAggregationController` and their services in Submission, `FederatedTasks/` and `DoFederatedTaskWork` and `DoFederatedAggregationWork` in the Agent, `Models/FederatedTasks/` in `Shared/FiveSafesTes.Core`, the federated review in the Egress app, the runner image in `runner/`, and the dev stack in `dev/federated/`. `docs/federated-tasks.md` describes how it works.
 
+## Following upstream
+
+This repository is not merged with 5S-TES again. It forked at commit `217614eab7e9275194d8f3f7da4b2e972f0d10f2` (14 October 2026), and the federated SPE has rewritten the files that 5S-TES still changes most (Submission's `Program.cs`, the TES and TRE controllers, the Agent's `SubmissionController`). A trial merge of 5S-TES `main` in December 2026 (8 commits after the fork point) gave 7 conflicts and two EF migrations to fit in, for features the federated SPE does not use (Director governance, Director-Airlock review, Teleport, multiple Postgres schemas).
+
+Instead, watch 5S-TES for changes that matter here, mainly security fixes in the code the federated SPE uses, and cherry-pick each one on its own:
+
+1. `git fetch upstream` (the remote is `https://github.com/SwanseaUniversityMedical/5s-Tes.git`), then `git log <last reviewed commit>..upstream/main` to see what is new.
+2. For a change that applies, `git cherry-pick -x <commit>` on a branch, resolve, and run the tests as for any change. `-x` records the upstream commit in the message.
+3. Add the commit to `NOTICE` and to the table above as "cherry-picked", so the next reader knows what came from upstream after the fork point.
+
+The last review of 5S-TES `main` was commit `c871090` (30 November 2026): none of the 8 commits after the fork point was taken.
+
 ## Open points
 
-- **Remove the native pipeline.** After the PoC: delete the parts in "What the federated SPE does not use", and move the federated code into projects of its own. Then decide if the remaining shells are worth keeping or are simpler to write again. That depends on the production design: SPMS's SPE operator may start the run at a hospital, and the output review may move to Lake Admin (Dev 09).
+- **Remove the native pipeline.** After the PoC, in two steps. Removing it does not depend on the production design: if SPMS's SPE operator starts the run at a hospital, what changes is the federated code that starts the runner (`DoFederatedTaskWork`), not the native pipeline.
+  1. Delete the whole components nothing builds, deploys or tests: `Submission/Submission.Web`, `Agent/Agent.Web`, `Agent/agent-web`, `Credentials/`, `Teleport/`, and the leftovers at the root (`kibana-provisioning/`, `ldap-init/`, `funnel/`, `OPASettings/`, `init.sql`, `run.bat`, `rootca.pem`, `connector-secrets.txt`, and the root `docker-compose.yml` if nothing uses it). Check the small federated addition in `Submission.Web` first.
+  2. Remove the native pipeline inside the services that run, one service at a time, in this order, because each calls the next: the Agent (native submission processing and its jobs, RabbitMQ, Hasura, DMN/Camunda, the 5S-TES Vault), then Submission (native submissions, projects, users and per-project buckets, RabbitMQ), then Egress and `Shared/FiveSafesTes.Core` (the native egress flow, the credential management the federated path doesn't use, and models nothing uses any more). Each needs an EF migration for the dropped tables, and a check that the single-server deployment sets no setting that is gone. The integration tests still call `/api/TreCredentials/CheckCredentialsAreValid`, so check what the federated path uses from the credential management before removing it.
+
+  Then decide if the remaining shells are worth keeping or are simpler to write again. The hospital's review stays in the Egress app; the HDAB's review of the pooled result is in Lake Admin, outside this repository. Record in this document what was removed: whoever reviews 5S-TES can then skip changes to it.
 - **Security between the services.** Every call carries a Keycloak token, each hospital has its own client, and the routes check roles. Before production: TLS on every connection (the dev stack uses plain HTTP), a token kept until it expires instead of a new one for each call (ANZE-6023), and possibly mutual TLS for the Agents.
 - **More runner images.** A researcher can name an image, but each hospital runs only the images in its `ApprovedImages`. For R or other languages, the plan is more runner images with the same contract (`run-analysis`, `result.json`, locked down), not images of the researcher's choice.
