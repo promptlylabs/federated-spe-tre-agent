@@ -91,5 +91,5 @@ under their own licences: the texts are in `licenses/`, and `NOTICE` lists every
 which parts the federated SPE uses, which it doesn't, and what the supplier changed. 5S-TES and DARE-Control are not affiliated with
 this product and do not endorse it.
 
-Parts of 5S-TES that the federated SPE doesn't use are still in the repository (the native task pipeline, the credentials
-service, Teleport, the web front ends); `docs/5s-tes-fork.md` lists them.
+The 5S-TES components that the federated SPE doesn't build, deploy or test were removed. The native task pipeline is
+still inside the services it runs; `docs/5s-tes-fork.md` lists both.

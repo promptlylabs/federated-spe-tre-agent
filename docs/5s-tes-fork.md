@@ -2,19 +2,19 @@
 
 This repository is a modified copy of [Five Safes TES](https://github.com/SwanseaUniversityMedical/5s-Tes) (5S-TES), under the Apache License 2.0 (`licenses/Apache-2.0.txt`). The federated SPE is built on it. This document says where each part of the repository comes from, which parts of 5S-TES the federated SPE uses, which parts it does not use, what it changed, and why.
 
-Status: 2026-12-10.
+Status: 2026-12-15.
 
 ## Where each part comes from
 
 | Part | From | Licence | What the supplier did |
 |---|---|---|---|
-| Submission, the Agent, the shared core library, the credentials service, Teleport and the other 5S-TES components | [5S-TES](https://github.com/SwanseaUniversityMedical/5s-Tes), last synced at commit `217614eab7e9275194d8f3f7da4b2e972f0d10f2` (14 October 2026) | Apache 2.0 | Changed the parts the federated SPE uses, and added the federated code next to them (see below); the rest is unchanged |
+| Submission, the Agent, the shared core library and the credentials models (`Credentials/Credentials.Models`) | [5S-TES](https://github.com/SwanseaUniversityMedical/5s-Tes), last synced at commit `217614eab7e9275194d8f3f7da4b2e972f0d10f2` (14 October 2026) | Apache 2.0 | Changed the parts the federated SPE uses, added the federated code next to them, and removed the components it does not build, deploy or test (see below) |
 | GA4GH TES model classes (mostly `Shared/FiveSafesTes.Core/Models/Tes`) | Microsoft, included in 5S-TES | MIT (`licenses/MIT-Microsoft.txt`) | Unchanged; each file keeps its header |
 | The Data Egress app (`Egress/Data-Egress-API`, `Egress/Data-Egress-UI`) | [DARE-Control](https://github.com/SwanseaUniversityMedical/DARE-Control), commit `573be5fc6295bd91417e69b8ddaaeb594a259be2` | Apache 2.0 | Added the federated review and its tests (`Egress/README.md`) |
 | The federated SPE: the orchestrator's study workflow and TES API for DAAMS, permit checks, task signing, the aggregator, small-number checks, result encryption, node keys and signed results, the audit trail and roles, the runner image and code scan, the dev stack, the demo and these docs | The supplier | Proprietary (`LICENSE`) | Written for the federated SPE |
-| Front-end libraries (Bootstrap, jQuery, jQuery Validation, DataTables, clipboard.js, Font Awesome) | Their projects, as bundled by 5S-TES and DARE-Control | Their own, in their folders and file headers | Unchanged |
+| Front-end libraries (Bootstrap, jQuery, jQuery Validation, DataTables, clipboard.js, Font Awesome) | Their projects, as bundled by DARE-Control in the Egress app | Their own, in their folders and file headers | Unchanged |
 
-In numbers, since the 5S-TES commit above: of its 855 files, 804 are unchanged, 44 were changed and 7 were removed. 494 files were added: 136 are the Data Egress app from DARE-Control, and 358 are the supplier's (65 of them database migrations). Every change is in this repository's git history. `NOTICE` lists the sources with their copyright, and neither 5S-TES nor DARE-Control ships a `NOTICE` file of its own.
+In numbers, since the 5S-TES commit above: of its 855 files, 307 are unchanged, 67 were changed and 481 were removed (most of them the components listed under "What the federated SPE does not use"). 538 files were added: 145 are the Data Egress app from DARE-Control, and 393 are the supplier's (56 of them database migrations). Every change is in this repository's git history. `NOTICE` lists the sources with their copyright, and neither 5S-TES nor DARE-Control ships a `NOTICE` file of its own.
 
 ## In short
 
@@ -38,17 +38,25 @@ All of these parts were changed for the federated SPE.
 
 ## What the federated SPE does not use
 
-These parts of 5S-TES are in the repository but take no part in the federated SPE. The federated dev stack (`dev/federated/`) runs without them.
+These parts of 5S-TES are still in the repository, inside the services the federated SPE runs, but take no part in the federated SPE. The federated dev stack (`dev/federated/`) runs without them.
 
 | Part | Where |
 |---|---|
-| The native TES task pipeline. The TES routes in `Submission/Submission.Api/Controllers/TESController.cs` now serve federated studies only ("The TES API" in `docs/federated-tasks.md`); the native submission forms of `Submission.Web` that post to them are refused | `Submission/Submission.Web` |
+| The native TES task pipeline. The TES routes in `Submission/Submission.Api/Controllers/TESController.cs` now serve federated studies only ("The TES API" in `docs/federated-tasks.md`) | Submission |
 | Submissions, with a child submission per TRE, projects and their memberships | the `Submissions` tables and the project code in Submission |
 | RabbitMQ messaging between the services | `Shared/FiveSafesTes.Core/Rabbit`, setup in each `Program.cs` |
-| The native processing in the Agent, and the Funnel TES executor | `Agent/Agent.Api/Services/SubmissionHelper.cs`, `funnel/` |
-| Credentials minted per project, OPA policies, LDAP | `Credentials/`, `OPASettings/`, `ldap-init/` |
-| Teleport and Kibana | `Teleport/`, `kibana-provisioning/` |
-| The web front ends | `Submission/Submission.Web` (except a small federated addition), `Agent/Agent.Web`, `Agent/agent-web` |
+| The native processing in the Agent | `Agent/Agent.Api/Services/SubmissionHelper.cs`, `DoAgentWork.cs` |
+| Credentials minted per project, started through Camunda | `Credentials/Credentials.Models`, which the Agent still references, and the Camunda calls in the Agent |
+
+These 5S-TES components were removed, because nothing in the federated SPE built, deployed or tested them. Changes to them in 5S-TES can be skipped:
+
+| Component | Was |
+|---|---|
+| The web front ends | `Submission/Submission.Web`, `Agent/Agent.Web`, `Agent/agent-web` |
+| The credentials service | `Credentials/Credentials.Camunda` |
+| Teleport user management | `Teleport/` |
+| The 5S-TES development stack and its configuration | the root `docker-compose.yml`, `init.sql`, `kibana-provisioning/`, `ldap-init/`, `OPASettings/`, `funnel/`, `connector-secrets.txt`, `run.bat` |
+| A private root certificate that the Agent and Egress images trusted | `rootca.pem` (`CHI Certificate Authority - Ansible`) |
 
 Unused code still has a cost: people read it, build it and review it. The native TES routes, which accepted anonymous callers, were replaced by the federated ones, and the other inherited routes that anyone could call now need a role. Removing the rest of the native pipeline is a planned follow-up (see "Planned follow-ups").
 
@@ -85,9 +93,7 @@ The last review of 5S-TES `main` was commit `c871090` (30 November 2026): no cha
 
 ## Planned follow-ups
 
-- **No native pipeline.** The native pipeline will be removed in two steps. This does not depend on the production design: if a version of the SPE operator starts the run at hospitals that run OpenShift, what changes is the federated code that starts the runner (`DoFederatedTaskWork`), not the native pipeline.
-  1. The whole components nothing builds, deploys or tests will be deleted: `Submission/Submission.Web`, `Agent/Agent.Web`, `Agent/agent-web`, `Credentials/` (except `Credentials.Models`, which the Agent still references), `Teleport/`, and the leftovers at the root (`kibana-provisioning/`, `ldap-init/`, `funnel/`, `OPASettings/`, `init.sql`, `run.bat`, `rootca.pem`, `connector-secrets.txt`, and the root `docker-compose.yml` if nothing uses it).
-  2. Then the native pipeline inside the services that run, one service at a time, in this order, because each calls the next: the Agent (native submission processing and its jobs, RabbitMQ, Hasura, DMN/Camunda, the 5S-TES Vault), then Submission (native submissions, projects, users and per-project buckets, RabbitMQ), then Egress and `Shared/FiveSafesTes.Core` (the native egress flow, the credential management the federated path doesn't use, and models nothing uses any more). Each needs a database migration for the dropped tables, and a check that the single-server deployment sets no setting that is gone. The integration tests still call `/api/TreCredentials/CheckCredentialsAreValid`, so what the federated path uses from the credential management must be checked first.
+- **No native pipeline.** The native pipeline inside the services that run will be removed, one service at a time, in this order, because each calls the next: the Agent (native submission processing and its jobs, RabbitMQ, Hasura, DMN/Camunda, the 5S-TES Vault), then Submission (native submissions, projects, users and per-project buckets, RabbitMQ), then Egress, `Shared/FiveSafesTes.Core` and `Credentials/Credentials.Models` (the native egress flow, the credential management the federated path doesn't use, and models nothing uses any more). Each needs a database migration for the dropped tables, and a check that the single-server deployment sets no setting that is gone. The integration tests still call `/api/TreCredentials/CheckCredentialsAreValid`, so what the federated path uses from the credential management must be checked first. This does not depend on the production design: if a version of the SPE operator starts the run at hospitals that run OpenShift, what changes is the federated code that starts the runner (`DoFederatedTaskWork`), not the native pipeline.
 
   The federated code will then move into projects of its own, and the remaining shells will be kept or written again. The hospital's review stays in the Egress app; the HDAB reviewer's review of the pooled result is in Lake Admin, outside this repository. This document will list what was removed, so that whoever reviews 5S-TES can skip changes to it.
 - **Security between the services.** Every call carries a Keycloak token, each hospital has its own client, and the routes check roles. For production, every connection will use TLS (the dev stack uses plain HTTP), each service will keep its token until it expires instead of getting a new one for each call, and the Agents may use mutual TLS.
