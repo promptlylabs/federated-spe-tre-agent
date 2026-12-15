@@ -56,7 +56,7 @@ These 5S-TES components were removed, because nothing in the federated SPE built
 | The credentials service | `Credentials/Credentials.Camunda` |
 | Teleport user management | `Teleport/` |
 | The 5S-TES development stack and its configuration | the root `docker-compose.yml`, `init.sql`, `kibana-provisioning/`, `ldap-init/`, `OPASettings/`, `funnel/`, `connector-secrets.txt`, `run.bat` |
-| A private root certificate that the Agent and Egress images trusted | `rootca.pem` (`CHI Certificate Authority - Ansible`) |
+| A private root certificate that the Submission, Agent and Egress images trusted | `rootca.pem` (`CHI Certificate Authority - Ansible`) |
 
 Unused code still has a cost: people read it, build it and review it. The native TES routes, which accepted anonymous callers, were replaced by the federated ones, and the other inherited routes that anyone could call now need a role. Removing the rest of the native pipeline is a planned follow-up (see "Planned follow-ups").
 

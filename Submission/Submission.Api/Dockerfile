@@ -40,10 +40,6 @@ RUN apt-get update && apt-get install -y wget curl && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-COPY rootca.pem /usr/local/share/ca-certificates/chi-ansible.crt
-RUN chmod 644 /usr/local/share/ca-certificates/*.crt && \
-	update-ca-certificates
-
 USER app
 EXPOSE 8080
 EXPOSE 443
