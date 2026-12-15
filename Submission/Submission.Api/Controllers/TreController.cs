@@ -167,6 +167,7 @@ namespace Submission.Api.Controllers
                 return StatusCode(500, "An internal server error occurred");
             }
         }
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetTresInProject/{projectId}")]
         public List<Tre> GetTresInProject(int projectId)
         {
@@ -182,6 +183,7 @@ namespace Submission.Api.Controllers
             }
         }
 
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetAllTresUI")]
         public async Task<List<TreGetProjectModel>> GetAllTresUI()
         {
@@ -206,6 +208,7 @@ namespace Submission.Api.Controllers
         }
 
 
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetAllTres")]
         public async Task<IActionResult> GetAllTres(string? responseType = "full")
         {
@@ -242,6 +245,7 @@ namespace Submission.Api.Controllers
           }
         }
         
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetATre")]
         public async Task<IActionResult> GetATre(int treId, string? responseType = "full")
         {

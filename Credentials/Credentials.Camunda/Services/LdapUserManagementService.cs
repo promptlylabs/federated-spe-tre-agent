@@ -117,12 +117,12 @@ namespace Credentials.Camunda.Services
                     _logger.LogInformation($"user {request.Username} created successfully");
                     
                     // ─────────────────────────────
-                    // ALEX CODE: add user to group
+                    // Add the user to the group
                     // ─────────────────────────────
                     var groupCn = $"{_config.GroupCn},{_config.BaseDn}";
 
-                    // TODO: add support for ldap servers that use 'memberUid' instead of 'member' attribute
-                    // Will require querying the ldap server to see what it uses
+                    // Only LDAP servers that use the 'member' attribute are supported, not 'memberUid'. Supporting both
+                    // would require querying the LDAP server to see which one it uses.
                     var mod = new DirectoryAttributeModification
                     {
                         Name = "member",

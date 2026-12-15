@@ -1,7 +1,7 @@
 """The researcher's workbench in a federated SPE: the study's task folder, the templates and the synthetic data.
 
-SPMS names the two folders in environment variables. Their names are placeholders until SPMS gives theirs, and are
-named only here.
+The research environment names the two folders in environment variables. Their names are placeholders until the
+research environment gives its own, and are named only here.
 """
 
 import os
@@ -19,7 +19,7 @@ TEMPLATE_DIR = Path(__file__).parent / "templates"
 
 # The study's task folder on the federated volume: Lake Admin reads analysis.py from it.
 TASK_DIR_VAR = "FEDERATED_TASK_DIR"
-# The folder SPMS puts the synthetic data in: one subfolder per dataset, each with one CSV and its schema.json.
+# The folder the research environment puts the synthetic data in: one subfolder per dataset, each with one CSV and its schema.json.
 SYNTHETIC_DIR_VAR = "FEDERATED_SYNTHETIC_DIR"
 
 TEMPLATES = ("analysis.py", "notebook_analysis.ipynb")
@@ -40,7 +40,7 @@ def place_templates(folder: Path | None = None) -> list[Path]:
     folder = folder if folder is not None else task_dir()
     written: list[Path] = []
     if folder is None or not folder.is_dir():
-        # Logged, so a variable SPMS names differently shows in the workbench's log instead of silently placing nothing.
+        # Logged, so a variable the research environment names differently shows in the workbench's log instead of silently placing nothing.
         print(f"run_analysis: no templates placed: {TASK_DIR_VAR} is "
               + (f"{os.environ[TASK_DIR_VAR]!r}, not a folder" if os.environ.get(TASK_DIR_VAR) else "not set"),
               file=sys.stderr)

@@ -136,7 +136,7 @@ def _build(site, dockerfile):
 
 
 def _runner(site):
-    """The published runner (site RUNNER_IMAGE, name and digest in Harbor) or, until it is published, the server's own build."""
+    """The published runner (site RUNNER_IMAGE, name and digest in the image registry) or, until it is published, the server's own build."""
     return site.get("RUNNER_IMAGE") or DEV_RUNNER
 
 

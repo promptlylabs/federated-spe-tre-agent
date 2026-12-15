@@ -54,7 +54,7 @@ public class AggregationTests
         var mine = (await stack.Submission.GetResultAsync(version.Id!))!.Bytes;
         Assert.Equal("crypt4gh", Encoding.ASCII.GetString(mine, 0, 8));
         Assert.ThrowsAny<JsonException>(() => JsonDocument.Parse(mine));
-        // Its n, as the aggregator read it and the SPMS reviewer sees it: a number, or "<10" when below the minimum.
+        // Its n, as the aggregator read it and the research environment's reviewer sees it: a number, or "<10" when below the minimum.
         var (_, tes) = await stack.Submission.TesAsync(HttpMethod.Get, $"/v1/tasks/{version.VersionId}?view=BASIC");
         var shownN = tes!["logs"]![0]!["metadata"]![$"hospital.{StackSettings.Tre}.n"]!.GetValue<string>();
         var pooledBytes = await stack.Results.GetPooledAsync(version.VersionId!);

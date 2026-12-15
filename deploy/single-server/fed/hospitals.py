@@ -1,6 +1,6 @@
 """The hospital list (hospitals.txt): one line per hospital, `<name> <dataset_id> <seed_folder> [display name]`, and the
 site file (site.env). The site's ORCHESTRATOR picks the mode: `local` (the default) runs the orchestrator on this server
-too; `external` runs only the hospitals and the aggregator, against an orchestrator elsewhere (SPMS)."""
+too; `external` runs only the hospitals and the aggregator, against an orchestrator elsewhere (in the research environment)."""
 import re
 from dataclasses import dataclass
 

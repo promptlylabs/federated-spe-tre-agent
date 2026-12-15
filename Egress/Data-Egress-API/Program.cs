@@ -303,7 +303,6 @@ void AddServices(WebApplicationBuilder builder)
     builder.Services.AddEndpointsApiExplorer();
     builder.Services.AddSignalR();
 
-    //TODO
     builder.Services.AddSwaggerGen(c =>
     {
 

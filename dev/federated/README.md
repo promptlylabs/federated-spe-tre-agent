@@ -8,7 +8,7 @@ For local development only. All passwords below are throwaway dev values.
 
 ## Start and stop
 
-Clone with the submodule (SPMS's image repo, which the runner's base is built from): `git clone --recurse-submodules`, or in an existing checkout `git submodule update --init`. From the repo root:
+Clone with the submodule (the research environment's image repo, which the runner's base is built from): `git clone --recurse-submodules`, or in an existing checkout `git submodule update --init`. From the repo root:
 
 ```bash
 docker compose -f dev/federated/docker-compose.yml up -d --build   # first run builds the APIs and the Egress app (a few minutes)
@@ -19,7 +19,7 @@ docker compose -f dev/federated/docker-compose.yml down -v         # stop and de
 Vault runs in dev mode: everything is in memory, so each start makes a new signing key. The one-shot `vault-setup` turns on Vault's audit log (to Vault's own output: `docker compose logs vault`) and Transit, creates the key `task-signing`, a policy that may only sign with it, and the AppRole `orchestrator`, usable only from Submission's fixed address (172.31.250.10 on the stack's network, 172.31.250.0/24). It writes the AppRole to the `signing-orchestrator` volume, which only Submission mounts, and the public key to `signing-public`, which the Agent mounts; both read them when they start, so restart them together (`up -d` does). Every hospital task is signed at intake and checked by the Agent before it runs (see "Task signing" in `docs/federated-tasks.md`).
 
 On start, three one-shot steps prepare the test data:
-- `seed-tre` registers the TREs `my-tre` and `other-tre` in Submission. `other-tre` has no Agent on this stack, so its part of a study version stays `queued` until the version ends: it shows a study sent to two hospitals, one of which has not answered yet. A study with several hospitals needs at least 2 to release, and most studies here name both; a study that names only `my-tre` is released from its result alone (ANZE-6205). With one Agent, a study that names both hospitals is never ready for aggregation: one `my-tre` rejects ends `incomplete` at the next sweep (every 15 s here), and one it releases stays `open` until its deadline (30 minutes here), then ends `incomplete`;
+- `seed-tre` registers the TREs `my-tre` and `other-tre` in Submission. `other-tre` has no Agent on this stack, so its part of a study version stays `queued` until the version ends: it shows a study sent to two hospitals, one of which has not answered yet. A study with several hospitals needs at least 2 to release, and most studies here name both; a study that names only `my-tre` is released from its result alone. With one Agent, a study that names both hospitals is never ready for aggregation: one `my-tre` rejects ends `incomplete` at the next sweep (every 15 s here), and one it releases stays `open` until its deadline (30 minutes here), then ends `incomplete`;
 - `seed-dataset` uploads `data/cohort.csv` as `dataset/cohort_2024/cohort.csv`, and `data/schema.json` next to it (every task needs it). The demo's synthetic diabetes extracts (one per hospital, linking primary care and hospital records) are in `data/demo/` (see its README);
 - `seed-egress-creds` stores the `egress-app` login (realm `tre-test`) in the Egress app, so the app can send decisions back to the Agent.
 
@@ -51,17 +51,17 @@ Keycloak keeps no data: recreating its container (for example after a realm file
 
 Hospital results are encrypted to the aggregator (crypt4gh). The one-shot `aggregator-keys` makes the aggregator's key pair once (volumes `aggregator-key`, the aggregator's only, and `aggregator-public`, every Agent's; dev passphrase `dev-aggregator-passphrase`) and copies the public key to `dev/federated/.keys/aggregator.pub` (git-ignored) for the integration tests, which release `other-tre`'s result themselves and so need the `crypt4gh` CLI in their container (`pip install --require-hashes -r Agent/Agent.Api/Crypt4gh/requirements.txt`).
 
-Hospitals' Agents and the aggregator log in to Keycloak with their own key, not a client secret (ANZE-6014: `private_key_jwt`). The one-shot `node-keys` runs after Submission and `seed-tre`. It makes a P-256 key for each node once, in that node's own volume (`node-key-my-tre`, `node-key-hospital-a`, `node-key-hospital-b`, `node-key-hospital-c`, `node-key-aggregator`). It registers each public key in Submission's key registry as `orchestrator-admin`, which numbers it `<owner>:1`. Keycloak reads each node's current keys from `http://submission-api:8080/api/FederatedKeys/<owner>/jwks`. `other-tre`'s key goes to `dev/federated/.keys/other-tre.pem` (git-ignored) for the integration tests. If the registry and a key volume no longer match (one of them was deleted), `node-keys` stops and says so. Then start from empty volumes (`down -v`). Submission clears Keycloak's key cache when a key is registered or removed, as the realm user `keycloak-admin` (role `manage-realm` only). Each Agent signs its releases with the same key; the integration tests sign `other-tre`'s with `other-tre.pem` (see "Node keys" in `docs/federated-tasks.md`).
+Hospitals' Agents and the aggregator log in to Keycloak with their own key, not a client secret (`private_key_jwt`). The one-shot `node-keys` runs after Submission and `seed-tre`. It makes a P-256 key for each node once, in that node's own volume (`node-key-my-tre`, `node-key-hospital-a`, `node-key-hospital-b`, `node-key-hospital-c`, `node-key-aggregator`). It registers each public key in Submission's key registry as `orchestrator-admin`, which numbers it `<owner>:1`. Keycloak reads each node's current keys from `http://submission-api:8080/api/FederatedKeys/<owner>/jwks`. `other-tre`'s key goes to `dev/federated/.keys/other-tre.pem` (git-ignored) for the integration tests. If the registry and a key volume no longer match (one of them was deleted), `node-keys` stops and says so. Then start from empty volumes (`down -v`). Submission clears Keycloak's key cache when a key is registered or removed, as the realm user `keycloak-admin` (role `manage-realm` only). Each Agent signs its releases with the same key; the integration tests sign `other-tre`'s with `other-tre.pem` (see "Node keys" in `docs/federated-tasks.md`).
 
 Keycloak users (the `Orchestrator` realm also keeps login and admin events, as `docs/orchestrator-access.md` asks of a deployment):
 
 | Realm | User | Password | Role or group |
 |---|---|---|---|
 | `Orchestrator` | `orchestrator-admin` | `OrchestratorAdmin1!` | `orchestrator-admin`: can queue tasks |
-| `Orchestrator` | `orchestrator-auditor` | `OrchestratorAuditor1!` | `orchestrator-auditor`: reads every study's audit trail and TES views, never a result file, and changes nothing (`docs/orchestrator-access.md`). On a stack started before this user existed, recreate Keycloak (`docker compose up -d --force-recreate keycloak`, then restart the Agents) |
+| `Orchestrator` | `orchestrator-auditor` | `OrchestratorAuditor1!` | `orchestrator-auditor`: reads every study's audit trail and TES views, never a result file, and changes nothing (`docs/orchestrator-access.md`). |
 | `Orchestrator` | `tre-admin-my-tre` | `TreAgent1!` | `tre-admin`: a TRE human admin. Only for the negative test that it cannot call the Agent endpoints. The Agent uses the client `tre-my-tre`. |
 | `Orchestrator` | client `tre-my-tre` | key `my-tre:1` (no secret) | service account with `tre-admin`: what the Agent uses to call Submission |
-| `Orchestrator` | client `tre-other-tre` | key `other-tre:1` in `dev/federated/.keys/other-tre.pem` (no secret) | service account with `tre-admin` for `other-tre`, which has no Agent: the integration tests use it to release `other-tre`'s result, so a study pools two hospitals before a second Agent exists (ANZE-6145) |
+| `Orchestrator` | client `tre-other-tre` | key `other-tre:1` in `dev/federated/.keys/other-tre.pem` (no secret) | service account with `tre-admin` for `other-tre`, which has no Agent: the integration tests use it to release `other-tre`'s result, so a study pools two hospitals before a second Agent exists |
 | `Orchestrator` | client `federated-aggregator` | key `aggregator:1` (no secret) | service account with `federated-aggregator`: what the aggregator uses to call Submission |
 | `Orchestrator` | `keycloak-admin` | `KeycloakAdmin1!` | realm-management `manage-realm` only: Submission's login to clear Keycloak's key cache when a node's key is registered or removed |
 | `Orchestrator` | client `daams` | secret `dev-daams-secret` | service account with `federated-submitter`: DAAMS's login. Submits, follows, cancels and fetches the pooled result of its own studies only |
@@ -81,7 +81,7 @@ curl -s -H "Authorization: Bearer $TOKEN" 'http://localhost:5034/v1/tasks?view=B
 
 The Egress app's clients in `Data-Egress` are `Data-Egress-API` (secret `dev-data-egress-api-secret`, password grant, used by `task.sh`) and `Data-Egress-UI` (secret `dev-data-egress-ui-secret`). Emails to reviewers are switched off.
 
-The `uploader` login through the RustFS console's "TRE Keycloak" button loops. That is a known RustFS console bug (rustfs/console#271), fixed in RustFS console v0.1.38, which RustFS 1.0.4 doesn't include yet. Use the access-key login for now.
+The `uploader` login through the RustFS console's "TRE Keycloak" button loops. That is a known RustFS console bug (rustfs/console#271), fixed in RustFS console v0.1.38, which RustFS 1.0.4 doesn't include. Use the access-key login.
 
 ## Pooling
 
@@ -168,7 +168,7 @@ docker compose -f dev/federated/docker-compose.yml --profile demo up -d --build 
 docker compose -f dev/federated/docker-compose.yml --profile demo down -v         # stop all, and delete the data
 ```
 
-Without `--profile demo` the stack is as before: `my-tre`, `other-tre` and the integration tests don't use these hospitals. They share the stack's Keycloak, Postgres server (one database each) and Docker daemon; each Agent labels its code runs with its own name, so no Agent removes another's.
+Without `--profile demo` the three hospitals don't start. `my-tre`, `other-tre` and the integration tests don't use them. They share the stack's Keycloak, Postgres server (one database each) and Docker daemon; each Agent labels its code runs with its own name, so no Agent removes another's.
 
 Notes:
 - **Memory.** With the profile up, the stack needs most of an 8 GB Docker VM. Stop other stacks first; the demo also stops `my-tre`'s Agent and Egress app while it runs, and starts them again at the end.
@@ -178,7 +178,7 @@ Notes:
 
 ## Demo
 
-`demo.sh` runs the PoC's demo on the three hospitals, in plain language, for a recorded or live demo:
+`demo.sh` runs the demo on the three hospitals, in plain language, for a demonstration:
 
 1. **Main path.** A study asks whether people with type 2 diabetes whose HbA1c is poorly controlled are admitted to hospital for a complication more often (`code/dm_control_admissions.py`: admissions per HbA1c band, and an ACRO table of admissions by reason). It is submitted through the TES API as DAAMS's client, with one dataset per hospital: each hospital's own extract, linking its primary care and hospital records. Each hospital checks and runs the code on its own data. The reviewers at A and B approve: their small amputation counts (4 and 3) are highlighted too, but they accept that small cells are withheld after pooling. The reviewer at C blocks its result: its ACRO table has a cell of 2 amputations, and C's own rule is not to release any cell under 10, even one withheld later. The study is pooled from A and B: 2,399 people, admitted at 6.3%, 7.7%, 11.3% and 18.1% by HbA1c band, so the poorly controlled are admitted 2.9 times as often. The 7 amputations are withheld, and with them the next-smallest reason (diabetic foot), so the withheld count can't be worked out from the total. The study's audit records C's rejection. The expected numbers are in `data/demo/README.md`.
 2. **R1.** Code that opens a network connection (`code/open_socket.py`) is refused by every hospital's code scan, before any data is read.
@@ -197,7 +197,7 @@ The demo first checks that the three hospitals are ready (their datasets uploade
 2. Run `./demo.sh --unattended` once to check everything works, then clean the stack again (step 1), so the review pages show only the demo's requests.
 3. In three browser profiles (or private windows), log in to each hospital's review page as its reviewer, so no page stops at a login screen.
 4. Arrange the screen: the terminal and the three pages; large terminal font.
-5. Start recording, then run `./demo.sh`.
+5. Run `./demo.sh`.
 
 ## Code-scan rules
 
@@ -205,7 +205,7 @@ Before the dataset is touched, the Agent scans the researcher's code with Semgre
 
 ### What the default rules refuse
 
-- **Imports not on the allowed list** (`import-not-allowed`). Allowed: `pandas`, `numpy`, `scipy`, `statsmodels`, `math`, `statistics`, `collections`, `itertools`, `functools`, `operator`, `datetime`, `decimal`, `fractions`, `re`, `json`, `typing`, `dataclasses`, `enum`, `warnings`, and their submodules. Anything else is refused, including what nobody thought of (`socket`, `os`, `subprocess`, `requests`, ...). `sklearn` is not on it: no machine learning in the PoC.
+- **Imports not on the allowed list** (`import-not-allowed`). Allowed: `pandas`, `numpy`, `scipy`, `statsmodels`, `math`, `statistics`, `collections`, `itertools`, `functools`, `operator`, `datetime`, `decimal`, `fractions`, `re`, `json`, `typing`, `dataclasses`, `enum`, `warnings`, and their submodules. Anything else is refused, including what nobody thought of (`socket`, `os`, `subprocess`, `requests`, ...). `sklearn` is not on it: the federated SPE runs statistics, not machine learning.
 - **Code made from text, or names put together while it runs** (`dynamic-code`): `eval`, `exec`, `compile`, `__import__`, `importlib`, `globals`, `locals`, `vars`, `breakpoint`; `getattr`/`setattr`/`delattr` unless called directly with a written-out name (so `map(getattr, ...)`, `functools.reduce(getattr, ...)` and `g = getattr` are refused); attributes such as `__class__`, `__subclasses__`, `__globals__`; frame and code-object attributes such as `gi_frame`, `f_builtins`, `f_globals`, `tb_frame`; text (for example a formula or query) that mentions Python's internals, `os.`, `sys.`, `subprocess.` and similar, or calls `eval(`, `open(` and similar, or a function that reads or writes files (`read_csv(`, `to_csv(`, `to_pickle(`, `load(`, `save(` and similar). A statsmodels formula function reached through `getattr` is refused whatever the formula.
 - **Starting programs or using the operating system** (`process-call`): `subprocess`, `os.system`, `os.popen`, `os.exec*`, `os.spawn*`, `fork`, `kill` and the like, also through `getattr` with the name written out.
 - **Reading or writing files** (`file-access`): `open`, pandas `read_*` and the writers (`to_excel`, `to_parquet`, `to_pickle`, ...; `to_csv`, `to_json` and the like only when given a path), numpy `load`/`save`/`loadtxt`/`savetxt`/`genfromtxt`/`fromfile`/`tofile`/`dump`/`DataSource`, scipy `save_npz`/`load_npz`. The code gets its data as `df` and returns a dict; it never needs files.
@@ -262,9 +262,9 @@ docker run --rm --network none -v "$PWD:/rules:ro" -w /rules semgrep/semgrep:1.1
   semgrep --test --metrics=off --disable-version-check --config hospital-rules.yaml hospital-rules.py
 ```
 
-### Open point: how hospitals get the Agent image
+### How hospitals get the Agent image
 
-The Agent image installs Python and a pinned Semgrep (`ScanRules/requirements.txt`, with hashes) from PyPI at build time; nothing is downloaded at run time. That makes the image about 980 MB instead of about 420 MB. How hospitals obtain or build the Agent image is not known yet. If their build can't reach PyPI, or must use a UBI base, the install method changes (for example copying Semgrep from a pinned image, or vendoring the wheel).
+The Agent image installs Python and a pinned Semgrep (`ScanRules/requirements.txt`, with hashes) from PyPI at build time; nothing is downloaded at run time. That makes the image about 980 MB instead of about 420 MB. Each hospital decides how it gets or builds the Agent image. If its build can't reach PyPI, or must use a UBI base, the install method changes (for example copying Semgrep from a pinned image, or vendoring the wheel).
 
 ## Integration tests
 
@@ -291,10 +291,10 @@ The Agent image installs Python and a pinned Semgrep (`ScanRules/requirements.tx
 | Pooling | `my-tre` releases (its reviewer approves), the test releases `other-tre`'s result (`n` 20, so the pooled `n` is 10 or more) | outcome `result_ready`; the pooled result in `studies/<versionId>/` has the summed `n` and the `n`-weighted mean, and its hash is `result_sha256` |
 | Pooling | as above, but `aggregate()` raises | outcome `failed`, `aggregation_error_code` `code_error`; no pooled result |
 | Pooling | code with no `aggregate` | Enqueue refused with 400 `aggregate_missing` |
-| TES API (ANZE-6134) | submit, follow and cancel a study through `/v1/tasks` | `POST` returns the version ID; `GET /v1/tasks/{id}` is `RUNNING` with both hospitals' task IDs, without the code in BASIC; after `:cancel`, `CANCELING` or `CANCELED` |
+| TES API | submit, follow and cancel a study through `/v1/tasks` | `POST` returns the version ID; `GET /v1/tasks/{id}` is `RUNNING` with both hospitals' task IDs, without the code in BASIC; after `:cancel`, `CANCELING` or `CANCELED` |
 | TES API | an unapproved image; a repeated `fed.request_id`; no token | 400 `image_not_approved` and nothing listed; the same version ID twice; 401 |
-| Small numbers (ANZE-6142) | `code/acro_count_by_sex.py`: `my-tre` (F 2, M 1) and `other-tre` (F 9, M 3) each release an ACRO table | outcome `result_ready`; M (4) is withheld, and F (11) with it so that M is not the pooled `n` minus F: both `null`, `checks.withheldCells` 2, `valueChecked` false |
-| Small numbers (ANZE-6142) | as the first Pooling row, but `other-tre` releases `n` 2 (pooled 5) | outcome `failed`, `small_numbers`; nothing is run or pooled |
+| Small numbers | `code/acro_count_by_sex.py`: `my-tre` (F 2, M 1) and `other-tre` (F 9, M 3) each release an ACRO table | outcome `result_ready`; M (4) is withheld, and F (11) with it so that M is not the pooled `n` minus F: both `null`, `checks.withheldCells` 2, `valueChecked` false |
+| Small numbers | as the first Pooling row, but `other-tre` releases `n` 2 (pooled 5) | outcome `failed`, `small_numbers`; nothing is run or pooled |
 | Audit (3.4) | the pooled study above; the R2 study | `GetStudyResult` serves the pooled file and `GetStudyAudit` shows the submitter, both hospitals' phases and hashes, and the pooled hash; for R2, `incomplete`, no pooled hash, and `GetStudyResult` 404 |
 
 "Image not approved" cannot happen on this stack (Submission accepts only the runner image, and the Agent approves it); unit tests cover it.

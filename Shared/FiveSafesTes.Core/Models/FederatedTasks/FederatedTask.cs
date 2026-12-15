@@ -72,7 +72,7 @@ namespace FiveSafesTes.Core.Models.FederatedTasks
 
         /// <summary>
         /// The hospital's n (the result's n), kept when its result arrives so the study's metadata can show it to DAAMS for the
-        /// SPMS reviewer, masked below the minimum. Never the hospital's values.
+        /// research environment's reviewer, masked below the minimum. Never the hospital's values.
         /// </summary>
         public long? ResultN { get; set; }
         public string? ErrorCode { get; set; }

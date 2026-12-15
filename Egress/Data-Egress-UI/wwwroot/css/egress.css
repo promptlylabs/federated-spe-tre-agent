@@ -1,4 +1,4 @@
-/* The Data Egress look, close to SPMS's Lake Admin: a white header, one white card per page on a light grey background,
+/* The Data Egress look, close to Lake Admin: a white header, one white card per page on a light grey background,
    teal for actions, coloured pills for status, small grey labels over values, monospace for hashes. System fonts only:
    nothing is loaded from outside the hospital. */
 :root {

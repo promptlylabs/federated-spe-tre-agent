@@ -14,7 +14,7 @@ namespace Submission.Api.Models
         public string AccessKey { get; set; } = "";
         public string SecretKey { get; set; } = "";
 
-        // TODO: store results in the project's output bucket once study_id → project mapping exists
+        // Planned: store results in the project's output bucket, once a mapping from study_id to project exists.
         public string Bucket { get; set; } = "federated-results";
 
         public string AWSRegion { get; set; } = "us-east-1";

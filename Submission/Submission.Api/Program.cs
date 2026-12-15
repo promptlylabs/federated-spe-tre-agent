@@ -20,8 +20,6 @@ using FiveSafesTes.Core.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
-using NETCore.MailKit.Extensions;
-using NETCore.MailKit.Infrastructure.Internal;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.FeatureManagement;
 using Serilog.Events;
@@ -154,9 +152,6 @@ builder.Services.AddSingleton<ITaskSigner>(sp => new VaultTransitSigner(
     sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(VaultTransitSigner)), taskSigningSettings));
 
 
-var emailSettings = new EmailSettings();
-configuration.Bind(nameof(emailSettings), emailSettings);
-builder.Services.AddSingleton(emailSettings);
 
 
 builder.Services.AddHostedService<ConsumeInternalMessageService>();
@@ -175,22 +170,6 @@ Log.Information($"Check TokenValidationParams for Issuer {submissionKeyCloakSett
 builder.Services.AddTransient<IClaimsTransformation, ClaimsTransformerBL>();
 
 
-builder.Services.AddMailKit(optionBuilder =>
-{
-    optionBuilder.UseMailKit(new MailKitOptions
-    {
-        Server = emailSettings.Host,
-        Port = emailSettings.Port,
-        SenderName = emailSettings.FromDisplayName,
-        SenderEmail = emailSettings.FromAddress,
-
-        // can be optional with no authentication 
-        //Account = Configuration["Account"],
-        //Password = Configuration["Password"],
-        // enable ssl or tls
-        Security = emailSettings.EnableSSL
-    });
-});
 
 builder.Services.AddAuthentication(options =>
 {
@@ -373,7 +352,6 @@ void AddDependencies(WebApplicationBuilder builder, ConfigurationManager configu
     builder.Services.AddScoped<IKeycloakTokenApiHelper, KeycloakTokenApiHelper>();
     builder.Services.AddScoped<IKeyCloakService, KeyCloakService>();
     builder.Services.AddScoped<IKeycloakAdminService, KeycloakAdminService>();
-    builder.Services.AddScoped<IDareEmailService, DareEmailService>();
     
 
 
@@ -403,7 +381,6 @@ void AddServices(WebApplicationBuilder builder)
     builder.Services.AddHttpClient();
     // Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
     builder.Services.AddEndpointsApiExplorer();
-    //TODO
     builder.Services.AddEndpointsApiExplorer();
     builder.Services.AddSwaggerGen(c =>
       {
