@@ -13,10 +13,6 @@ RUN dotnet publish "Egress/Data-Egress-UI/Data-Egress-UI.csproj" \
     /p:UseAppHost=false
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
-USER root
-COPY rootca.pem /usr/local/share/ca-certificates/chi-ansible.crt
-RUN chmod 644 /usr/local/share/ca-certificates/chi-ansible.crt && \
-    update-ca-certificates
 USER app
 EXPOSE 8080
 EXPOSE 443

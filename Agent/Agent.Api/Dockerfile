@@ -18,9 +18,6 @@ RUN dotnet publish "Agent.Api.csproj" \
 
 FROM --platform=${TARGETPLATFORM} mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 USER root
-COPY rootca.pem /usr/local/share/ca-certificates/chi-ansible.crt
-RUN chmod 644 /usr/local/share/ca-certificates/*.crt && \
-	update-ca-certificates
 
 # Semgrep scans researcher code before it runs (SemgrepCodeScanner). Installed here, pinned with hashes; it runs offline.
 COPY Agent/Agent.Api/ScanRules/requirements.txt /tmp/semgrep-requirements.txt
