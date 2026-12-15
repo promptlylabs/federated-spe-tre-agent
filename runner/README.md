@@ -471,20 +471,22 @@ library list must still equal `images/expected-libraries.txt`.
 ### Publishing the runner
 
 Sites pull the runner from the project's image registry:
-`<registry>/federated-runner:<RUNNER_VERSION>`. The registry
-accepts pushes only from GitHub's runners, so the GitHub workflow
-`.github/workflows/release-runner.yml` publishes it. It builds the runner from
-`main`, runs `runner/test.sh`, and pushes. It stops if that `RUNNER_VERSION` is
-already published: a published version is never replaced.
+`<registry>/<repository>:<RUNNER_VERSION>`. The project publishes it from
+`main`, on any CI that can run Docker and reach the registry, with two
+commands:
 
-To publish:
+1. `runner/test.sh` builds the runner on `jupyter-acro` from the submodule at
+   `SPMS_TAG` and checks it (the workbench drift check, the unit tests and the
+   image checks). The submodule must point to the research environment's
+   workbench images repository.
+2. `images/publish-runner.sh <registry>/<repository>`, after `docker login
+   <registry>` with an account that may push, publishes it and prints the name
+   with its digest. It stops if that `RUNNER_VERSION` is already published: a
+   published version is never replaced. `--check` only checks that.
 
-1. Make sure that `main` has the new `RUNNER_VERSION` in `images/versions.env`.
-2. In GitHub, open Actions > "Release the runner image to Harbor" > Run
-   workflow, on `main`.
-3. When the run ends, copy the name with its digest from the job summary.
-   Sites approve that value (on the single-server deployment, `RUNNER_IMAGE`
-   in `site.env`).
+Make sure first that `main` has the new `RUNNER_VERSION` in
+`images/versions.env`. Sites approve the printed name with its digest (on the
+single-server deployment, `RUNNER_IMAGE` in `site.env`).
 
 Published versions. A site approves the full name with its digest
 (Submission's `ApprovedRunnerImages`, each Agent's `ApprovedImages`), and
@@ -494,35 +496,44 @@ DAAMS puts the same value in each task's executor `image`:
 |---|---|---|---|
 | 2.0.1 | `spe-runtime-jupyter-acro` 1.2.1 | `<registry>/federated-runner:2.0.1@sha256:e5d407c1afc4fae0cbb68f1ee42dd3fe1aa00f99a99011f866549f56fa1d2cdd` | 9 Dec 2026 |
 
-Add a row for each new version, from the job summary.
+Add a row for each new version, from the name with its digest that the release prints.
 
-The workflow needs this setup once, by a repo admin:
+On GitHub, the workflow `.github/workflows/release-runner.yml` runs those two
+commands (Actions > "Release the runner image" > Run workflow, on `main`), and
+the job summary gives the name with its digest. It needs this setup once, by a
+repo admin:
 
 1. In this repo, make an environment named `release` (Settings >
    Environments) and limit it to the `main` branch.
-2. Add the image registry's robot account (in your password manager) to it, as the secrets
-   `HARBOR_USERNAME` and `HARBOR_PASSWORD`.
-3. Give the workflow read access to the private submodule. On your machine,
-   make a key pair:
+2. Add these variables to it: `RUNNER_REPOSITORY` (`<registry>/<repository>`),
+   `WORKBENCH_IMAGES_SSH_URL` (the workbench images repository's SSH address)
+   and, if the job needs a runner other than `ubuntu-latest`, `RELEASE_RUNS_ON`.
+3. Add an account that may push to the registry, as the secrets
+   `HARBOR_USERNAME` and `HARBOR_PASSWORD` (any registry; the names are kept
+   from the first one used).
+4. Give the workflow read access to the workbench images repository. On your
+   machine, make a key pair:
 
    ```sh
    ssh-keygen -t ed25519 -N '' -C 'federated-spe-tre-agent release workflow' -f /tmp/spms-images-deploy
    ```
 
-4. In `spms-spe-workbench-images`, add `/tmp/spms-images-deploy.pub` as a
+5. In the workbench images repository, add `/tmp/spms-images-deploy.pub` as a
    deploy key (Settings > Deploy keys). Keep "Allow write access" off.
-5. Add the private key to the environment, then remove both files:
+6. Add the private key to the environment, then remove both files:
 
    ```sh
    gh secret set SPMS_IMAGES_DEPLOY_KEY --env release -R <owner>/federated-spe-tre-agent < /tmp/spms-images-deploy
    rm /tmp/spms-images-deploy /tmp/spms-images-deploy.pub
    ```
 
-6. Make sure that the CI runner the workflow names (`runs-on`) is available
-   to this repo. It needs a CI runner with enough disk for the 7 GB images.
+7. Make sure that the CI runner the job uses (`RELEASE_RUNS_ON`) has enough
+   disk for the 7 GB images.
 
-To replace a key or the robot account, do the same steps again with new
-values. Then remove the old deploy key from `spms-spe-workbench-images`.
+The workflow checks the submodule's host key against GitHub's: for a
+workbench images repository elsewhere, change the `known_hosts` line. To
+replace a key or the registry account, do the same steps again with new
+values, then remove the old deploy key from the workbench images repository.
 
 ### Libraries
 

@@ -39,7 +39,7 @@ Only public values pass between parties. Private keys and secrets never leave th
 | Each hospital, aggregator | Orchestrator | The node's public key (JWK) and its fingerprint (`SHA256:…`) | The node logs in and signs releases with its key; the orchestrator registers it |
 | Each hospital | Orchestrator | The TRE name (the NIF) and the dataset IDs it holds | Studies name hospitals and datasets; the permit must list them |
 | Aggregator | Each hospital | The aggregator's crypt4gh public key | Each result leaves the hospital encrypted to it |
-| The supplier | Everyone who runs code | The runner image's full name with its digest | Each site approves the image by digest |
+| The project, which publishes the runner (`runner/README.md`, "Publishing the runner") | Everyone who runs code | The runner image's full name with its digest | Each site approves the image by digest |
 | Orchestrator | DAAMS | Submission's address, the token URL, the `daams` client's ID and secret (by a secure channel) | DAAMS submits studies |
 
 Each hospital also publishes its key's fingerprint outside the orchestrator (for example in its participation
@@ -134,7 +134,7 @@ Environment variables (`__` separates sections). Every one not listed keeps its 
 | `FederatedResultsStorageSettings__Url`, `__AccessKey`, `__SecretKey`, `__Bucket` | The S3 store (4.4) |
 | `TaskSigning__VaultAddress`, `__Mount`, `__KeyName` | Vault (4.3) |
 | `TaskSigning__AuthMethod` | `approle` (with `RoleId`/`SecretId`, or `RoleIdPath`/`SecretIdPath` for files from a mounted secret) or `kubernetes` (with `KubernetesRole`) |
-| `FederatedTaskSettings__ApprovedRunnerImages__0` | The runner's full name with its digest, as the supplier publishes it |
+| `FederatedTaskSettings__ApprovedRunnerImages__0` | The runner's full name with its digest, as published in the project's registry (`runner/README.md`, "Publishing the runner") |
 | `FederatedTaskSettings__SmallNumberMinimum` | `10`, equal to the aggregator's and to the research environment's ACRO minimum |
 | `FederatedTaskSettings__ServiceId`, `__OrganizationName`, `__OrganizationUrl` | The TES service-info values for this deployment |
 | `DaamsSettings__BaseUrl`, `DaamsSettings__ApiKey` | DAAMS's permit API (`…/api`) and the orchestrator's key for it. Without them every study is refused with 503 `permit_unavailable`. |

@@ -1,13 +1,15 @@
-name: Release the runner image to Harbor
+name: Release the runner image
 
 # Builds the runner (runner/) on the research environment's jupyter-acro from the submodule at SPMS_TAG, checks it with
-# runner/test.sh (the workbench drift check, the unit tests and the image checks), and publishes it to the project's image
-# registry as <registry>/federated-runner:<RUNNER_VERSION> from images/versions.env. The job summary gives the name with its digest:
-# what each site approves. A published version is never replaced: images/publish-runner.sh refuses, and the release
-# stops before the build. The registry accepts pushes only from GitHub's runners, so this is how the runner is published.
+# runner/test.sh (the workbench drift check, the unit tests and the image checks), and publishes it with
+# images/publish-runner.sh to <RUNNER_REPOSITORY>:<RUNNER_VERSION> from images/versions.env. The job summary gives the name
+# with its digest: what each site approves. A published version is never replaced: images/publish-runner.sh refuses, and the
+# release stops before the build. On another CI, the same two commands do the release (runner/README.md, "Publishing the runner").
 #
-# Runs in the `release` environment, limited to main, which holds the registry's robot account (HARBOR_USERNAME / HARBOR_PASSWORD)
-# and the read-only deploy key of the private submodule spms-spe-workbench-images (SPMS_IMAGES_DEPLOY_KEY).
+# Runs in the `release` environment, limited to main. Its variables: RUNNER_REPOSITORY (<registry>/<repository>), RELEASE_RUNS_ON
+# (the runner label; ubuntu-latest if unset) and WORKBENCH_IMAGES_SSH_URL (the submodule's SSH address). Its secrets: an
+# account that may push to the registry (HARBOR_USERNAME / HARBOR_PASSWORD) and the submodule's read-only deploy key
+# (SPMS_IMAGES_DEPLOY_KEY).
 
 on:
     workflow_dispatch:
@@ -21,12 +23,12 @@ permissions:
     contents: read
 
 env:
-    HARBOR_REGISTRY: registry.promptly.health
+    RUNNER_REPOSITORY: ${{ vars.RUNNER_REPOSITORY }}
 
 jobs:
     release:
         name: Build, check and publish the runner
-        runs-on: ubicloud-standard-4
+        runs-on: ${{ vars.RELEASE_RUNS_ON || 'ubuntu-latest' }}
         timeout-minutes: 120
         environment: release
         steps:
@@ -34,9 +36,17 @@ jobs:
               with:
                   fetch-depth: 0 # the check below walks main
 
-            - name: Check the commit is on main
+            - name: Check the commit is on main and the release is set up
+              id: setup
+              env:
+                  WORKBENCH_IMAGES_SSH_URL: ${{ vars.WORKBENCH_IMAGES_SSH_URL }}
               run: |
                   set -euo pipefail
+                  if [ -z "$RUNNER_REPOSITORY" ] || [ -z "$WORKBENCH_IMAGES_SSH_URL" ]; then
+                      echo "::error::Set RUNNER_REPOSITORY and WORKBENCH_IMAGES_SSH_URL in the release environment's variables."
+                      exit 1
+                  fi
+                  echo "registry=${RUNNER_REPOSITORY%%/*}" >> "$GITHUB_OUTPUT"
                   if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
                       echo "::error::$GITHUB_SHA ($GITHUB_REF_NAME) is not on main. The runner is released from main."
                       exit 1
@@ -47,25 +57,26 @@ jobs:
             - name: Fetch the submodule
               env:
                   DEPLOY_KEY: ${{ secrets.SPMS_IMAGES_DEPLOY_KEY }}
+                  WORKBENCH_IMAGES_SSH_URL: ${{ vars.WORKBENCH_IMAGES_SSH_URL }}
               run: |
                   set -euo pipefail
                   install -m 700 -d ~/.ssh
                   printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/spms-images
                   chmod 600 ~/.ssh/spms-images
                   echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.ssh/known_hosts
-                  git config submodule.upstream/spms-spe-workbench-images.url git@github.com:promptlylabs/spms-spe-workbench-images.git
+                  git config submodule.upstream/spms-spe-workbench-images.url "$WORKBENCH_IMAGES_SSH_URL"
                   GIT_SSH_COMMAND='ssh -i ~/.ssh/spms-images -o IdentitiesOnly=yes' git submodule update --init
                   rm ~/.ssh/spms-images
 
-            - name: Authenticate to Harbor
+            - name: Log in to the registry
               uses: docker/login-action@v3
               with:
-                  registry: ${{ env.HARBOR_REGISTRY }}
+                  registry: ${{ steps.setup.outputs.registry }}
                   username: ${{ secrets.HARBOR_USERNAME }}
                   password: ${{ secrets.HARBOR_PASSWORD }}
 
             - name: Check the version is not published yet
-              run: images/publish-runner.sh --check
+              run: images/publish-runner.sh --check "$RUNNER_REPOSITORY"
 
             - name: Build and check the runner
               run: runner/test.sh
@@ -73,7 +84,7 @@ jobs:
             - name: Publish the runner
               run: |
                   set -euo pipefail
-                  images/publish-runner.sh | tee publish.log
+                  images/publish-runner.sh "$RUNNER_REPOSITORY" | tee publish.log
                   {
                       echo "## Published the runner"
                       echo
