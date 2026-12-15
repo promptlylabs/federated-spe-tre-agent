@@ -15,11 +15,11 @@ namespace Data_Egress_UI.Helpers
 
     /// <summary>
     /// A hospital's result as the reviewer reads it: the values the code returned, and its ACRO tables with every cell below the
-    /// minimum flagged. Small cells are withheld after pooling, at the orchestrator; a hospital may still refuse to release one.
+    /// minimum flagged. Small cells are withheld after pooling, at the aggregator; a hospital may still refuse to release one.
     /// </summary>
     public sealed class ReviewResult
     {
-        /// <summary>SPMS's ACRO safe threshold: a cell describing fewer people is flagged.</summary>
+        /// <summary>The research environment's ACRO safe threshold: a cell describing fewer people is flagged.</summary>
         public const int SmallCellMinimum = 10;
 
         private const int MaxValues = 200;

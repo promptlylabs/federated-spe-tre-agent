@@ -496,7 +496,6 @@ void AddServices(WebApplicationBuilder builder)
     // Zeebe Client for DMN deployment and evaluation
     builder.Services.AddScoped<Credentials.Models.Services.IServicedZeebeClient, Credentials.Models.Services.ServicedZeebeClient>();
 
-    //TODO
     builder.Services.AddSwaggerGen(c =>
     {
         c.SwaggerDoc("v1", new OpenApiInfo { Title = environment.ApplicationName, Version = "v1" });

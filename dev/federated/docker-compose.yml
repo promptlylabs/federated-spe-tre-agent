@@ -67,6 +67,11 @@ x-hospital-agent-env: &hospital-agent-env
   RabbitMQ__HostAddress: rabbitmq-not-used
   Hangfire__Username: admin
   Hangfire__Password: password
+  # Dev-only values the appsettings.Development files no longer carry; the "dev-not-used" ones are never used here.
+  EncryptionSettings__Key: q3V7kPz9WmFJc2xT8aYt2Q==
+  VaultSettings__Token: dev-only-token
+  TreKeyCloakSettings__ClientSecret: dev-not-used
+  DataEgressKeyCloakSettings__ClientSecret: dev-not-used
 
 x-hospital-rustfs: &hospital-rustfs
   image: rustfs/rustfs:1.0.4
@@ -109,6 +114,7 @@ x-hospital-egress-api-env: &hospital-egress-api-env
   MinioSettings__AccessKey: rustfsadmin
   MinioSettings__SecretKey: rustfsadmin123
   EmailSettings__EmailOverride: reviewer@localhost
+  EncryptionSettings__Key: QtJepeOOl+1pE6ivwjGEzA==
 
 x-hospital-egress-ui: &hospital-egress-ui
   build:
@@ -266,6 +272,9 @@ services:
       KeycloakDemoMode: "true"
       Features__SeedDemoData: "false"
       RabbitMQ__HostAddress: rabbitmq-not-used
+      VaultSettings__Token: dev-only-token
+      MinioSettings__AccessKey: dev-not-used
+      MinioSettings__SecretKey: dev-not-used
       # Dev uses the RustFS root key; production uses a dedicated account limited to the federated-results bucket.
       FederatedResultsStorageSettings__Url: http://rustfs-orchestrator:9000
       FederatedResultsStorageSettings__AccessKey: orchadmin
@@ -462,6 +471,10 @@ services:
       RabbitMQ__HostAddress: rabbitmq-not-used
       Hangfire__Username: admin
       Hangfire__Password: password
+      EncryptionSettings__Key: q3V7kPz9WmFJc2xT8aYt2Q==
+      VaultSettings__Token: dev-only-token
+      TreKeyCloakSettings__ClientSecret: dev-not-used
+      DataEgressKeyCloakSettings__ClientSecret: dev-not-used
     ports:
       - "5269:8080"
     depends_on:
@@ -528,6 +541,12 @@ services:
       RabbitMQ__HostAddress: rabbitmq-not-used
       Hangfire__Username: admin
       Hangfire__Password: password
+      EncryptionSettings__Key: q3V7kPz9WmFJc2xT8aYt2Q==
+      VaultSettings__Token: dev-only-token
+      TreKeyCloakSettings__ClientSecret: dev-not-used
+      DataEgressKeyCloakSettings__ClientSecret: dev-not-used
+      MinioTRESettings__AccessKey: dev-not-used
+      MinioTRESettings__SecretKey: dev-not-used
     ports:
       - "5289:8080"
     depends_on:
@@ -574,6 +593,7 @@ services:
       MinioSettings__SecretKey: rustfsadmin123
       # Email is off (EmailSettings:Enabled is false); a send failure would only be logged.
       EmailSettings__EmailOverride: reviewer@localhost
+      EncryptionSettings__Key: QtJepeOOl+1pE6ivwjGEzA==
     ports:
       - "5279:8080"
     depends_on:

@@ -5,7 +5,7 @@ work wants to take out of a Trusted Research Environment. It is made of a Data
 Egress API (`Data-Egress-API`) and a Data Egress UI (`Data-Egress-UI`). Both use
 the repository's shared library, `Shared/FiveSafesTes.Core`.
 
-This code is forked from Swansea University's
+This code is forked from
 [DARE-Control](https://github.com/SwanseaUniversityMedical/DARE-Control), which
 is licensed under Apache 2.0 (see `NOTICE` and the repository's `licenses/Apache-2.0.txt`). It was
 copied from `src/BL`, `src/Data-Egress-API` and `src/Data-Egress-UI` at upstream
@@ -31,13 +31,9 @@ Changes made when forking:
   repository calls `Shared/FiveSafesTes.Core`, so the Egress projects reference
   that instead (`BL.*` namespaces became `FiveSafesTes.Core.*`). The Agent and
   the Egress app now share one definition of `EgressSubmission` and `EgressFile`.
-  Differences that come from the newer shared code:
-  - `EncDecHelper` uses a random IV for each encryption and stores it before the
-    ciphertext. Credentials encrypted by upstream's fixed-IV `BL` cannot be read;
-    store them again.
-  - The UI keeps its own `CustomCookieEvent` (`Data-Egress-UI/Helpers`), copied
-    from `BL`, because the shared one refreshes tokens with the Submission app's
-    Keycloak settings.
+  The UI keeps its own `CustomCookieEvent` (`Data-Egress-UI/Helpers`), copied
+  from `BL`, because the shared one refreshes tokens with the Submission app's
+  Keycloak settings.
 - The projects target `net10.0` (upstream: `net8.0`).
 - The API sends reviewer emails with MailKit directly (`Services/IEmail.cs`).
   Upstream's `NETCore.MailKit` wrapper is not used: it pins MailKit and MimeKit
@@ -45,5 +41,6 @@ Changes made when forking:
 - The Dockerfiles use `sdk:10.0` / `aspnet:10.0`, copy `Shared/FiveSafesTes.Core`
   and build from the repository root
   (`docker build -f Egress/Data-Egress-API/Dockerfile .`).
-- The projects are in `5S-TES.sln` under an `Egress` solution folder. CI does
-  not build the images yet; the federated dev stack builds them locally.
+- The projects are in `5S-TES.sln` under an `Egress` solution folder. The images
+  are built from the Dockerfiles; the federated dev stack builds them locally
+  (`dev/federated/README.md`).

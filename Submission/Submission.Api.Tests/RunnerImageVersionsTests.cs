@@ -3,7 +3,7 @@ using Xunit;
 namespace Submission.Api.Tests
 {
     /// <summary>
-    /// images/versions.env is the one place the runner's version and SPMS's tag are set. The dev stack reads it through its
+    /// images/versions.env is the one place the runner's version and SPMS_TAG are set. The dev stack reads it through its
     /// .env copy; Submission and the Agents get the runner image from Compose, and tests that run the image read the file.
     /// </summary>
     public class RunnerImageVersionsTests

@@ -19,7 +19,7 @@ namespace Submission.Api.Controllers
             _dbContext = dbContext;
         }
         
-        [AllowAnonymous]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetPublicCounts")]
         public async Task<DashboardCounts> GetPublicCounts()
         {

@@ -12,7 +12,7 @@ namespace Submission.Api.Models
         public string Mount { get; set; } = "federated-transit";
         public string KeyName { get; set; } = "task-signing";
 
-        /// <summary>"approle" (the dev stack, a single server) or "kubernetes" (the SPMS cluster).</summary>
+        /// <summary>"approle" (the dev stack, a single server) or "kubernetes" (the research environment's cluster).</summary>
         public string AuthMethod { get; set; } = "approle";
 
         public string? RoleId { get; set; }

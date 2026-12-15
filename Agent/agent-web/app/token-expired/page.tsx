@@ -8,7 +8,6 @@ import { useEffect } from "react";
 export default function TokenExpired() {
   const router = useRouter();
   // sign out the user first, then redirect to the sign-in page
-  // TODO: we could only sign out the user only, and by the page content below, ask them to sign in manually + show them how to expand the token's lifespan
   useEffect(() => {
     const signOutAndRedirect = async () => {
       await signOut();

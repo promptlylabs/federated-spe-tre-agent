@@ -25,4 +25,4 @@ this service without reviewers, by design.
 Every other check that does not depend on submitting a generic task passes, `service-info` included. The claim this supports:
 **the service implements GA4GH TES 1.1 for submission, status, listing and cancellation, restricted to a federated task
 profile.** Not "TES compliant" without that qualifier, and not "TES end to end" (nodes use the TES task format and
-states, plus two reporting calls of our own: `docs/node-contract.md`).
+states, plus two reporting calls of the orchestrator's own: `docs/node-contract.md`).
