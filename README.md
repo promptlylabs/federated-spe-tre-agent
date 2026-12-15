@@ -53,8 +53,8 @@ researcher gets one pooled answer, never one hospital's data.
   admin pages are reachable only from it.
 - **The research environment**: the organisation that runs DAAMS, the researchers' SPEs and the orchestrator. Its IT
   is the orchestrator's operator in this deployment.
-- **The supplier**: the organisation that wrote the federated SPE and maintains this repository. It has no access to
-  the deployed orchestrator.
+- **The supplier**: the organisation that wrote the federated SPE for SPMS. It has no access to the deployed
+  orchestrator.
 - **The HDAB reviewer**: the person at the health data access body (HDAB) who reviews each pooled result in Lake
   Admin before the researcher gets it. This is not the export review: only after this review, and once the result is
   in their SPE, can the researcher ask to export it, through the research environment's existing export approval.
@@ -86,7 +86,7 @@ This repository is built on open-source work, which it credits here.
   licence (see `Egress/NOTICE`).
 - Some GA4GH TES model classes come from Microsoft, under the MIT License.
 
-The supplier's own work in this repository is proprietary (`LICENSE`). The parts that come from these projects stay
+The rest of this repository is proprietary to SPMS (`LICENSE`). The parts that come from these projects stay
 under their own licences: the texts are in `licenses/`, and `NOTICE` lists every source. `docs/5s-tes-fork.md` says
 which parts the federated SPE uses, which it doesn't, and what the supplier changed. 5S-TES and DARE-Control are not affiliated with
 this product and do not endorse it.
