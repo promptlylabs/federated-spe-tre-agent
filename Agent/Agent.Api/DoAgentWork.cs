@@ -416,7 +416,7 @@ namespace Agent.Api
                                 {
                                     var files = new List<string>();
 
-                                    foreach (var s3Object in data.S3Objects) //TODO is this right?
+                                    foreach (var s3Object in data.S3Objects)
                                     {
                                         Log.Information("{Function} *** added file from outputBucket *** {file} ",
                                             "CheckTES", s3Object.Key);
@@ -490,7 +490,6 @@ namespace Agent.Api
                     {
                         _subHelper.UpdateStatusForTre(cancelsubproj.Id.ToString(), StatusType.CancellationRequestSent,
                             "");
-                        //TODO Do we need to call Hutch or other stuff to cancel and do other cancel stuff
                         _subHelper.CloseSubmissionForTre(cancelsubproj.Id.ToString(), StatusType.Cancelled, "", "");
                     }
                 }
@@ -770,7 +769,7 @@ namespace Agent.Api
                                 var arr = new HttpClient();
                                 var Token = "";
 
-                                var role = aSubmission.Project.Name; //TODO Check
+                                var role = aSubmission.Project.Name;
 
                                 if (await _features.IsEnabledAsync(FeatureFlags.GenerateAccounts) &&
                                     await _features.IsEnabledAsync(FeatureFlags.SqlAndNotGraphQl))
@@ -793,7 +792,7 @@ namespace Agent.Api
 
                                 var OutputBucket = _AgentSettings.TESKOutputBucketPrefix + _dbContext.Projects
                                     .First(x => x.SubmissionProjectId == projectId)
-                                    .OutputBucketTre; //TODO Check, Projects not getting The synchronised Properly 
+                                    .OutputBucketTre;
 
 
                                 //it need the file name?? (key-name)

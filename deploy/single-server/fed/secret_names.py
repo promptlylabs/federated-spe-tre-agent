@@ -9,7 +9,7 @@ PER_HOSPITAL = ["PG_{K}_PASSWORD", "EGRESS_API_{K}_SECRET", "EGRESS_UI_{K}_SECRE
                 "TRE_API_{K}_SECRET", "EGRESS_APP_{K}_PASSWORD", "REVIEWER_{K}_PASSWORD", "RUSTFS_{K}_ACCESS_KEY",
                 "RUSTFS_{K}_SECRET_KEY", "AGENT_{K}_ENCRYPTION_KEY", "EGRESS_{K}_ENCRYPTION_KEY"]
 DAAMS_API_KEY = "DAAMS_API_KEY"
-# Given by others and entered by hand in secrets.env, never generated: DAAMS's API key, and the Harbor robot account
+# Given by others and entered by hand in secrets.env, never generated: DAAMS's API key, and the image registry's robot account
 # (pull-only, from SRE) the server pulls the published runner image with.
 BY_HAND = [DAAMS_API_KEY, "HARBOR_ROBOT_NAME", "HARBOR_ROBOT_SECRET"]
 # With an external orchestrator this server keeps only Keycloak (the hospitals' realms), its Postgres (also the aggregator's

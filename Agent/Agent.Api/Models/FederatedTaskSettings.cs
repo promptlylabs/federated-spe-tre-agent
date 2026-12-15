@@ -139,8 +139,8 @@ namespace Agent.Api.Models
 
         /// <summary>
         /// Aggregator only: the fewest people a pooled result, and each pooled ACRO table cell, may be based on. A study whose
-        /// hospitals' n add up to less fails with small_numbers; a pooled cell below it is withheld. The default is SPMS's ACRO
-        /// minimum cell count (SPMS_SAFE_THRESHOLD in images/versions.env, checked by a test). A value below 1 is used as 1
+        /// hospitals' n add up to less fails with small_numbers; a pooled cell below it is withheld. The default is the research
+        /// environment's ACRO minimum cell count (SPMS_SAFE_THRESHOLD in images/versions.env, checked by a test). A value below 1 is used as 1
         /// (see <see cref="PooledMinimum"/>).
         /// </summary>
         public int SmallNumberMinimum { get; set; } = DefaultSmallNumberMinimum;

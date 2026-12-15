@@ -1,6 +1,6 @@
 # Base: the runtime image, jupyter-acro without its researcher-facing parts (jupyter-acro-runtime in the submodule
-# upstream/spms-spe-workbench-images). It has the SPE's Python 3.12, its data-science libraries and ACRO 1.1.0 with SPMS's
-# thresholds, so code that runs in the SPE runs the same here. images/build.sh builds it from the submodule at SPMS_TAG;
+# upstream/spms-spe-workbench-images). It has the SPE's Python 3.12, its data-science libraries and ACRO 1.1.0 with the research
+# environment's thresholds, so code that runs in the SPE runs the same here. images/build.sh builds it from the submodule at SPMS_TAG;
 # a published runner is built on the runtime image by digest (BASE_IMAGE=<name>@sha256:...), and the build refuses any
 # other base unless ALLOW_UNPINNED_BASE=1, which only local builds (runner/test.sh, the dev stack) pass. See
 # runner/README.md, "Base image". BASE_IMAGE and RUNNER_VERSION have no default.

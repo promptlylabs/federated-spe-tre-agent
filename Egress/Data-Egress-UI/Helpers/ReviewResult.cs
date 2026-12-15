@@ -19,7 +19,7 @@ namespace Data_Egress_UI.Helpers
     /// </summary>
     public sealed class ReviewResult
     {
-        /// <summary>SPMS's ACRO safe threshold: a cell describing fewer people is flagged.</summary>
+        /// <summary>The research environment's ACRO safe threshold: a cell describing fewer people is flagged.</summary>
         public const int SmallCellMinimum = 10;
 
         private const int MaxValues = 200;
