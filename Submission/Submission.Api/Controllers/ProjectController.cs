@@ -393,6 +393,7 @@ namespace Submission.Api.Controllers
         
       
           
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetProjectDetails")]
         public async Task<ActionResult<Project.ProjectDetailsDto>> GetProjectDetails(int projectId)
         {
@@ -483,6 +484,7 @@ namespace Submission.Api.Controllers
             return Ok(project);
         }
 
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetProjectUI")]
         public SubmissionGetProjectModel? GetProjectUI(int projectId)
         {
@@ -506,6 +508,7 @@ namespace Submission.Api.Controllers
           }
         }
 
+        [Authorize(Roles = "orchestrator-admin,tre-admin")]
         [HttpGet("GetProject")]
         public Project? GetProject(int projectId)
         {
@@ -529,6 +532,7 @@ namespace Submission.Api.Controllers
 
         }
 
+        [Authorize(Roles = "orchestrator-admin,tre-admin")]
         [HttpGet("GetAllProjects")]
         public async Task<IActionResult> GetAllProjects(string? responseType = "full")
         {
@@ -573,6 +577,7 @@ namespace Submission.Api.Controllers
 
         }
 
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetProjectsSummaryForCurrentUser")]
         public async Task<IActionResult> GetProjectsSummaryForCurrentUser()
         {
@@ -803,6 +808,7 @@ namespace Submission.Api.Controllers
 
         }
 
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetTresInProject")]
         public List<Tre> GetTresInProject(int projectId)
         {
@@ -826,6 +832,7 @@ namespace Submission.Api.Controllers
             return randomName;
         }
         
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("IsUserOnProject")]
         public bool IsUserOnProject(int projectId, int userId)
         {
@@ -841,7 +848,7 @@ namespace Submission.Api.Controllers
                 throw;
             }
         }
-        [AllowAnonymous]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetMinioEndPoint")]
         public MinioEndpoint? GetMinioEndPoint()
         {
@@ -856,6 +863,7 @@ namespace Submission.Api.Controllers
 
         
 
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpPost("UploadToMinio")]
         public async Task<BoolReturn> UploadToMinio(string bucketName, IFormFile file)
         {
@@ -903,7 +911,7 @@ namespace Submission.Api.Controllers
                 throw;
             }
         }
-        [AllowAnonymous]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetSearchData")]
         public List<Project> GetSearchData(string searchString)
         {
@@ -1063,7 +1071,7 @@ namespace Submission.Api.Controllers
             return users;
         }
 
-        [AllowAnonymous]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetProjectS3Info")]
         public async Task<IActionResult> GetProjectS3Info(string projectName)
         {

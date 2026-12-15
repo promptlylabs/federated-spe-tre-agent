@@ -254,7 +254,7 @@ namespace Submission.Api.Controllers
 
         
 
-        [AllowAnonymous]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetAllSubmissions")]
         public async Task<IActionResult> GetAllSubmissions(string? responseType = "full")
         {
@@ -296,7 +296,7 @@ namespace Submission.Api.Controllers
         }
         
 
-        [AllowAnonymous]
+        [Authorize(Roles = "orchestrator-admin,tre-admin")]
         [HttpGet("GetASubmission/{submissionId}")]
         public async Task<IActionResult> GetASubmission(int submissionId, string ? responseType = "full")
         {
@@ -380,7 +380,7 @@ namespace Submission.Api.Controllers
             }
         }
 
-        [AllowAnonymous]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("StageTypes")]
         public Stages StageTypes()
         {
@@ -576,7 +576,7 @@ namespace Submission.Api.Controllers
             }
         }
 
-        [AllowAnonymous]
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetChildSubmissionInfoByParentAndTre")]
         [SwaggerOperation("GetChildSubmissionInfoByParentAndTre")]
         [SwaggerResponse(statusCode: 200, type: typeof(int), description: "The ID and status of the child submission for the given ID of the parent Submission and TRE name")]
@@ -617,6 +617,7 @@ namespace Submission.Api.Controllers
             }
         }
 
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetSubmissionsSummaryForCurrentUser")]
         public async Task<IActionResult> GetSubmissionsSummaryForCurrentUser()
         {

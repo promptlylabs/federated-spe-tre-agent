@@ -91,6 +91,7 @@ namespace Submission.Api.Controllers
 
         
       
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetUser")]
         public async Task<IActionResult> GetUser(int userId, string? responseType = "full")
         {
@@ -188,6 +189,7 @@ namespace Submission.Api.Controllers
         }
 
         
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetAllUsersUI")]
         public List<UserGetProjectModel> GetAllUsersUI()
         {
@@ -209,6 +211,7 @@ namespace Submission.Api.Controllers
         }
 
         
+        [Authorize(Roles = "orchestrator-admin")]
         [HttpGet("GetAllUsers")]
         public async Task<IActionResult> GetAllUsers(string? responseType = "full")
         {
