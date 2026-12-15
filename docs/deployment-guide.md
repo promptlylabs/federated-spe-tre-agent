@@ -107,7 +107,9 @@ Users:
   (Submission's service account).
 - Turn on Vault's audit device: it records every signature.
 - Read the public key of each key version (`<mount>/keys/task-signing`) and send it to the hospitals with its ID
-  `task-signing:<version>`. Rotating the key: see `RUNBOOK.md`, "Rotate the signing key".
+  `task-signing:<version>`. Rotating the key: keep the previous version trusted at the hospitals until the tasks it
+  signed have ended (each hospital lists both key IDs and restarts its Agent; with `deploy/single-server`, see
+  `RUNBOOK.md`, "Rotate the orchestrator's task-signing key").
 
 ### 4.4 S3 bucket
 
@@ -144,7 +146,7 @@ The image needs the `Europe/Lisbon` time zone data (the .NET base image has it) 
 | Address | Route | Who calls it |
 |---|---|---|
 | Keycloak | `POST /realms/Orchestrator/protocol/openid-connect/token` | DAAMS, every node |
-| Keycloak | `GET /realms/Orchestrator/.well-known/openid-configuration`, `GET /realms/Orchestrator/protocol/openid-connect/certs` | The aggregator (it checks Orchestrator tokens) |
+| Keycloak | `GET /realms/Orchestrator/.well-known/openid-configuration`, `GET /realms/Orchestrator/protocol/openid-connect/certs` | Every node (read before each login; the aggregator also checks Orchestrator tokens with them) |
 | Submission | `GET /v1/tasks`, `GET /v1/tasks/{id}`, `POST /api/FederatedTask/ReportResult`, `ReportProgress`, `ReportCleanup` | Each hospital |
 | Submission | `GET /api/FederatedAggregation/GetPendingAggregations`, `POST /api/FederatedAggregation/ReportAggregation` | The aggregator |
 | Submission | `/v1/tasks`, `/v1/tasks/*`, `/v1/service-info`, `GET /api/FederatedTask/GetStudyResult`, `POST /api/FederatedTask/Halt` | DAAMS |

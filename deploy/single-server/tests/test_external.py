@@ -84,16 +84,19 @@ class ExternalSiteTests(unittest.TestCase):
         base = "ORCHESTRATOR=external\nTAILNET_HOST=t\nTAILSCALE_IP=1.2.3.4\nREPO_DIR=/r\n"
         with self.assertRaises(ValueError) as e:
             self._read(base)
-        for key in ("ORCHESTRATOR_URL", "AUTH_URL", "TASK_SIGNING_KEY_FILE", "TASK_SIGNING_KEY_ID"):
+        for key in ("ORCHESTRATOR_URL", "AUTH_URL", "TASK_SIGNING_KEY_FILE", "TASK_SIGNING_KEY_ID", "RUNNER_IMAGE"):
             self.assertIn(key, str(e.exception))
-        site = self._read(base + "ORCHESTRATOR_URL=https://o\nAUTH_URL=https://a/realms/Orchestrator\n"
-                                 "TASK_SIGNING_KEY_FILE=/k.pem\nTASK_SIGNING_KEY_ID=task-signing:1\n")
+        with tempfile.NamedTemporaryFile("w", suffix=".pem", delete=False) as pem:
+            pem.write("-----BEGIN PUBLIC KEY-----\nMFkw\n-----END PUBLIC KEY-----\n")
+        site = self._read(base + "ORCHESTRATOR_URL=https://o\nAUTH_URL=https://a/realms/Orchestrator\nRUNNER_IMAGE=r@sha256:ab\n"
+                                 f"TASK_SIGNING_KEY_FILE={pem.name}\nTASK_SIGNING_KEY_ID=task-signing:1\n")
         self.assertEqual("external", site["ORCHESTRATOR"])
 
     def test_external_addresses_must_be_https(self):
         with self.assertRaises(ValueError) as e:
             self._read("ORCHESTRATOR=external\nTAILNET_HOST=t\nTAILSCALE_IP=1.2.3.4\nREPO_DIR=/r\nORCHESTRATOR_URL=http://o\n"
-                       "AUTH_URL=https://a/realms/Orchestrator\nTASK_SIGNING_KEY_FILE=/k.pem\nTASK_SIGNING_KEY_ID=task-signing:1\n")
+                       "AUTH_URL=https://a/realms/Orchestrator\nRUNNER_IMAGE=r@sha256:ab\n"
+                       "TASK_SIGNING_KEY_FILE=/k.pem\nTASK_SIGNING_KEY_ID=task-signing:1\n")
         self.assertIn("ORCHESTRATOR_URL", str(e.exception))
 
     def test_an_unknown_mode_is_refused(self):
@@ -149,3 +152,56 @@ class ExternalRenderTests(unittest.TestCase):
             f.write("-----BEGIN PRIVATE KEY-----\nMIGH\n-----END PRIVATE KEY-----\n")
         with self.assertRaises(ValueError):
             render.trusted_keys({**EXTERNAL_SITE, "TASK_SIGNING_KEY_FILE": f.name})
+
+
+class ReviewFixesTests(unittest.TestCase):
+    """Found in review: what an operator would hit."""
+    BASE = ("ORCHESTRATOR=external\nTAILNET_HOST=t\nTAILSCALE_IP=1.2.3.4\nREPO_DIR=/r\nRUNNER_IMAGE=r/runner:1@sha256:ab\n"
+            "ORCHESTRATOR_URL=https://o\nAUTH_URL=https://a/realms/Orchestrator\n")
+
+    def _site(self, text, key_file=True):
+        with tempfile.TemporaryDirectory() as d:
+            pem = Path(d) / "k.pem"
+            pem.write_text("-----BEGIN PUBLIC KEY-----\nMFkw\n-----END PUBLIC KEY-----\n")
+            site = Path(d) / "site.env"
+            site.write_text(text.replace("<PEM>", str(pem) if key_file else str(Path(d) / "missing.pem")))
+            return read_site(site)
+
+    def test_external_needs_the_published_runner(self):
+        with self.assertRaises(ValueError) as e:
+            self._site(self.BASE.replace("RUNNER_IMAGE=r/runner:1@sha256:ab\n", "") + "TASK_SIGNING_KEY_FILE=<PEM>\nTASK_SIGNING_KEY_ID=task-signing:1\n")
+        self.assertIn("RUNNER_IMAGE", str(e.exception))
+
+    def test_auth_url_must_name_the_realm_and_the_key_id_its_version(self):
+        with self.assertRaises(ValueError) as e:
+            self._site(self.BASE.replace("https://a/realms/Orchestrator", "https://a") + "TASK_SIGNING_KEY_FILE=<PEM>\nTASK_SIGNING_KEY_ID=task-signing:1\n")
+        self.assertIn("AUTH_URL", str(e.exception))
+        with self.assertRaises(ValueError) as e:
+            self._site(self.BASE + "TASK_SIGNING_KEY_FILE=<PEM>\nTASK_SIGNING_KEY_ID=task-signing\n")
+        self.assertIn("TASK_SIGNING_KEY_ID", str(e.exception))
+        with self.assertRaises(ValueError) as e:
+            self._site(self.BASE + "TASK_SIGNING_KEY_FILE=<PEM>\nTASK_SIGNING_KEY_ID=task-signing:1\n", key_file=False)
+        self.assertIn("TASK_SIGNING_KEY_FILE", str(e.exception))
+
+    def test_several_signing_keys_are_trusted_so_a_rotation_keeps_signed_tasks_valid(self):
+        import render
+        with tempfile.TemporaryDirectory() as d:
+            one, two = Path(d) / "1.pem", Path(d) / "2.pem"
+            one.write_text("-----BEGIN PUBLIC KEY-----\nONE\n-----END PUBLIC KEY-----\n")
+            two.write_text("-----BEGIN PUBLIC KEY-----\nTWO\n-----END PUBLIC KEY-----\n")
+            site = {**EXTERNAL_SITE, "TASK_SIGNING_KEY_FILE": f"{one},{two}", "TASK_SIGNING_KEY_ID": "task-signing:1,task-signing:2"}
+            self.assertEqual(["task-signing:1", "task-signing:2"], list(json.loads(render.trusted_keys(site))))
+
+    def test_the_hospital_list_may_be_absolute_and_an_empty_setting_means_the_default(self):
+        import render
+        self.assertEqual(Path("/opt/federated/hospitals.txt"), render.hospitals_file({"HOSPITALS_FILE": "/opt/federated/hospitals.txt"}))
+        self.assertEqual(render.HERE / "hospitals.txt", render.hospitals_file({"HOSPITALS_FILE": ""}))
+
+    def test_realm_files_no_longer_rendered_are_removed(self):
+        import render
+        with tempfile.TemporaryDirectory() as d:
+            realms = Path(d)
+            (realms / "Orchestrator-realm.json").write_text("{}")
+            (realms / "hospital-a-egress-realm.json").write_text("{}")
+            render.remove_stale_realms(realms, {"hospital-a-egress-realm.json"})
+            self.assertEqual(["hospital-a-egress-realm.json"], sorted(p.name for p in realms.iterdir()))

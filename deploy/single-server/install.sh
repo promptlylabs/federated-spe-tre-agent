@@ -28,8 +28,12 @@ systemctl daemon-reload
 
 # A value from an env file, without the quotes Compose also strips (a robot name has a $, so it is written in '…').
 value() { sed -n "s/^$1=//p" "$2" | sed "s/^'\(.*\)'\$/\1/; s/^\"\(.*\)\"\$/\1/"; }
-hospitals="$here/$(value HOSPITALS_FILE /opt/federated/site.env)"
-[ "$hospitals" != "$here/" ] || hospitals="$here/hospitals.txt"
+hospitals=$(value HOSPITALS_FILE /opt/federated/site.env)
+case $hospitals in
+  "") hospitals="$here/hospitals.txt" ;;
+  /*) ;;
+  *) hospitals="$here/$hospitals" ;;
+esac
 mode=$(value ORCHESTRATOR /opt/federated/site.env)
 
 python3 "$here/make_secrets.py" --hospitals "$hospitals" --site /opt/federated/site.env --secrets-dir /opt/federated/secrets
