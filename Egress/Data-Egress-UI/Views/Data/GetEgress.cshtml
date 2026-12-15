@@ -81,7 +81,7 @@
                 {
                     <div class="eg-alert warn"><i class="fa-solid fa-triangle-exclamation mt-1"></i>
                         <p>@result.SmallCells @(result.SmallCells == 1 ? "cell describes" : "cells describe") fewer than @ReviewResult.SmallCellMinimum people (highlighted).
-                            Small cells are withheld after pooling, at the orchestrator, before the researcher sees anything; your hospital may still decide not to release them.</p></div>
+                            Small cells are withheld after pooling, at the aggregator, before the researcher sees anything; your hospital may still decide not to release them.</p></div>
                 }
                 <div class="eg-result-grid mt-3">
                     @for (var t = 0; t < result.Tables.Count; t++)
@@ -151,18 +151,18 @@
             {
                 @* fed.hospitals from the orchestrator: no other hospital's result is combined with this one. *@
                 <div class="eg-alert info"><i class="fa-solid fa-circle-info mt-1"></i>
-                    <p>Your hospital is the only one in this study. Your result is not combined with other hospitals' results: it is released on its own, after the small-number checks at the orchestrator and the review at SPMS.</p></div>
+                    <p>Your hospital is the only one in this study. Your result is not combined with other hospitals' results: it is released on its own, after the small-number checks at the aggregator and the HDAB review.</p></div>
                 @if (aggregate != null)
                 {
                     <details class="eg-details" open>
-                        <summary>aggregate() <span class="eg-help">the orchestrator applies it to your result alone</span></summary>
+                        <summary>aggregate() <span class="eg-help">the aggregator applies it to your result alone</span></summary>
                         <pre class="eg-code">@aggregate</pre>
                     </details>
                 }
                 else if (FederatedCode.DefinesAggregate(Model.Code))
                 {
-                    @* The orchestrator runs aggregate() whenever the code defines it at the top level, shown or not. *@
-                    <p class="eg-help">The code defines aggregate(), and the orchestrator applies it to your result alone, but it could not be shown on its own: the code defines it more than once, or names it elsewhere. Read the code above.</p>
+                    @* The aggregator runs aggregate() whenever the code defines it at the top level, shown or not. *@
+                    <p class="eg-help">The code defines aggregate(), and the aggregator applies it to your result alone, but it could not be shown on its own: the code defines it more than once, or names it elsewhere. Read the code above.</p>
                 }
             }
             else
@@ -170,7 +170,7 @@
                 @if (aggregate != null)
                 {
                     <details class="eg-details">
-                        <summary>How your result is combined <span class="eg-help">aggregate(), run by the orchestrator on the hospitals' results</span></summary>
+                        <summary>How your result is combined <span class="eg-help">aggregate(), run by the aggregator on the hospitals' results</span></summary>
                         <pre class="eg-code">@aggregate</pre>
                     </details>
                 }
@@ -178,7 +178,7 @@
                 {
                     <p class="eg-help">aggregate() could not be shown on its own: the code does not define it exactly once, or names it elsewhere. Read the code above to see how your result is combined.</p>
                 }
-                <p class="eg-help">The orchestrator combines your result with the other hospitals' results using this function. Tables made with ACRO are checked for small numbers after pooling; other values are not checked automatically.</p>
+                <p class="eg-help">The aggregator combines your result with the other hospitals' results using this function. Tables made with ACRO are checked for small numbers after pooling; other values are not checked automatically.</p>
             }
         </section>
     }
@@ -207,7 +207,7 @@
                 @if (waiting)
                 {
                     <h2 class="fs-6 fw-semibold mb-1">Your decision</h2>
-                    <p class="eg-help mb-0">Approving releases this result, encrypted, to the orchestrator. Rejecting keeps it at your hospital; the researcher sees your reason.</p>
+                    <p class="eg-help mb-0">Approving releases this result, signed by your hospital and encrypted for the aggregator: the orchestrator stores it but cannot read it. Rejecting keeps it at your hospital; the researcher sees your reason.</p>
                     <div class="eg-reason" id="egReason" hidden>
                         @Html.LabelFor(x => x.DecisionReason, "Reason for rejecting (the researcher sees it)")
                         @Html.TextAreaFor(x => x.DecisionReason, 3, 80, new { placeholder = "For example: the ACRO table has a cell of 2 amputations; we don't release cells under 10" })
