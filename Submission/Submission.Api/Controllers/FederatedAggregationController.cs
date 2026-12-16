@@ -380,7 +380,7 @@ namespace Submission.Api.Controllers
 
         /// <summary>
         /// Puts a version whose aggregation failed for an infrastructure reason (aggregation_timeout, run_failed,
-        /// internal_error) back to ready for aggregation. A failure of the researcher's code can't be retried: the same
+        /// internal_error, result_unreadable) back to ready for aggregation. A failure of the researcher's code can't be retried: the same
         /// code on the same results and limits would fail again.
         /// </summary>
         [Authorize(Roles = "orchestrator-admin")]
@@ -409,7 +409,7 @@ namespace Submission.Api.Controllers
                     || !FederatedStudyOutcomeReasons.RetryableAggregationCodes.Contains(code))
                 {
                     return Error(StatusCodes.Status409Conflict, FederatedTaskErrorCodes.TaskAlreadyFinished,
-                        "only a version whose aggregation failed with aggregation_timeout, run_failed or internal_error can be retried");
+                        "only a version whose aggregation failed with aggregation_timeout, run_failed, internal_error or result_unreadable can be retried");
                 }
 
                 var now = DateTime.UtcNow;
