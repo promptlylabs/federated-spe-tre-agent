@@ -1,8 +1,8 @@
 SPMS Federated SPE
-Copyright (c) 2026 Promptly Health
+Copyright (c) 2026 SPMS - Serviços Partilhados do Ministério da Saúde, E.P.E.
 
-This repository includes software from the projects below. Promptly Health has
-modified it. docs/5s-tes-fork.md describes what comes from each project and
+This repository includes software from the projects below, modified for this
+repository. docs/5s-tes-fork.md describes what comes from each project and
 what changed; the changes are recorded in this repository's git history.
 
 Five Safes TES (5s-Tes)
@@ -27,7 +27,7 @@ GA4GH TES model classes
 
 Front-end libraries
   Bootstrap, jQuery, jQuery Validation, DataTables, clipboard.js and Font
-  Awesome, bundled in the web apps' wwwroot folders, each under its own
+  Awesome, bundled in the Egress app's wwwroot folder, each under its own
   licence (in its folder or file header).
 
 Neither 5s-Tes nor DARE-Control ships a NOTICE file of its own.

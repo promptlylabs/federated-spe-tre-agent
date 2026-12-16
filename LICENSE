@@ -1,19 +1,20 @@
-Copyright (c) 2026 Promptly Health. All rights reserved.
+Copyright (c) 2026 SPMS - Serviços Partilhados do Ministério da Saúde, E.P.E.
+All rights reserved.
 
-This repository and the software built from it are proprietary to Promptly
-Health. No licence is granted to use, copy, modify or distribute them except
-under a written agreement with Promptly Health.
+This repository and the software built from it are proprietary to SPMS. No
+licence is granted to use, copy, modify or distribute them except under a
+written agreement with SPMS.
 
 Parts of this repository come from other projects and stay under their own
 licences, which this notice does not change:
 
 - Five Safes TES (5s-Tes) and DARE-Control, copyright Swansea University
   Medical School and contributors: Apache License, Version 2.0
-  (licenses/Apache-2.0.txt). Promptly Health has modified them.
+  (licenses/Apache-2.0.txt). They were modified for this repository.
 - GA4GH TES model classes, copyright Microsoft Corporation: MIT License
   (licenses/MIT-Microsoft.txt and each file's header).
-- Front-end libraries bundled in the web apps' wwwroot folders: their own
+- Front-end libraries bundled in the Egress app's wwwroot folder: their own
   licences, in their folders and file headers.
 
 NOTICE lists these parts. docs/5s-tes-fork.md says what comes from each and
-what Promptly Health changed.
+what was changed.
