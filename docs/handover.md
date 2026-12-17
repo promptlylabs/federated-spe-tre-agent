@@ -43,11 +43,6 @@ The keys and secrets of the trial environment used during the project are not re
 | Review Five Safes TES for relevant changes, mainly security fixes, and cherry-pick them one by one | `docs/5s-tes-fork.md`, "Following upstream" |
 | Document the federated parts on Lake Admin's side (the federated request type, submitting from the SPE, the HDAB review of the combined result) | Lake Admin team; content in [Lake Admin Integration](wiki/federated-spe/lake-admin-integration.md) |
 
-## After handover
-
-After handover the developers operate no part of the system and give no maintenance or support. SPMS, the aggregator's
-operator and each hospital are responsible for their own deployments.
-
 ## Known limits and open points
 
 - The solution is a proof of concept for a delimited use case, validated on synthetic data with three simulated hospitals. It has not run with real hospitals or real data.
