@@ -4,6 +4,9 @@ This report maps each test case of the specification (TC-01 to TC-53) to the evi
 product owner and SPMS. It says which test cases automated tests cover, which the demo covers, which are covered only in
 part, and which DAAMS (Lake Admin) must test on its side.
 
+The evidence comes from unit tests, the dev stack and the demo, on synthetic data and simulated hospitals. It does not
+show readiness for real data or real hospitals.
+
 ## How to read this report
 
 Each test case has one class:

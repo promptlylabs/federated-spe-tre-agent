@@ -14,7 +14,7 @@ dateCreated: 2026-12-16T00:00:00.000Z
 
 The Federated SPE lets a researcher run one study on the data of several hospitals without moving the data. The researcher writes the analysis code in their SPE. DAAMS submits the approved study to the **orchestrator**. Each hospital's **node** fetches its part, runs the code on the hospital's own data, and a reviewer at the hospital approves the result before it leaves. The **aggregator** combines the approved results. The HDAB reviewer checks the combined result in Lake Admin before it reaches the researcher's SPE.
 
-Patient data never leaves the hospital. Only code, tasks and approved aggregate results cross the network, and each result travels signed by the hospital and encrypted for the aggregator.
+The dataset stays at the hospital. Only code, tasks and results that a reviewer at the hospital approves cross the network, and each result travels signed by the hospital and encrypted for the aggregator. Whether a result can still identify someone depends on the researcher's code and on the reviews (see [Audit and Data Protection](/en/federated-spe/audit-and-data-protection)).
 
 ```mermaid
 flowchart LR
@@ -51,7 +51,7 @@ The researcher writes one Python file: `site_analysis()` runs at each hospital a
 Each node checks the task's signature, the code's hash, the image and the dataset, and scans the code before it runs. The run has no network, a read-only file system and no privileges. A reviewer at the hospital sees the code and the result, and approves or rejects it.
 
 ### The coordinator cannot read the results
-The orchestrator stores each released result encrypted for the aggregator (Crypt4GH). Only the aggregator decrypts them, and only to combine them. The aggregator is run by an entity the hospitals trust, apart from the orchestrator.
+The orchestrator stores each released result encrypted for the aggregator (Crypt4GH). Only the aggregator decrypts them, and only to combine them. The aggregator must be run by an entity the hospitals trust, apart from the orchestrator's operator. Who runs it in production is not yet decided.
 
 ### Small numbers are controlled after pooling
 A study with several hospitals is combined only from at least two released results. In ACRO tables, cells under the minimum (10 by default, the same as the SPE's ACRO threshold) are withheld after pooling, with the next-smallest cell when needed. Other values are marked "not checked" for the reviewers.

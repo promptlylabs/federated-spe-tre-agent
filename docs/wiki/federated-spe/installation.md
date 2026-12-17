@@ -389,7 +389,7 @@ Do this with the orchestrator, the aggregator and at least two hospitals install
 
 `deploy/single-server/RUNBOOK.md` is the full procedure. In summary, for `local` mode:
 
-1. Install Docker with the Compose plugin, git, python3, rsync and Tailscale. Connect the server to the private network (tailnet).
+1. Install Docker with the Compose plugin, git, python3, rsync and Tailscale. Connect the server to a private network that limits who reaches the admin routes (the single-server deployment uses Tailscale).
 2. Open ports 80 and 443 in the server's firewall. Open 22 only from your address, for the setup.
 3. Copy the repository to `/opt/federated/src/federated-spe-tre-agent`, with `.git`, at the commit to deploy.
 4. Copy `deploy/single-server/site.env.example` to `/opt/federated/site.env` and fill it in. Set `RUNNER_IMAGE` to the published runner with its digest. If it is empty, the server builds the runner (about 30 minutes).

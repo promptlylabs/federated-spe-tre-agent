@@ -10,7 +10,7 @@ dateCreated: 2026-12-16T00:00:00.000Z
 
 # Reference Node
 
-The reference node is the hospital software supplied with the Federated SPE. It meets the node contract (see [Hospitals: Joining the Federated SPE](/en/federated-spe/hospitals)). A hospital can install it as it is, or build its own node against the same contract.
+The reference node is the hospital software supplied with the Federated SPE. It is built to meet the node contract. Each hospital confirms that its own installation meets each obligation (see [Hospitals: Joining the Federated SPE](/en/federated-spe/hospitals)). A hospital can install it as it is, or build its own node against the same contract.
 
 This page has three parts:
 

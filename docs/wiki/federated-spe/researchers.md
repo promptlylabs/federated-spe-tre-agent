@@ -12,7 +12,7 @@ dateCreated: 2026-12-16T00:00:00.000Z
 
 This guide is for researchers who run a federated study. You do all your work in your SPE and in Lake Admin. You never use the orchestrator or a hospital's systems.
 
-In a federated study, the data stays at each hospital. Your Python code goes to the hospitals and runs there. Only a small result that a reviewer at the hospital approves leaves the hospital. You receive one combined result, never the data of a hospital.
+In a federated study, the data stays at each hospital. Your Python code goes to the hospitals and runs there. Only a small result that a reviewer at the hospital approves leaves the hospital. You receive one combined result, never a hospital's data.
 
 ## How a federated study works
 
@@ -41,7 +41,7 @@ flowchart LR
 
 Rules that apply to every study:
 
-- **Several hospitals.** A study that names two or more hospitals needs at least 2 approved results. Your result is always combined. You never receive the result of one hospital alone.
+- **Several hospitals.** A study that names two or more hospitals needs at least 2 approved results. The system does not send you a hospital's own result. You receive the combined result that your `aggregate()` produces, after the HDAB review.
 - **One hospital.** A study can name one hospital. Then that hospital's result is released on its own, after the same checks as a combined result. `aggregate()` is optional in this case.
 - **Deadline.** Each submission has a deadline: 7 days by default, and never later than the last day of your data permit. When the deadline passes, the hospitals that did not finish are stopped.
 - **One open version.** Each submission of code to a study is a new **study version**. While a version is still running, you cannot submit a new one. Wait for it to end, or cancel it.
@@ -110,7 +110,7 @@ The aggregator first adds up the `n` of each hospital. If the total is less than
 
 ### ACRO tables
 
-Use ACRO tables for counts, sums and means by group. The aggregator combines ACRO tables itself and checks them for small numbers **after** it combines them. A cell of 3 people at one hospital and 9 at another becomes a combined cell of 12, which is safe to release.
+Use ACRO tables for counts, sums and means by group. The aggregator combines ACRO tables itself and checks them for small numbers **after** it combines them. A cell of 3 people at one hospital and 9 at another becomes a combined cell of 12, which is above the minimum and is not withheld.
 
 The values you return in the dict do not get this check. The combined result marks them as "not checked", and the HDAB reviewer must check them by hand. Thus, an ACRO table is the better choice for any count by group.
 

@@ -295,7 +295,7 @@ The node only makes outbound HTTPS calls to the orchestrator. Nothing outside th
 | Orchestrator → hospital node | One signed task per hospital: code, image, command, dataset name, study ID, permit ID, researcher's identity, number of hospitals | No |
 | Hospital dataset → isolated run | A read-only copy of the dataset, inside the hospital | Yes, inside the hospital only |
 | Node → Egress app (inside the hospital) | The result, the code, the study, the researcher, the permit | The result is aggregate, but may be small (see residual risks) |
-| Hospital node → orchestrator | The approved result, **encrypted** for the aggregator (Crypt4GH) and **signed** by the hospital; the SHA-256 of the approved plaintext and of the dataset; the phases and times; error codes with fixed messages; the reviewer's reason for a rejection; the clean-up record (hashes and times) | No (the result is aggregate and unreadable by the orchestrator) |
+| Hospital node → orchestrator | The approved result, **encrypted** for the aggregator (Crypt4GH) and **signed** by the hospital; the SHA-256 of the approved plaintext and of the dataset; the phases and times; error codes with fixed messages; the reviewer's reason for a rejection; the clean-up record (hashes and times) | Not by design: the result is what the researcher's code returns, after the hospital's review. The orchestrator cannot read it. |
 | Orchestrator → aggregator | The encrypted results, the code, the signatures and the hospitals' public keys | No |
 | Aggregator → orchestrator | The pooled result (small ACRO cells withheld), each hospital's `n` and dataset SHA-256 | No |
 | Orchestrator → DAAMS | The study's status, the pooled result, each hospital's `n` (shown as `<10` below the minimum, with the next-smallest also masked when needed) | No |
@@ -362,7 +362,7 @@ The DPO and the hospitals must decide these points. This page gives no answer.
 
 | Safeguard | What it does |
 |---|---|
-| Data stays at the hospital | The code runs where the data is. No patient-level record crosses the network. |
+| Data stays at the hospital | The code runs where the data is. The dataset is never sent. A result is what the researcher's code returns, and the hospital's reviewer approves it. |
 | Data permit check | Before it sends any task, the orchestrator confirms with DAAMS that the permit is active and covers each hospital and dataset. The study's deadline never passes the permit's end date. |
 | Signed tasks | The orchestrator signs each hospital's task (ES256, key in Vault). The node refuses a task it cannot verify. |
 | Input checks at the node | The node checks the signature, the code's hash, the approved image, the dataset and its schema, and scans the code before it runs. |
@@ -389,7 +389,7 @@ These risks remain in the current delivery. State them in the DPIA.
 - **`aggregate()` is researcher code.** It could pass one hospital's result through unchanged. The hospital's reviewer sees `aggregate()` before approving, and the HDAB reviewer checks the pooled result. Code that pads the data it gives ACRO can also defeat the automatic checks. Only the reviewers, who see the code, catch that.
 - **Subtraction across study versions.** Each version is pooled and checked on its own. If version 1 pools hospitals A, B and C, and version 2 pools A and B, the difference between the two results is C's own result. The researcher receives every approved version. Only differential privacy (calibrated noise on every released result) fully solves this. The Federated SPE does not add noise.
 - **The aggregator's operator can read every released result.** Whoever holds the aggregator's private key can decrypt every hospital's result. The aggregator must be run by an entity the hospitals trust. Its log can also hold the runner's error messages from `aggregate()`.
-- **Single-server mode runs the aggregator next to the hospitals.** In single-server mode (`local`), one party runs the orchestrator, the aggregator and the hospital nodes on one server. That party can read everything. This mode is for tests and demonstrations on synthetic data. In the pilot, the aggregator also runs on the supplier's server, with synthetic data only. Before real data, the aggregator moves to the operator chosen.
+- **Single-server mode runs the aggregator next to the hospitals.** In single-server mode (`local`), one party runs the orchestrator, the aggregator and the hospital nodes on one server. That party can read everything. This mode is for tests and demonstrations on synthetic data. Before real data, the aggregator must run at the operator that SPMS and the hospitals choose.
 - **The orchestrator's operator can sign any task.** Whoever controls the orchestrator's server can use its Vault login. The hospital's input checks, the isolation and the hospital's reviewer still stand between such a task and any data leaving.
 - **Database access can change the audit trail.** An operator with write access to PostgreSQL can change audit entries. The hospitals' signatures and Vault's audit log cannot be changed this way. Ship logs to storage the operators cannot write.
 - **Error reports are not reviewed.** They carry a fixed code and message only. Still, the code chooses which failure it ends with, whether it succeeds and how long it runs. These are visible without review.

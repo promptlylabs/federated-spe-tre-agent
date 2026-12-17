@@ -12,9 +12,9 @@ dateCreated: 2026-12-16T00:00:00.000Z
 
 This page is for the IT and data teams of a hospital that joins the Federated SPE. It applies to every node: the [reference node](/en/federated-spe/reference-node) or a node that the hospital builds itself.
 
-A **node** is the software at the hospital that takes the hospital's part of a study. The node runs the researcher's code on the hospital's data. A reviewer at the hospital approves the result. Then the node sends the result to the orchestrator. Patient data never leaves the hospital.
+A **node** is the software at the hospital that takes the hospital's part of a study. The node runs the researcher's code on the hospital's data. A reviewer at the hospital approves the result. Then the node sends the result to the orchestrator. The dataset never leaves the hospital: only the result that the reviewer approves does.
 
-The obligations on this page come from the node contract, `docs/node-contract.md` in the code repository. The contract is the binding text. This page explains it in plain words. The hospital's agreement with the orchestrator's operator states the same obligations.
+The obligations on this page come from the node contract, `docs/node-contract.md` in the code repository. The contract is the binding text. This page explains it in plain words. The hospital's agreement with the orchestrator's operator must state the same obligations.
 
 ## What a hospital provides
 

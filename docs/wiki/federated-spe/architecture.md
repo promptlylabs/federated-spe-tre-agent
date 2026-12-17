@@ -291,7 +291,7 @@ The fork is independent. Relevant upstream changes, mainly security fixes in the
 | Technology | C# on a fork of 5S-TES, not the TypeScript services planned at first | Security, maintenance, and an open-source base that is already in use in secure research environments |
 | Channel | Nodes poll a GA4GH TES based API over outbound HTTPS, not a gRPC gateway with mutual TLS at each node | No inbound port at the hospital, so hospital IT approves it more easily. Node keys, signed tasks and signed, encrypted results protect the messages end to end. |
 | Task signing | The orchestrator signs each task automatically after DAAMS approves the study (ES256, key in Vault Transit) | The DAAMS approval already covers the check against the data permit. A manual HDAB signature with a hardware security module is not necessary for this delivery. |
-| Researcher authorization | The DAAMS data permit, carried in the task and confirmed by the orchestrator with DAAMS | A submission by DAAMS, confirmed in this way, proves the authorization. |
+| Researcher authorization | The DAAMS data permit, carried in the task and confirmed by the orchestrator with DAAMS | A submission by DAAMS, confirmed in this way, is taken as the authorization. |
 | Task code | One code file per task, checked at each node by SHA-256, in a fixed runner image | One file is easier to review than a container image per task. |
 | Results per node | In a multi-hospital study, only the pooled result reaches the researcher | Separate results show each hospital's values. |
 | Partial answers | A study can name one hospital. A multi-hospital study needs at least two released results. | With one contributor, the pooled result is one hospital's result. |
