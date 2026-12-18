@@ -148,6 +148,8 @@ The orchestrator refuses the whole submission if one check fails. Nothing is sto
 
 Every message is written for the researcher and repeats nothing submitted. For a code that Lake Admin does not know, show a generic reason and the `error_message`.
 
+**Adding a hospital to a study.** A study's hospitals and datasets are the ones in its data permit. To add a hospital, the researcher makes a new data access request. Its new permit names the hospitals wanted, and it starts a new study.
+
 ## Following the status
 
 Lake Admin keeps the version ID that `POST /v1/tasks` returns, and reads `GET /v1/tasks/{versionId}?view=BASIC`. The TES `state` is a standard state. Read the real status from `logs[0].metadata`.
