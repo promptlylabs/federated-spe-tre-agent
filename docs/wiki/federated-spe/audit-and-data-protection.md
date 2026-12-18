@@ -15,7 +15,7 @@ This page is for two groups of readers:
 - **Auditors**, who check how a study was run and who did each step (Part 1).
 - **SPMS's data protection officer (DPO)** and **the hospitals' data protection officers** (Part 2).
 
-This page describes what the system does, what it records and what data moves where. It does not decide the legal roles of the parties or the lawful basis of any processing. Those decisions belong to the DPO of each party and to SPMS's legal team. The section [Questions for the DPO](#questions-for-the-dpo) lists them.
+This page describes what the system does, what it records and what data moves where. It does not decide the legal roles of the parties or the lawful basis of any processing. Those decisions belong to the DPO of each party and to SPMS's legal team.
 
 The page describes the system as built in the current delivery (a proof of concept, validated on synthetic data only). Where a deployment must decide something, the page says so.
 
@@ -341,22 +341,6 @@ The parties below take part in each study. The table says what each one does in 
 | Researcher (data user) | Writes the code. Receives the pooled result in their SPE. Follows the existing export circuit to take it out. |
 
 Recital 79 of the EHDS (Regulation (EU) 2025/327) addresses the allocation of controller roles in secondary use between health data holders, health data access bodies and health data users. It was written for a model in which data is made available to the health data access body and processed in its secure processing environment. In this model the data stays at each hospital and only reviewed aggregates leave. How the recital applies to this model is a question for the DPO. The specification leaves the legal text of the participation and federation agreements to SPMS's legal team.
-
-### Questions for the DPO
-
-The DPO and the hospitals must decide these points. This page gives no answer.
-
-1. **Roles.** Who is controller, joint controller or processor for each processing step: the run at the hospital, the review, the orchestration, the pooling, the HDAB review?
-2. **The aggregator's operator.** It can read every released result. Which entity runs it, and under what agreement with the hospitals and SPMS?
-3. **Status of the released results.** Are the hospitals' aggregate results, and the pooled result, personal data? This depends on their content: small cells, values outside ACRO tables, and the residual risks below.
-4. **Status of the encrypted results at the orchestrator.** The orchestrator stores them but cannot decrypt them. Does storing them count as processing of personal data by the orchestrator's operator?
-5. **Lawful basis** for each party's processing, under the GDPR and the EHDS (data permit, Articles 67 and 68).
-6. **Opt-out.** The EHDS allows people to opt out of secondary use. The opt-out filter at the node is not built. How is opt-out applied to each hospital's dataset before it is loaded?
-7. **Synthetic data.** The researcher tests the code on synthetic data for each dataset in the SPE. Is that synthetic data derived from the real data, and does it need its own assessment?
-8. **Retention periods.** How long to keep each item in the [retention table](#retention-per-data-item), where the code sets no limit: the code and results at the orchestrator, the released results at each hospital, the node and aggregator logs.
-9. **Personal data of users.** Information to researchers, reviewers, operators and auditors on the processing of their identity and actions.
-10. **Cross-version differencing** (see the residual risks). Is the residual risk acceptable without differential privacy, and under what conditions on the permit?
-11. **Agreements.** What the participation agreements must state: published key fingerprints, retention, incident contacts, the obligations of the node contract.
 
 ## Safeguards
 
