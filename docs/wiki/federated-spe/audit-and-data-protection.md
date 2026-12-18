@@ -15,7 +15,7 @@ This page is for two groups of readers:
 - **Auditors**, who check how a study was run and who did each step (Part 1).
 - **SPMS's data protection officer (DPO)** and **the hospitals** that prepare a data protection impact assessment (DPIA) (Part 2).
 
-This page supports a DPIA. It is not a DPIA. It describes what the system does, what it records and what data moves where. It does not decide the legal roles of the parties or the lawful basis of any processing. Those decisions belong to the DPO of each party and to SPMS's legal team. The section [Questions for the DPO](#questions-for-the-dpo) lists them.
+This page describes what the system does, what it records and what data moves where. It does not decide the legal roles of the parties or the lawful basis of any processing. Those decisions belong to the DPO of each party and to SPMS's legal team. The section [Questions for the DPO](#questions-for-the-dpo) lists them.
 
 The page describes the system as built in the current delivery (a proof of concept, validated on synthetic data only). Where a deployment must decide something, the page says so.
 
