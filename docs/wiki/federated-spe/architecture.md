@@ -313,7 +313,6 @@ These items are outside this delivery:
 ## Known limits
 
 - **Subtraction across study versions.** Each version is pooled, checked and masked on its own. Two versions with the same code over different sets of hospitals can isolate one hospital: the difference between their pooled results is that hospital's result. Small-number checks inside one version cannot prevent this. Only differential privacy (calibrated noise on every released result) prevents it, and the Federated SPE does not use it.
-- **The aggregator in the single-server deployment.** In `deploy/single-server/`, the aggregator runs on the same server as the hospitals' nodes (and, in `local` mode, the orchestrator). Whoever operates that server can read the hospitals' results. This is acceptable with synthetic data only. Before real data, the aggregator moves to an operator that the hospitals trust.
 - **Values outside ACRO tables.** The values that `aggregate()` returns outside ACRO tables are not checked automatically. They are marked "not checked". The hospitals' reviewers and the HDAB reviewer must check them.
 - **`aggregate()` is researcher code.** It can pass one hospital's result through unchanged. The hospital's reviewer sees `aggregate()` before approving, and the HDAB reviewer checks the pooled result.
 - **Container runtime.** The reference Agent starts runs through the Docker socket, which is root-equivalent on its host. Hospitals that run OpenShift will need a run starter for their platform (a version of the SPE operator). This is future work.

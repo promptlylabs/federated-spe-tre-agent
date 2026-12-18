@@ -49,7 +49,6 @@ The tasks that deploying and running the Federated SPE usually needs, and where 
 
 - The solution is a proof of concept for a delimited use case, validated on synthetic data with three simulated hospitals. It has not run with real hospitals or real data.
 - There are no deployment manifests for SPMS's Kubernetes/OpenShift platform. The deployment guide says what each part needs; the single-server deployment shows a working setup.
-- In the single-server deployment, the aggregator runs on the same server as the simulated hospitals, which is acceptable with synthetic data only.
 - Comparing successive versions of a study can isolate a few people; only differential privacy fully prevents it.
 - Open points, from the specification: the opposition filter (Dev 16) for each study's data; who operates the aggregator in production; how a run starts at hospitals that use OpenShift.
 
