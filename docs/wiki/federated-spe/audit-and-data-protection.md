@@ -105,7 +105,7 @@ The full field list is in `docs/federated-tasks.md`, section "Audit trail".
 Keycloak records, in realm `Orchestrator`:
 
 - each node's login with its key: event `CLIENT_LOGIN`, with the client and `client_auth_method` `client-jwt`;
-- each refused login: event `CLIENT_LOGIN_ERROR`, with the client, the key's `kid` when the request named one, and the reason (for example `invalid_client_credentials` for a key that does not verify);
+- each refused login: event `CLIENT_LOGIN_ERROR`, with the client, the assertion's id and the reason (Keycloak does not record the key's `kid`) (for example `invalid_client_credentials` for a key that does not verify);
 - logins of people (operators, auditors) and DAAMS's client;
 - admin events: every change to roles, users and clients.
 

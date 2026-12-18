@@ -1,13 +1,13 @@
 # Handover
 
-This document says what is handed over to SPMS with the Federated SPE, where each part is, and what SPMS takes on. The specification ("Especificação funcional, técnica e operacional – SPEs Federados para Ensaios Clínicos Multi-país") says what the solution does and what is out of scope; this document does not repeat it.
+This document says what is handed over to SPMS with the Federated SPE, where each part is, and where the common tasks of running it are described. The specification ("Especificação funcional, técnica e operacional – SPEs Federados para Ensaios Clínicos Multi-país") says what the solution does and what is out of scope; this document does not repeat it.
 
 ## What is handed over
 
 | Item | What it is | Where |
 |---|---|---|
 | Source code | This repository: the orchestrator (Submission API), the Agent (nodes and aggregator), the review app (Egress), the runner image, the deployment scripts, the tests and the dev stack | A copy of the repository at the delivery commit, made with `git archive` (no git history) |
-| Runner image | Version 2.0.1, built on `spe-runtime-jupyter-acro` 1.2.1 (`SPMS_TAG`), digest `sha256:e5d407c1afc4fae0cbb68f1ee42dd3fe1aa00f99a99011f866549f56fa1d2cdd` | Rebuilt and published by SPMS in its own registry (see "What SPMS takes on") |
+| Runner image | Version 2.0.1, built on `spe-runtime-jupyter-acro` 1.2.1 (`SPMS_TAG`), digest `sha256:e5d407c1afc4fae0cbb68f1ee42dd3fe1aa00f99a99011f866549f56fa1d2cdd` | To be rebuilt and published in SPMS's own registry (see "Task guide") |
 | Workbench images | The SPE's `jupyter-acro` image and its runtime variant, which the runner is built on | SPMS's own `spms-spe-workbench-images` repository. The copy's submodule `upstream/spms-spe-workbench-images` is empty: point it to that repository, at `SPMS_TAG` |
 | Product documentation | The pages for the SPMS docs wiki | `docs/wiki/`, to copy into `spms-datalake-docs` as they are |
 | Technical documentation | Deployment guide, node contract, API and behaviour reference, access and audit, runbook | `docs/`, `deploy/single-server/RUNBOOK.md`, `runner/README.md`, `Egress/README.md` |
@@ -31,9 +31,11 @@ Entered by hand, from others: DAAMS's API key for the orchestrator, and the regi
 
 The keys and secrets of the trial environment used during the project are not reused and are not part of this handover.
 
-## What SPMS takes on
+## Task guide
 
-| Responsibility | Where it is described |
+The tasks that deploying and running the Federated SPE usually needs, and where each one is described.
+
+| Task | Where it is described |
 |---|---|
 | Deploy and operate the orchestrator (SPE master) | [Installation](wiki/federated-spe/installation.md), [Operations](wiki/federated-spe/operations.md) |
 | Choose who operates the aggregator in production: an entity the hospitals trust with their results | Specification, "Pontos em aberto"; [Architecture](wiki/federated-spe/architecture.md) |
@@ -41,7 +43,7 @@ The keys and secrets of the trial environment used during the project are not re
 | Register hospitals and node keys; rotate and revoke keys; rotate the task-signing key | [Operations](wiki/federated-spe/operations.md) |
 | Back up the state that cannot be rebuilt, above all the aggregator's private key | [Operations](wiki/federated-spe/operations.md), "Backup and recovery" |
 | Review Five Safes TES for relevant changes, mainly security fixes, and cherry-pick them one by one | `docs/5s-tes-fork.md`, "Following upstream" |
-| Document the federated parts on Lake Admin's side (the federated request type, submitting from the SPE, the HDAB review of the combined result) | Lake Admin team; content in [Lake Admin Integration](wiki/federated-spe/lake-admin-integration.md) |
+| Document the federated parts in Lake Admin's documentation (the federated request type, submitting from the SPE, the HDAB review of the combined result) | [Lake Admin Integration](wiki/federated-spe/lake-admin-integration.md) |
 
 ## Known limits and open points
 

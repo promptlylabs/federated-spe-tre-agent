@@ -204,7 +204,7 @@ If the aggregator's key file is missing (not wrong), the version does not fail w
 |---|---|---|
 | The key expired | `GET /api/FederatedKeys/List?owner=<owner>`: the key is removed with `removal_reason` `expired`, or `expires_at` has passed. Submission logged `Federated keys: <kid> expires at …` daily for 30 days before. | Register a new key and give the node its `KeyId` ([Rotate a node key](/en/federated-spe/operations#rotate-a-node-key)) |
 | The key was removed (`rotated` or `compromised`) | The same list: `removed_at`, `removed_by`, `removal_reason` | Give the node its current key, or register a new one |
-| The node names a key the registry does not have (wrong `KeyId`) | The Keycloak event's reason is `client_credentials_setup_required`, with the `kid` | Set `SubmissionKeyCloakSettings__KeyId` to the node's current `kid` in the list |
+| The node names a key the registry does not have (wrong `KeyId`) | The Keycloak event's reason is `client_credentials_setup_required` | Set `SubmissionKeyCloakSettings__KeyId` to the node's current `kid` in the list |
 | The node's private key is not the registered one | The Keycloak event's reason is `invalid_client_credentials` | Set `PrivateKeyPath` to the registered key's file, or register this key |
 | The node's clock is wrong | The node's time against an NTP source. The login assertion is valid for 60 seconds only. | Synchronise the clock |
 | Keycloak still has an old list of keys | Submission's log: `Federated keys: Keycloak's key cache could not be cleared …` | Clear the key cache in the realm `Orchestrator` (Realm settings > Keys, "Clear keys cache") |
