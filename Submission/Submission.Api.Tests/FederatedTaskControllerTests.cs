@@ -1445,7 +1445,7 @@ namespace Submission.Api.Tests
             AssertError(result, 400, FederatedTaskErrorCodes.InvalidSignature);
             Assert.Empty(store.Objects);
             Assert.Equal((TesState.QUEUEDEnum, null), (row.State, row.ResultSignature));
-            // Spec TC-02: the refused attempt is in the audit log, with the hospital, the task and the reason.
+            // The refused attempt is in the audit log, with the hospital, the task and the reason.
             var entry = Assert.Single(db.AuditLogs, a => a.LogType == LogType.FederatedReleaseRefused);
             Assert.Contains(seeded.TaskId.ToString(), entry.HistoricFormData);
             // The version's ID, by which the study's audit trail finds its entries.

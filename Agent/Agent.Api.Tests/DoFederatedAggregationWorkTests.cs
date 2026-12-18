@@ -377,7 +377,7 @@ public class DoFederatedAggregationWorkTests
     public async Task Pools_the_acro_tables_into_the_document()
     {
         const string table = "{\"method\":\"crosstab\",\"statistic\":\"count\",\"rows\":[\"F\",\"M\"],\"columns\":[\"x\"],\"count\":[[9],[3]]}";
-        // Three hospitals' results (spec TC-22: three partials).
+        // Three hospitals' results.
         var job = Job(results: "[{\"n\":30,\"mean_age\":40.0},{\"n\":10,\"mean_age\":20.0},{\"n\":12,\"mean_age\":30.0}]",
             evidence: $"[{{\"tables\":[{table}]}},{{\"tables\":[{table.Replace("[[9],[3]]", "[[2],[1]]")}]}},{{\"tables\":[{table.Replace("[[9],[3]]", "[[1],[1]]")}]}}]",
             sites: "tre-a|tre-b|tre-c");
@@ -394,7 +394,7 @@ public class DoFederatedAggregationWorkTests
         Assert.Equal("[[null],[null]]", result.GetProperty("tables")[0].GetProperty("cells").GetRawText());
         Assert.Equal(2, result.GetProperty("checks").GetProperty("withheldCells").GetInt32());
 
-        // Pooled again from the same releases: the same result, cell for cell (spec TC-22).
+        // Pooled again from the same releases: the same result, cell for cell.
         Exited(job, "{\"status\":\"ok\",\"n\":4,\"result\":{\"n\":4}}");
         await Work().Execute();
 

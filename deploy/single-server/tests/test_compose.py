@@ -38,7 +38,7 @@ class ComposeTests(unittest.TestCase):
                 self.assertEqual({"orchestrator"}, networks, name)
 
     def test_only_a_hospitals_own_services_hold_its_bucket_credentials(self):
-        # Spec TC-31 and TC-32: the orchestrator, the aggregator and the other hospitals have no credentials for a
+        # The orchestrator, the aggregator and the other hospitals have no credentials for a
         # hospital's bucket, and (above) no network to it. Only that hospital's own services read its datasets.
         for hospital in HOSPITALS:
             keys = [f"${{RUSTFS_{env_key(hospital.name)}_{part}}}" for part in ("ACCESS_KEY", "SECRET_KEY")]

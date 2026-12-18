@@ -100,7 +100,7 @@ public class AggregationTests
             Assert.True(h["contributed"]!.GetValue<bool>());
             Assert.StartsWith("SHA256:", h["key_fingerprint"]!.GetValue<string>());
         });
-        // Spec TC-22: a hospital compares what it released, as it kept it, with the audit trail: the same file hash, the
+        // A hospital compares what it released, as it kept it, with the audit trail: the same file hash, the
         // same signature, made with its own key.
         var (otherCiphertextSha, otherSignature) = stack.OtherTre.LastRelease!.Value;
         var other = hospitals.Single(h => h!["tre"]!.GetValue<string>() == StackSettings.OtherTre)!;
