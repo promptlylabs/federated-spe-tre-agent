@@ -45,6 +45,43 @@ public class NodeKeyTests
         Assert.NotEmpty(await KeycloakEvents.ForClientAsync(settings, "tre-other-tre", "CLIENT_LOGIN"));
         var refused = await KeycloakEvents.ForClientAsync(settings, "tre-other-tre", "CLIENT_LOGIN_ERROR");
         Assert.Contains(refused, e => !string.IsNullOrEmpty(e!["error"]?.GetValue<string>()));
+        // The refusal of the removed key names that key.
+        Assert.Contains(refused, e => e!["details"]?.ToJsonString().Contains(kid) == true);
+    }
+
+    // Spec TC-02: the orchestrator refuses an access token once it has expired (401). The token's lifetime is cut to a
+    // few seconds for this test; Submission allows 30 seconds of clock drift past the expiry.
+    [SkippableFact]
+    public async Task An_expired_access_token_is_refused()
+    {
+        stack.EnsureReady();
+        var settings = new StackSettings();
+
+        var previous = await KeycloakEvents.SetClientAttributeAsync(settings, "tre-other-tre", "access.token.lifespan", "5");
+        string accessToken;
+        try
+        {
+            accessToken = await stack.OtherTre.NewTokenAsync();
+        }
+        finally
+        {
+            await KeycloakEvents.SetClientAttributeAsync(settings, "tre-other-tre", "access.token.lifespan", previous);
+        }
+
+        Assert.Equal(200, await stack.OtherTre.PollStatusAsync(accessToken));
+        var expiresAt = DateTimeOffset.FromUnixTimeSeconds(ExpiryOf(accessToken)).UtcDateTime;
+        Assert.True(expiresAt < DateTime.UtcNow.AddSeconds(30), $"the token was not short-lived: it expires at {expiresAt:O}");
+
+        var wait = expiresAt.AddSeconds(35) - DateTime.UtcNow;
+        if (wait > TimeSpan.Zero) await Task.Delay(wait);
+        Assert.Equal(401, await stack.OtherTre.PollStatusAsync(accessToken));
+    }
+
+    private static long ExpiryOf(string jwt)
+    {
+        var payload = jwt.Split('.')[1].Replace('-', '+').Replace('_', '/');
+        payload = payload.PadRight(payload.Length + (4 - payload.Length % 4) % 4, '=');
+        return System.Text.Json.Nodes.JsonNode.Parse(Convert.FromBase64String(payload))!["exp"]!.GetValue<long>();
     }
 
     // Spec TC-06: a key past its expiry date stops logging in, even one Keycloak already knew: the sweep removes it and

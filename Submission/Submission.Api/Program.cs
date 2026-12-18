@@ -163,7 +163,10 @@ var TVP = new TokenValidationParameters
     ValidIssuer = submissionKeyCloakSettings.Authority,
     ValidateIssuerSigningKey = true,
     ValidateIssuer = false,
-    ValidateLifetime = true
+    ValidateLifetime = true,
+    // An expired token is refused within 30 seconds of its expiry, not the default 5 minutes (spec TC-02). The margin
+    // only covers clock drift between servers: a client renews its token before it expires.
+    ClockSkew = TimeSpan.FromSeconds(30)
 };
 Log.Information($"Check TokenValidationParams for Issuer {submissionKeyCloakSettings.Authority}");
 

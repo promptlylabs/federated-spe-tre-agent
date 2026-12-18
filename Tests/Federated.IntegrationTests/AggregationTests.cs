@@ -97,7 +97,15 @@ public class AggregationTests
             Assert.Matches("^[0-9a-f]{64}$", h!["result_ciphertext_sha256"]!.GetValue<string>());
             Assert.Null(h["result_sha256"]);
             Assert.Equal("released", h["phases"]!.AsArray().Last()!["phase"]!.GetValue<string>());
+            Assert.True(h["contributed"]!.GetValue<bool>());
+            Assert.StartsWith("SHA256:", h["key_fingerprint"]!.GetValue<string>());
         });
+        // Spec TC-22: a hospital compares what it released, as it kept it, with the audit trail: the same file hash, the
+        // same signature, made with its own key.
+        var (otherCiphertextSha, otherSignature) = stack.OtherTre.LastRelease!.Value;
+        var other = hospitals.Single(h => h!["tre"]!.GetValue<string>() == StackSettings.OtherTre)!;
+        Assert.Equal((otherCiphertextSha, otherSignature, NodeKeys.OtherTreKid),
+            (other["result_ciphertext_sha256"]!.GetValue<string>(), other["signature"]!.GetValue<string>(), other["signature_kid"]!.GetValue<string>()));
 
         // my-tre's Agent reports its clean-up at a poll after the release: the dataset copy deleted, the released result kept.
         var cleanup = await MyCleanupAsync(version.VersionId!);

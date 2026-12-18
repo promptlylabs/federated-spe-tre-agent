@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fed.compose import render_compose  # noqa: E402
+from fed.hospitals import env_key  # noqa: E402
 from fed.secret_names import DAAMS_API_KEY, secret_names  # noqa: E402
 from fixtures import HOSPITALS, SITE, VERSIONS  # noqa: E402
 
@@ -35,6 +36,16 @@ class ComposeTests(unittest.TestCase):
                 self.assertEqual(everywhere, networks, name)
             elif name in ("vault", "aggregator", "rustfs-orchestrator", "postgres-orchestrator"):
                 self.assertEqual({"orchestrator"}, networks, name)
+
+    def test_only_a_hospitals_own_services_hold_its_bucket_credentials(self):
+        # Spec TC-31 and TC-32: the orchestrator, the aggregator and the other hospitals have no credentials for a
+        # hospital's bucket, and (above) no network to it. Only that hospital's own services read its datasets.
+        for hospital in HOSPITALS:
+            keys = [f"${{RUSTFS_{env_key(hospital.name)}_{part}}}" for part in ("ACCESS_KEY", "SECRET_KEY")]
+            holders = {name for name, service in self.services.items() if any(k in json.dumps(service) for k in keys)}
+            self.assertIn(f"rustfs-{hospital.name}", holders)
+            self.assertIn(f"agent-{hospital.name}", holders)
+            self.assertEqual(set(), {name for name in holders if not name.endswith(f"-{hospital.name}")}, hospital.name)
 
     def test_no_dev_values_reach_the_deployment(self):
         text = json.dumps(self.compose)
