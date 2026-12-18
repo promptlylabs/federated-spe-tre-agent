@@ -13,7 +13,7 @@ dateCreated: 2026-12-16T00:00:00.000Z
 This page is for two groups of readers:
 
 - **Auditors**, who check how a study was run and who did each step (Part 1).
-- **SPMS's data protection officer (DPO)** and **the hospitals** that prepare a data protection impact assessment (DPIA) (Part 2).
+- **SPMS's data protection officer (DPO)** and **the hospitals' data protection officers** (Part 2).
 
 This page describes what the system does, what it records and what data moves where. It does not decide the legal roles of the parties or the lawful basis of any processing. Those decisions belong to the DPO of each party and to SPMS's legal team. The section [Questions for the DPO](#questions-for-the-dpo) lists them.
 
@@ -383,7 +383,7 @@ The DPO and the hospitals must decide these points. This page gives no answer.
 
 ## Residual risks
 
-These risks remain in the current delivery. State them in the DPIA.
+These risks remain in the current delivery.
 
 - **Values outside ACRO tables are not checked automatically.** Only ACRO tables and the pooled `n` have automatic small-number controls. A value that `aggregate()` returns (a mean, a minimum, a maximum) could describe very few people, or one person. The hospital's reviewer and the HDAB reviewer must catch it.
 - **`aggregate()` is researcher code.** It could pass one hospital's result through unchanged. The hospital's reviewer sees `aggregate()` before approving, and the HDAB reviewer checks the pooled result. Code that pads the data it gives ACRO can also defeat the automatic checks. Only the reviewers, who see the code, catch that.
