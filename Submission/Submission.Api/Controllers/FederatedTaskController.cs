@@ -918,7 +918,7 @@ namespace Submission.Api.Controllers
 
         /// <summary>
         /// Refuses a release whose signature doesn't hold (invalid_signature) and records the attempt, with the hospital, the
-        /// task and the reason, in the audit log (spec TC-02). Nothing of the release is stored.
+        /// task and the reason, in the audit log. Nothing of the release is stored.
         /// </summary>
         private async Task<IActionResult> ReleaseRefusedAsync(FederatedTask task, string treName, string reason, CancellationToken ct)
         {

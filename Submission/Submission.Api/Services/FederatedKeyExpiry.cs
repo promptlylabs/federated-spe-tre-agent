@@ -8,7 +8,7 @@ using Submission.Api.Services.Contract;
 namespace Submission.Api.Services
 {
     /// <summary>
-    /// Node keys expire like certificates (spec TC-06). The JWKS leaves a key out from its expiry date; this removes it from
+    /// Node keys expire like certificates. The JWKS leaves a key out from its expiry date; this removes it from
     /// the registry as "expired", records it and clears Keycloak's key cache, so a key Keycloak already knew stops logging in
     /// too. What it signed before stays valid, as with a rotated key.
     /// </summary>

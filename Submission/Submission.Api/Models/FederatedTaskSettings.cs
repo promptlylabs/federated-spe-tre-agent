@@ -49,7 +49,7 @@ namespace Submission.Api.Models
 
         /// <summary>
         /// How long a node key is valid from registration, unless the operator sets an earlier date. Past it the key no
-        /// longer logs in or releases (spec TC-06). One year.
+        /// longer logs in or releases. One year.
         /// </summary>
         public int KeyValidityDays { get; set; } = 365;
 

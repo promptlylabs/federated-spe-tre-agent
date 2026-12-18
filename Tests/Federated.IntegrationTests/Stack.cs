@@ -37,18 +37,44 @@ public static class KeycloakEvents
     public static async Task<JsonArray> ForClientAsync(StackSettings s, string clientId, string type)
     {
         using var http = new HttpClient();
+        var token = await AdminTokenAsync(http, s);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(s.Keycloak, $"/admin/realms/Orchestrator/events?client={Uri.EscapeDataString(clientId)}&type={type}&max=20"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await http.SendAsync(request);
+        response.EnsureSuccessStatusCode();
+        return JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsArray();
+    }
+
+    /// <summary>
+    /// Sets one attribute of a client in the Orchestrator realm (for example <c>access.token.lifespan</c>) and returns its
+    /// previous value; an empty <paramref name="value"/> removes the attribute.
+    /// </summary>
+    public static async Task<string> SetClientAttributeAsync(StackSettings s, string clientId, string name, string value)
+    {
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await AdminTokenAsync(http, s));
+        var clients = JsonNode.Parse(await http.GetStringAsync(
+            new Uri(s.Keycloak, $"/admin/realms/Orchestrator/clients?clientId={Uri.EscapeDataString(clientId)}")))!.AsArray();
+        var client = clients.Single()!.AsObject();
+        var attributes = client["attributes"]?.AsObject() ?? new JsonObject();
+        var previous = attributes[name]?.GetValue<string>() ?? "";
+        attributes[name] = value;
+        client["attributes"] = attributes.DeepClone();
+        using var put = await http.PutAsync(new Uri(s.Keycloak, $"/admin/realms/Orchestrator/clients/{client["id"]!.GetValue<string>()}"),
+            new StringContent(client.ToJsonString(), Encoding.UTF8, "application/json"));
+        put.EnsureSuccessStatusCode();
+        return previous;
+    }
+
+    private static async Task<string> AdminTokenAsync(HttpClient http, StackSettings s)
+    {
         using var tokenResponse = await http.PostAsync(new Uri(s.Keycloak, "/realms/master/protocol/openid-connect/token"),
             new FormUrlEncodedContent(new Dictionary<string, string>
             {
                 ["grant_type"] = "password", ["client_id"] = "admin-cli", ["username"] = "admin", ["password"] = "admin"
             }));
         tokenResponse.EnsureSuccessStatusCode();
-        var token = JsonNode.Parse(await tokenResponse.Content.ReadAsStringAsync())!["access_token"]!.GetValue<string>();
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(s.Keycloak, $"/admin/realms/Orchestrator/events?client={Uri.EscapeDataString(clientId)}&type={type}&max=20"));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        using var response = await http.SendAsync(request);
-        response.EnsureSuccessStatusCode();
-        return JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsArray();
+        return JsonNode.Parse(await tokenResponse.Content.ReadAsStringAsync())!["access_token"]!.GetValue<string>();
     }
 }
 
@@ -228,12 +254,23 @@ public sealed class OtherTreAgent
         new ClientTokenSource(http, settings.Keycloak, "Orchestrator", "tre-other-tre", secret).RequestAsync();
 
     /// <summary>The status of other-tre's poll for its tasks (read only), with the token from its own key.</summary>
-    public async Task<int> PollStatusAsync()
+    public async Task<int> PollStatusAsync() => await PollStatusAsync(await token.GetAsync());
+
+    /// <summary>The status of other-tre's poll for its tasks (read only), with <paramref name="accessToken"/>.</summary>
+    public async Task<int> PollStatusAsync(string accessToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(settings.Submission, "/api/FederatedTask/GetPendingTasksForTre"));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await token.GetAsync());
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         using var response = await http.SendAsync(request);
         return (int)response.StatusCode;
+    }
+
+    /// <summary>A new access token from other-tre's own key, never cached.</summary>
+    public async Task<string> NewTokenAsync()
+    {
+        using var response = await new ClientTokenSource(http, settings.Keycloak, "Orchestrator", "tre-other-tre", NodeKeys.OtherTre, NodeKeys.OtherTreKid).RequestAsync();
+        response.EnsureSuccessStatusCode();
+        return JsonNode.Parse(await response.Content.ReadAsStringAsync())!["access_token"]!.GetValue<string>();
     }
 
     private static ECDsa Copy(ECDsa key)
@@ -267,6 +304,9 @@ public sealed class OtherTreAgent
         }
     }
 
+    /// <summary>The hash of the file other-tre last released and its signature, as the hospital keeps them.</summary>
+    public (string CiphertextSha256, string Signature)? LastRelease { get; private set; }
+
     /// <summary>Reports other-tre's result COMPLETE, signed with <paramref name="key"/> as <paramref name="kid"/>; Submission's status and error code.</summary>
     public async Task<(int Status, string? ErrorCode)> ReportReleaseAsync(string taskId, string studyId, JsonObject value, ECDsa key, string kid,
         JsonObject? acro = null, string? publicKey = null)
@@ -292,18 +332,20 @@ public sealed class OtherTreAgent
             ["task_id"] = taskId.ToLowerInvariant(), ["tre"] = StackSettings.OtherTre, ["ciphertext_sha256"] = Convert.ToHexStringLower(SHA256.HashData(ciphertext)),
             ["dataset_sha256"] = datasetSha, ["iat"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
         };
+        var signature = NodeKeys.Sign(statement, key, kid);
         using var form = new MultipartFormDataContent
         {
             { new StringContent(taskId), "TaskId" },
             { new StringContent("COMPLETE"), "State" },
             { new StringContent(resultSha), "ResultSha256" },
             { new StringContent(datasetSha), "DatasetSha256" },
-            { new StringContent(NodeKeys.Sign(statement, key, kid)), "Signature" },
+            { new StringContent(signature), "Signature" },
             { new ByteArrayContent(ciphertext), "result", "result.c4gh" }
         };
         using var report = await SendAsync(HttpMethod.Post, "/api/FederatedTask/ReportResult", form);
         var body = await report.Content.ReadAsStringAsync();
         var errorCode = report.IsSuccessStatusCode ? null : JsonNode.Parse(body)?["error_code"]?.GetValue<string>();
+        if (report.IsSuccessStatusCode) LastRelease = (statement["ciphertext_sha256"]!.GetValue<string>(), signature);
         return ((int)report.StatusCode, errorCode);
     }
 

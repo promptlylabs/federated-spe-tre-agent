@@ -156,7 +156,7 @@ namespace Submission.Api.Tests
             return Assert.IsType<FederatedKeyView>(ok.Value);
         }
 
-        // Spec TC-06: a key expires like a certificate, is flagged 30 days before, and once past its date can't log in.
+        // A key expires like a certificate, is flagged 30 days before, and once past its date can't log in.
         [Fact]
         public async Task A_key_expires_after_its_validity_and_is_flagged_before()
         {
