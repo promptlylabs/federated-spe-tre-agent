@@ -150,7 +150,7 @@ Each hospital also publishes its key's fingerprint outside the orchestrator, for
 2. Create the realm roles `orchestrator-admin`, `orchestrator-auditor`, `tre-admin`, `federated-aggregator` and `federated-submitter`.
 3. Create the clients in the table below.
 4. Give every client an audience mapper: type "Audience", included client audience `Orchestrator-API`, added to the access token. Without it, Submission refuses the client's tokens.
-5. Turn on login events and admin events. Set the expiry of both to at least one year (the audit retention).
+5. Turn on login events and admin events. Set the expiry of both to at least the audit retention (`AuditRetentionDays`, one year by default).
 6. Create the users in the second table below.
 
 | Client | Login | Service account role | Notes |

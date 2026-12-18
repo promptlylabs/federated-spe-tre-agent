@@ -89,7 +89,7 @@ The researcher never builds a task. The code is always `analysis.py` in the stud
 2. If the command exits 1, shows its one line of output to the researcher and submits nothing.
 3. If the command exits 0, reads `analysis.py` and builds the task. The second output line is `code_sha256 <hex>`. If Lake Admin's own hash of the file is different, the file changed after the check, and Lake Admin stops.
 
-Each run has a 5-minute limit. Full detail: `docs/federated-tasks.md`, "Before submission: what DAAMS runs in the researcher's SPE", and `runner/README.md`, "In the researcher's SPE".
+Each run has a time limit: 5 minutes by default, set with `check-analysis --timeout`. Full detail: `docs/federated-tasks.md`, "Before submission: what DAAMS runs in the researcher's SPE", and `runner/README.md`, "In the researcher's SPE".
 
 ## Building and submitting the task
 

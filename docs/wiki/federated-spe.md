@@ -57,7 +57,7 @@ The orchestrator stores each released result encrypted for the aggregator (Crypt
 A study with several hospitals is combined only from at least two released results. In ACRO tables, cells under the minimum (10 by default, the same as the SPE's ACRO threshold) are withheld after pooling, with the next-smallest cell when needed. Other values are marked "not checked" for the reviewers.
 
 ### Every step is recorded
-The audit trail records each step of a study with its author, from submission to clean-up at each hospital. It is kept for at least one year. Auditors have a read-only role.
+The audit trail records each step of a study with its author, from submission to clean-up at each hospital. It is kept for a configurable period: one year by default (`AuditRetentionDays`), never less than one year. Auditors have a read-only role.
 
 ### Nodes identify themselves with their own keys
 Each node logs in with its own key and receives a short-lived token. Keys expire (one year by default), warn 30 days before, and can be rotated or revoked. Results signed with a revoked key are not combined.

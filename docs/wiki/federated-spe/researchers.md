@@ -263,7 +263,7 @@ The command does these steps:
 3. It runs `site_analysis` on the synthetic dataset.
 4. If the file has `aggregate`, it runs `aggregate` on that result given once, then given twice.
 
-Each run has a limit of 5 minutes.
+Each run has a time limit: 5 minutes by default, set with `check-analysis --timeout <seconds>`.
 
 | Output | Meaning |
 |---|---|

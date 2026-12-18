@@ -326,7 +326,7 @@ The system also processes personal data about the people who use and run it.
 | Dataset uploaders and custodians | Username, group | The hospital's identity provider and TRE bucket |
 | Nodes and the aggregator (service accounts) | Client ID, key ID, logins with IP | Orchestrator's Keycloak and audit trail |
 
-These records are kept as long as the audit retention (at least one year), or as long as the deployment decides.
+These records are kept as long as the audit retention (one year by default (`AuditRetentionDays`), configurable, never less than one year), or as long as the deployment decides.
 
 ## Responsibilities per party
 
@@ -379,7 +379,7 @@ The DPO and the hospitals must decide these points. This page gives no answer.
 | Node identity | Each node logs in with its own key and gets a short-lived token. Keys expire after one year by default and can be revoked. |
 | Minimisation | The pooled result never names which hospitals contributed, only how many. ACRO table labels are sorted, so their order does not show a hospital. No person identifiers cross hospitals. |
 | Clean-up | The staged dataset copy is deleted when each run ends. Results that never left are deleted. Each deletion is recorded with its hash. |
-| Audit | Every step and every read of a result is recorded with its author, for at least one year. Auditors have a read-only role. |
+| Audit | Every step and every read of a result is recorded with its author, for the audit retention (one year by default (`AuditRetentionDays`), configurable, never less than one year). Auditors have a read-only role. |
 
 ## Residual risks
 

@@ -50,7 +50,7 @@ The core of federated analysis, end to end, for a delimited use case: a national
 - A runner image with the same Python and libraries as the SPE, a workbench with templates, and a test run on synthetic data.
 
 **Audit and access**
-- Audit trail per study with the author of each step, kept for at least one year; an auditor role that only reads.
+- Audit trail per study with the author of each step, kept for a configurable period (one year by default, never less); an auditor role that only reads.
 
 **Deployment**
 - A single-server deployment for the orchestrator, the aggregator and simulated hospitals, and a mode that runs the hospitals and the aggregator against an external orchestrator.

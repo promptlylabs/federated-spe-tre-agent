@@ -92,7 +92,7 @@ A version never waits for ever. At its deadline (7 days after submission by defa
 | `Federated tasks: FederatedTaskSettings:ApprovedImages is not configured or the code-scan rule file is not usable (…)` | The image list is empty, or the rule file is missing, unreadable, without its `# version:` line, or Semgrep cannot load it | Set `ApprovedImages`. Test the rule file with `ScanRules/test.sh`. |
 | `GetTokenForUserGuts …` and `No token for the TRE service account` | The node cannot log in | See "A node cannot log in" |
 | `Federated tasks: the dataset bucket could not be … for task …` | The hospital's S3 store does not answer | Correct the store or `MinioTRESettings`. After 60 minutes (`DatasetUnreachableGiveUpMinutes`) the part fails with `internal_error`. |
-| `Federated tasks: Docker could not be reached for task …` | The Docker daemon is down, or `DockerEndpoint` is wrong | Start Docker. After 60 minutes the part fails with `internal_error`. |
+| `Federated tasks: Docker could not be reached for task …` | The Docker daemon is down, or `DockerEndpoint` is wrong | Start Docker. After `DatasetUnreachableGiveUpMinutes` (60 by default) the part fails with `internal_error`. |
 
 A part also stays `queued` while the hospital already holds `MaxConcurrentRuns` runs (2 by default).
 

@@ -338,7 +338,7 @@ The volume names are those of the single server. Docker Compose adds the prefix 
 | Aggregator's Crypt4GH passphrase | `AGGREGATOR_C4GH_PASSPHRASE` in `secrets.env` | Opens the private key |
 | Aggregator's public key | Volume `aggregator-public` (`aggregator.pub`) | What each hospital encrypts to. Public. |
 | Each node's private key | Volumes `node-key-<hospital>` and `node-key-aggregator` (`node.pem`, not encrypted) | The node's login, and the hospital's signature on each release |
-| Each hospital's PostgreSQL | Volume `pg-<hospital>`, databases `TRE`, `TRE_Credentials`, `DataEgress` | `DataEgress`: each review request, the decision, the reviewer, the reason, the result's SHA-256, and the result and code until 30 days after the decision. The stored `egress-app` login, encrypted. `TRE`: the Agent's job database. |
+| Each hospital's PostgreSQL | Volume `pg-<hospital>`, databases `TRE`, `TRE_Credentials`, `DataEgress` | `DataEgress`: each review request, the decision, the reviewer, the reason, the result's SHA-256, and the result and code until `KeepResultDays` (30 by default, configurable) after the decision. The stored `egress-app` login, encrypted. `TRE`: the Agent's job database. |
 | Each hospital's bucket | Volume `rustfs-<hospital>` | `federated-datasets`: the extracts. `federated-outputs`: each result, its review record (`.review.json`), the markers `.registered` and `.withdrawn`, the scan record (`.scan.json`) and the clean-up record (`.cleanup.json`). |
 | Secrets file | `/opt/federated/secrets/secrets.env` (mode 600) | Every generated secret: database and bucket passwords, client secrets, user passwords, the encryption keys of the Agents and the Egress APIs, the aggregator's passphrase, DAAMS's API key, the registry robot account |
 | Site file | `/opt/federated/site.env` | Hostnames, mode, runner image. No secrets. |
@@ -375,7 +375,7 @@ In a production deployment, each item is wherever that party put it. The list of
 | Aggregator's passphrase | Once, when it is made | In a secure secret store, apart from the key. |
 | Each node's private key | Once, when it is made, and after each rotation | It is not encrypted. Only the node's own operator keeps a copy. A copy anywhere else is a reason to revoke the key. |
 | Each hospital's PostgreSQL | Every day | Pending reviews and the review history |
-| Each hospital's `federated-outputs` bucket | Every day | The hospital's evidence. Keep it at least one year (node contract, obligation 15). |
+| Each hospital's `federated-outputs` bucket | Every day | The hospital's evidence. Keep it at least as long as the audit retention (one year by default; node contract, obligation 15). |
 | Each hospital's `federated-datasets` bucket | When an extract changes, or keep the hospital's own source | The hospital can upload the extracts again from its source. |
 | `secrets.env` and `site.env` | After each `install.sh` that adds a secret, for example a new hospital | In a secure secret store. |
 | Keycloak realm export | After each change to users, roles or clients | The database backup already has it. An export is easier to read and to import. |

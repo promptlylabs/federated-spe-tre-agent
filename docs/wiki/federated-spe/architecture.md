@@ -223,7 +223,7 @@ Each node (each hospital and the aggregator) logs in with its own EC P-256 key. 
 ```mermaid
 stateDiagram-v2
     [*] --> current: Register (operator, with the hospital's fingerprint)
-    current --> expiring: 30 days before expires_at
+    current --> expiring: KeyWarnDays (30 by default) before expires_at
     current --> rotated: Remove, reason rotated
     current --> compromised: Remove, reason compromised
     expiring --> rotated: Remove, reason rotated
@@ -249,7 +249,7 @@ A key is never deleted or replaced, and a public key can be registered only once
 | Control | How it works |
 |---|---|
 | **Outbound-only nodes** | Each node fetches its tasks over HTTPS with the standard TES `GET /v1/tasks`. It opens no inbound port. Nodes never talk to each other. |
-| **Node keys** | Each node logs in to Keycloak with a signed assertion from its own private key (`private_key_jwt`, RFC 7523). It gets an access token that is valid for 5 minutes. The private key never leaves the node. The hospital also publishes the key's fingerprint outside the orchestrator, in its participation agreement. |
+| **Node keys** | Each node logs in to Keycloak with a signed assertion from its own private key (`private_key_jwt`, RFC 7523). It gets a short-lived access token (5 minutes, the realm's setting in Keycloak). The private key never leaves the node. The hospital also publishes the key's fingerprint outside the orchestrator, in its participation agreement. |
 | **Signed tasks** | Submission signs each hospital's task as a compact JWS (ES256) in the tag `fed.signature`. The key is in Vault Transit and never leaves Vault. The node trusts only the public keys that its own hospital configured. It refuses a task with a missing, untrusted, expired or mismatched signature before it reads any data. |
 | **Permit check** | Before any task is signed, Submission confirms the data permit with DAAMS: state, end date, hospitals (by NIF) and datasets. |
 | **Checks at the node** | The node checks the code's SHA-256 against `fed.code_sha256`, the image against its own allow-list (by digest), the dataset and its `schema.json`, and scans the code with Semgrep rules. |

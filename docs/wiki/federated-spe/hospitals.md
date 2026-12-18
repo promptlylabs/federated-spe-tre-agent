@@ -69,7 +69,7 @@ When a part ends (released, rejected, failed or cancelled), the node deletes the
 
 ### Keep evidence
 
-For at least one year (the orchestrator's audit retention, never less), the node keeps a record of each part: the task ID, the hashes of the code and the dataset, the version of the scan rules, the time of each phase, the reviewer's decision, the hash of the result, and the deletion of staged data. Each entry names who or what acted.
+For as long as the orchestrator's audit retention (one year by default, configurable, never less), the node keeps a record of each part: the task ID, the hashes of the code and the dataset, the version of the scan rules, the time of each phase, the reviewer's decision, the hash of the result, and the deletion of staged data. Each entry names who or what acted.
 
 ### Where the run happens
 
@@ -90,7 +90,7 @@ Rules for the key:
 
 - The private key never leaves the node. It is never in a bucket, an image, a repository or a message. Whoever holds it acts as the hospital.
 - The node logs in with the key and gets a short-lived token. The orchestrator takes the hospital's identity from the token, never from the content of a request.
-- A key expires one year after registration, unless the operator sets an earlier date. From 30 days before the expiry, the operator gets a warning. Give the new public key before the expiry date. Otherwise the node cannot log in or release from that date.
+- A key expires after `KeyValidityDays` (365 by default, configurable), unless the operator sets an earlier date. From `KeyWarnDays` (30 by default, configurable) before the expiry, the operator gets a warning. Give the new public key before the expiry date. Otherwise the node cannot log in or release from that date.
 - To change the key, give the operator the new public key. When it is registered, ask the operator to remove the old key as `rotated`. Results that the old key signed stay valid.
 - If the private key can be copied by someone else, tell the operator at once. The operator removes the key as `compromised`. Results that this key signed, and that are not pooled yet, are never pooled.
 
@@ -231,7 +231,7 @@ The dev stack in `dev/federated` runs the orchestrator, one hospital with the re
 6. Let your node poll, run and release. Approve `my-tre`'s result at http://localhost:5280 (`reviewer` / `Reviewer1!`).
 7. Follow the study with `./task.sh study "$v"`. When both hospitals release, the aggregator pools the results. `./task.sh pooled "$v"` shows the pooled result, and `./task.sh audit "$v"` shows the audit trail with your node's signature.
 
-The study deadline on the dev stack is 30 minutes. The pooled `n` must be at least 10, so your result must have `n` of 7 or more. Do not run the integration tests at the same time, because they also act as `other-tre`.
+The study deadline on the dev stack is 30 minutes (`StudyTimeoutMinutes`). The pooled `n` must be at least 10, so your result must have `n` of 7 or more. Do not run the integration tests at the same time, because they also act as `other-tre`.
 
 ### There is no automated checker yet
 
