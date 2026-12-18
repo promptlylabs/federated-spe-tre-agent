@@ -74,6 +74,10 @@ researcher gets one pooled answer, never one hospital's data.
 - `Egress/README.md`: the Data Egress app and the hospital reviewer's page.
 - `dev/federated/data/demo/README.md`: the demo's synthetic datasets and the researcher's code.
 - `docs/proposals/`: design proposals (small numbers at pooling).
+- `docs/wiki/`: the product pages for the SPMS docs wiki, for operators, hospitals, researchers, Lake Admin and
+  auditors.
+- `docs/handover.md`: what is handed over to SPMS and what SPMS takes on.
+- `docs/acceptance-report.md`: each test case of the specification and its evidence.
 
 ## Origin and licence
 

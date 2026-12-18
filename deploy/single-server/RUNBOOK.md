@@ -113,8 +113,10 @@ they exist:
 The Agents and the aggregator start only after both have finished. If `node-keys` fails with "the registry's keys don't
 match the key in its volume", a node's volume and the registry disagree (for example, a volume was deleted but not the
 database). Start from empty volumes (`fed.sh down`, then remove the `federated_pg-*` and `federated_rustfs-*`
-volumes), or remove the node's old key in the registry and register the new one (`docs/federated-tasks.md`, "Node
-keys").
+volumes). Registering a new key in the registry does not help here: this deployment names every node key `<owner>:1`,
+and a key registered after another gets the next number, which `node-keys` refuses. For the same reason a node key
+can't be rotated on this deployment, and it expires after `KeyValidityDays` (365 by default); starting from empty
+volumes is then the only way back.
 
 Never delete `aggregator-key` on its own: results released to the old key can't be read, and their studies fail with
 `result_unreadable`.

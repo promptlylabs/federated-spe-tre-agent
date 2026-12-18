@@ -303,10 +303,15 @@ With the stack running, from the repo root:
 
 ```bash
 docker run --rm -v "$PWD":/src -w /src -e FEDERATED_STACK_HOST=host.docker.internal \
-  mcr.microsoft.com/dotnet/sdk:10.0 dotnet test Tests/Federated.IntegrationTests
+  mcr.microsoft.com/dotnet/sdk:10.0 sh -c '
+    apt-get update && apt-get install -y --no-install-recommends python3 python3-venv &&
+    python3 -m venv /opt/crypt4gh &&
+    /opt/crypt4gh/bin/pip install --require-hashes -r Agent/Agent.Api/Crypt4gh/requirements.txt &&
+    PATH=/opt/crypt4gh/bin:$PATH dotnet test Tests/Federated.IntegrationTests'
 ```
 
-(With a local .NET SDK: `dotnet test Tests/Federated.IntegrationTests`.) The tests trigger the Agent's poll through the Hangfire dashboard, so they take seconds, not minutes. When the stack is not running, every stack test is skipped, with a message saying how to start it. When it runs but a service, login or seed step is broken, every stack test fails and says what is wrong. Run them before merging changes to the federated loop.
+The SDK image has no `crypt4gh` CLI, so the command installs it first, as the Agent's image does. (With a local .NET
+SDK and `crypt4gh` on the `PATH`: `dotnet test Tests/Federated.IntegrationTests`.) The tests trigger the Agent's poll through the Hangfire dashboard, so they take seconds, not minutes. When the stack is not running, every stack test is skipped, with a message saying how to start it. When it runs but a service, login or seed step is broken, every stack test fails and says what is wrong. Run them before merging changes to the federated loop.
 
 The tests delete the dataset folders they create, but their tasks and Egress requests stay. Start the demo from a clean stack (see "Before the demo").
 

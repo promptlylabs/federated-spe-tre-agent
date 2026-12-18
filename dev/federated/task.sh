@@ -5,7 +5,7 @@
 #   ./task.sh part <version-id> [tre]           print a hospital's task id in the version (default my-tre)
 #   ./task.sh pooled <version-id>               show the version's outcome and download the pooled result (hash checked)
 #   ./task.sh audit <version-id>                show how the version's result was produced
-#   ./task.sh retry <version-id>                retry pooling after aggregation_timeout, run_failed or internal_error
+#   ./task.sh retry <version-id>                retry pooling after aggregation_timeout, run_failed, internal_error or result_unreadable
 #   ./task.sh study <version-id>                show the version: open, canceling or ended, its outcome, and each hospital's phase
 #   ./task.sh get <task-id>                     show a hospital's state, phase, phase times and result location
 #   ./task.sh result <task-id>                  save the stored result as <task-id>.c4gh (encrypted to the aggregator)

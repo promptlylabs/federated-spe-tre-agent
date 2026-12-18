@@ -105,7 +105,8 @@ Users:
 - A policy that allows only `update` on `<mount>/sign/task-signing` and `read` on `<mount>/keys/task-signing`.
 - A login for Submission: AppRole (role ID and secret ID, bound to Submission's address if possible) or Kubernetes auth
   (Submission's service account).
-- Turn on Vault's audit device: it records every signature.
+- Turn on Vault's audit device: it records every signature. The dev stack turns it on (`dev/federated/vault/setup.py`);
+  the single-server deployment does not, so turn it on there by hand (`vault audit enable file file_path=stdout`).
 - Read the public key of each key version (`<mount>/keys/task-signing`) and send it to the hospitals with its ID
   `task-signing:<version>`. Rotating the key: keep the previous version trusted at the hospitals until the tasks it
   signed have ended (each hospital lists both key IDs and restarts its Agent; with `deploy/single-server`, see
